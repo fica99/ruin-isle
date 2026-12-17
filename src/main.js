@@ -35,6 +35,7 @@ let pile = 0, device = '', hearts = '', hintKey = '', taught = { move: 0, strike
 let scene = null, bossSeen = 1, lockWanted = false;
 let pictureDt = 0, pictureReal = 0, changed = true, resized = false, lost = false;
 let bossFill, bossChip, labelPosition;
+let lab = null;                                            // src/lab/ drives and watches the game for tests; null for a player
 
 const announce = text => { ui.live.textContent = text; };
 
@@ -153,6 +154,7 @@ function pick(index) {
   if (state !== 'choosing' || clock.now() - opened < 350) return;
   const events = choose(run, index);
   if (!events.length) return;
+  lab?.chose(run, index, events);
   happen(events);
   ui.owned.innerHTML = run.cards.map(id => `<span title="${cardOf.get(id).name}">${art(id)}</span>`).join('');
   announce(`${cardOf.get(run.cards.at(-1)).name}.`);
@@ -211,7 +213,7 @@ function titleShot() {
 function begin(first) {
   run = createRun({ seed: first ? run.seed : fixedSeed ?? newSeed(), level, step: startStep, firstVisit: !visited });
   visited = true;
-  try { localStorage.setItem(visitKey, 'yes'); } catch { /* private mode */ }
+  if (!lab) try { localStorage.setItem(visitKey, 'yes'); } catch { /* private mode */ }
   started = true;
   pile = 0;
   hearts = '';
@@ -260,6 +262,12 @@ function happen(events) {
       case 'won': play('ending'); break;
     }
   }
+}
+
+function tick(order) {
+  const events = step(run, order);
+  lab?.stepped(run, order, events);
+  return events;
 }
 
 // ---------------------------------------------------------------- menus
@@ -342,10 +350,10 @@ export function advance(ms, draw = true) {
       pile -= DT;
       const held = scene?.bars;
       const m = held ? { x: 0, z: 0 } : input.move(), fx = Math.sin(rig.yaw), fz = Math.cos(rig.yaw), press = input.presses();
-      const order = { x: fx * -m.z - fz * m.x, z: fz * -m.z + fx * m.x,
+      const order = !held && lab?.order(run) || { x: fx * -m.z - fz * m.x, z: fz * -m.z + fx * m.x,
         strike: press.strike && !held, dash: press.dash && !held, jump: press.jump && !held };
-      if (calm && run.freeze) { step(run, order); while (run.freeze) step(run, {}); }
-      happen(step(run, order));
+      if (calm && run.freeze) { tick(order); while (run.freeze) tick({}); }
+      happen(tick(order));
       taught.move += Math.hypot(run.hero.x - run.hero.px, run.hero.z - run.hero.pz);
     }
     if (run.freeze) dt = 0;
@@ -373,7 +381,7 @@ export function advance(ms, draw = true) {
 function frame(now) {
   if (lost) return;
   requestAnimationFrame(frame);
-  if (document.hidden) return;
+  if (document.hidden || lab?.held) return;
   const t = pace.tick(now, state !== 'loading' && wantsPicture());
   advance(t.real * 1000, t.draw);
 }
@@ -415,7 +423,22 @@ window.addEventListener('resize', () => { resized = true; });
 motion.addEventListener('change', () => { changed = true; });
 showSound();
 help();
+
+/** `?lab=bench` is the speed page, for everybody. Plain `?lab` gives the controls of tools/play.py, only in a build made for it. */
+async function openLab() {
+  const file = params.get('lab') === 'bench' ? './speed.js'
+    : LAB && ['127.0.0.1', 'localhost'].includes(location.hostname) ? './control.js' : null;
+  if (!file) return;
+  const { createLab } = await import(file);
+  visited = false;
+  lab = createLab({
+    rig, pace, input, advance, pick, motion, now: clock.now,
+    get run() { return run; }, get state() { return state; }, get view() { return view; }, get scene() { return scene; }, get focus() { return focus; },
+    get opened() { return opened; }
+  });
+}
 (async () => {
+  if (params.has('lab')) await openLab();
   run = createRun({ seed: fixedSeed ?? newSeed(), level, step: startStep, firstVisit: !visited });
   view = await createView(ui.world, rig, { quality, pace });
   view.onLost(contextLost);
