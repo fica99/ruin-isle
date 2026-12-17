@@ -65,7 +65,7 @@ function keepNorth(run) {
   const { story, hero, tuning } = run;
   if (story.crumble === STAIRS.south || hero.safe.z <= story.crumble - 1) return;
   const z = story.crumble - tuning.temple.crumble.safe;
-  hero.safe = { x: 0, z: ground.hole(0, z - tuning.fall.margin, run) ? STAIRS.north - 1 : z };
+  hero.safe = { x: 0, z: z - tuning.fall.margin > STAIRS.lip ? z : STAIRS.north - 1 };
 }
 
 function shades(run, events) {

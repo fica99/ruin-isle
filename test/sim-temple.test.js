@@ -68,6 +68,17 @@ test('the stairs crumble behind a runner, wait for one who stands, and never tra
   until(south, e => has(e, 'back'), () => ({ z: -1 }));
   assert.ok(south.hero.z < south.story.crumble && !ground.hole(south.hero.x, south.hero.z, south));
 
+  // Wherever the edge is, a safe spot it took away moves to firm ground with room around it.
+  for (let crumble = STAIRS.south - 1; crumble >= lip; crumble--) {
+    const taken = newRun('climb');
+    taken.story.crumble = crumble;
+    // In the air, where nothing renews the spot.
+    Object.assign(taken.hero, { z: -104, y: 28, air: 1, safe: { x: 0, z: crumble + .5 } });
+    step(taken);
+    const { z } = taken.hero.safe;
+    assert.ok(z <= crumble - 1 && [-.79, 0, .79].every(d => !ground.hole(0, z + d, taken)), `edge ${crumble}: ${z}`);
+  }
+
   const back = until(run, e => has(e, 'back'), () => ({ z: 1 }));
   assert.ok(has(back, 'fell'));
   assert.ok(hero.z < story.crumble && !ground.hole(hero.x, hero.z, run));
