@@ -63,9 +63,9 @@ export function createRecorder(start, { rolling = false } = {}) {
 
   return {
     order: (next, order, events) => add(next, pack(order), events),
-    choose(next, index) {
+    choose(next, index, events) {
       if (!Number.isInteger(index) || index < 0 || index > 2) throw new Error('Invalid recorded card choice');
-      add(next, `#${index}`, []);
+      add(next, `#${index}`, events);
     },
     take
   };
@@ -80,7 +80,7 @@ function unpack(orders, calls) {
   let left = calls;
   const actions = (orders === '' ? [] : orders.split(' ')).map(token => {
     const card = token.match(choicePattern);
-    if (card && Number.isSafeInteger(+card[1])) return { choice: +card[1], token };
+    if (card) return { choice: +card[1], token };
     const match = token.match(orderPattern);
     if (!match) throw new Error(`Malformed recording order ${token}`);
     const [, countText = '1', x, z, press] = match, count = +countText;
@@ -102,8 +102,9 @@ function collect(run, orders, calls, expected, trail) {
   for (const action of actions) {
     if (action.choice !== undefined) {
       // An earlier divergent order can prevent the offer, so use the sim's no-op in that case.
-      events.push(...choose(run, action.choice));
-      trail = noteOrder(trail, action.token, []);
+      const result = choose(run, action.choice);
+      events.push(...result);
+      trail = noteOrder(trail, action.token, result);
       continue;
     }
     for (let i = 0; i < action.count; i++) {

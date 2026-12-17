@@ -93,29 +93,26 @@ export function createLab(game) {
     if (until && at(snapshot(), until.trim().split(/\s*(?:<=|>=|!=|==|=|<|>)/)[0]) === undefined) {
       throw new Error(`Unknown state path in "${until}". Try step, state, status, hero.hearts, enemies.0.hp or story.wave.`);
     }
-    const file = './bots.js';
-    const { BOTS, newMemory } = await import(file).catch(() => { throw new Error('Bots are missing. Rebuild the lab with src/lab/bots.js.'); });
+    const { BOTS, newMemory } = await import('./bots.js');
     if (!Object.hasOwn(BOTS, name)) throw new Error(`Unknown bot "${name}". Known bots: ${Object.keys(BOTS).join(', ')}.`);
     const run = game.run, memory = newMemory(run.seed);
     let frames = 0, stop = 'frame limit';
     try {
       for (; frames < ticks; frames++) {
-        if (done(snapshot())) { stop = until; break; }
+        if (until && done(snapshot())) { stop = until; break; }
         if (game.run !== run || !['playing', 'choosing'].includes(game.state) || !['play', 'choosing'].includes(run.status)) {
           stop = reason() ?? 'run changed';
           break;
         }
         if (game.state === 'choosing') {
           driving = null;
-          const { choose } = BOTS[name](run, memory) ?? {};
-          if (Number.isInteger(choose)) game.pick(choose);
-          else { stop = 'waiting for a card'; break; }
+          if (game.canPick()) game.pick(BOTS[name](run, memory).choose);
         }
         if (game.state === 'playing') driving = () => BOTS[name](run, memory);
         game.advance(FRAME, false);
         if (frames % 60 === 59) await new Promise(resolve => setTimeout(resolve, 0));
       }
-      if (done(snapshot())) stop = until;
+      if (until && done(snapshot())) stop = until;
     } finally {
       driving = null;
       game.advance(0);
@@ -126,9 +123,13 @@ export function createLab(game) {
     advance, plan, bot,
     look: () => describe(game.run, { yaw: game.rig.yaw, state: game.state, screen: screenOf(game) }),
     state: path => JSON.parse(JSON.stringify(at(snapshot(), path) ?? null)),
-    events: (n = 50) => log.slice(Math.max(0, log.length - Math.max(0, Number(n) || 0))),
+    events: (n = 50, since = 0) => log.slice(Math.max(0, log.length - Math.max(0, Number(n) || 0), since - eventId + log.length)),
     eventId: () => eventId,
-    menuWait: () => game.state === 'playing' ? 0 : Math.ceil(Math.max(0, 351 - (game.now() - game.opened)) / FRAME),
+    menuWait() {
+      // Card buttons also enforce the keyboard menu's delay on direct clicks.
+      if (game.state !== 'choosing') return;
+      for (let i = 0; i < 60 && !game.canPick(); i++) advance(1);
+    },
     live(on) {
       held = !on;
       game.pace.restart();

@@ -112,14 +112,20 @@ export function describe(run, { yaw = 0, state = 'playing', screen = {} } = {}) 
   if (pace !== 1) lines.push(`Slow time: ${Math.round(pace * 100)}% speed. Warning times below use game ticks.`);
   if (run.freeze) lines.push(`Hit stop: ${run.freeze} frames before game ticks resume.`);
   const ways = new Map(hours.map(h => [h, freeWay(run, yaw, h)]));
-  const marks = run.marks.filter(m => !m.done && m.due >= tick).sort((a, b) => a.due - b.due || a.id - b.id);
+  const marks = run.marks.filter(m => !m.done).flatMap(m => {
+    const tusker = m.kind === 'line' && run.enemies.find(e => e.id === m.enemyId && e.type === 'tusker' && e.state === 'strike');
+    // The part behind the tusker has already passed.
+    if (tusker) return [{ ...m, x: tusker.x, z: tusker.z, length: Math.max(0, m.length - tusker.chargeTravel), charging: true }];
+    return m.due >= tick ? [m] : [];
+  }).sort((a, b) => a.due - b.due || a.id - b.id);
   const enemies = run.enemies.filter(e => e.state !== 'dead').sort((a, b) => distance(hero, a) - distance(hero, b) || a.id - b.id);
   const foes = enemies.map(e => {
     const warnings = marks.filter(m => m.enemyId === e.id).map(m => {
       const inside = touches(m, hero, run.tuning.hero.radius);
       const shape = m.kind === 'sector' ? 'fan' : m.kind;
       const at = e.type === 'blob' ? 'where it lands' : 'at';
-      return `${shape} ${at} ${where(hero, m, yaw)} lands in ${time(m.due - tick)}: ${inside ? 'YOU ARE IN IT; ' + escape(run, m, yaw, ways, marks) : 'you are outside'}`;
+      const when = m.charging ? 'charging now' : `lands in ${time(m.due - tick)}`;
+      return `${shape} ${at} ${where(hero, m, yaw)} ${when}: ${inside ? 'YOU ARE IN IT; ' + escape(run, m, yaw, ways, marks) : 'you are outside'}`;
     });
     const reach = distance(hero, e) <= run.tuning.sword.reach + e.radius ? ', in sword reach' : '';
     return `#${e.id} ${e.type}, ${where(hero, e, yaw)}${reach}, ${e.hp} HP, ${behavior[e.state] ?? e.state}${e.move || e.state === 'tell' ? ' (' + (moves[e.move ?? e.type] ?? e.move ?? e.type) + ')' : ''}${warnings.length ? ' - ' + warnings.join(' | ') : ''}`;

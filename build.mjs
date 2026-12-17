@@ -1,5 +1,5 @@
 import * as esbuild from 'esbuild';
-import { cp, mkdir, readdir, rm } from 'node:fs/promises';
+import { cp, mkdir, rm } from 'node:fs/promises';
 
 // `--lab` adds the controls of tools/play.py and builds next to the game, never into it: dist/ stays what a player gets.
 const lab = process.argv.includes('--lab'), dist = lab ? 'dist-lab' : 'dist';
@@ -23,8 +23,5 @@ const options = {
 await esbuild.build({ ...options, entryPoints: ['src/main.js'] });
 // Files of their own that main.js asks for by name, so a normal visit neither waits for them nor loads them.
 const entries = ['speed.js'];
-if (lab) {
-  const files = await readdir(path('src/lab/'));
-  entries.push(...['control.js', 'bots.js'].filter(file => files.includes(file)));
-}
+if (lab) entries.push('control.js', 'bots.js');
 await esbuild.build({ ...options, entryPoints: entries.map(file => `src/lab/${file}`) });

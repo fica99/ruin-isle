@@ -1,8 +1,10 @@
-"""Check the public build with the bundled Chromium and WebKit."""
+"""Check the public build and the Chromium play lab."""
 import argparse
 from contextlib import suppress
+import json
 import math
 from pathlib import Path
+import subprocess
 import sys
 from urllib.parse import urlencode, urlsplit
 
@@ -116,12 +118,65 @@ def chest(page, url):
 
 
 def speed(page, url):
-    load(page, url, lab='bench')
-    wait(page, '() => window.__speed?.state === "ready"')
-    button = page.get_by_role('button', name='Measure speed', exact=True)
-    button.wait_for(state='visible')
-    button.press('Enter')
-    wait(page, '() => window.__speed.state === "running"')
+    page.goto(url + '?lab=bench&short', wait_until='commit')
+    wait(page, '() => ["ready", "done"].includes(window.__speed?.state)', timeout=60000)
+    if page.evaluate('() => __speed.state') == 'ready':
+        page.get_by_role('button', name='Measure speed', exact=True).press('Enter')
+    wait(page, '() => __speed.state === "done"', timeout=120000)
+    result = page.evaluate('() => __speed.result')
+    assert result, 'speed test ended without a result'
+    report = page.locator('#speed-report')
+    assert report.is_visible(), 'speed result is hidden'
+    if result['valid']:
+        assert result['parts'] and result['verdict'] and math.isfinite(result['fps']), result
+    else:
+        assert result['error'] and result['error'] in report.inner_text(), result
+    # Exercise the sound handler even though the report covers the pause menu.
+    page.locator('#sound').evaluate('button => button.click()')
+    assert page.evaluate('() => localStorage.length === 0 && sessionStorage.length === 0'), 'speed page wrote storage'
+
+
+def lab():
+    def run(command, timeout):
+        result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, encoding='utf-8',
+                                errors='replace', timeout=timeout)
+        assert not result.returncode, result.stdout + result.stderr
+        return result.stdout
+
+    def play(*args, timeout=30):
+        reply = json.loads(run([sys.executable, 'tools/play.py', *args, '--json'], timeout))
+        assert not reply.get('new_errors'), reply
+        return reply
+
+    run(['node', 'build.mjs', '--lab'], 90)
+    started = False
+    try:
+        # Use the same fixed picture tier as the public smoke checks on software GL.
+        run([sys.executable, 'tools/play.py', 'start', '--no-build', '--url-extra', 'quality=0', '--json'], 120)
+        started = True
+        look = play('look')
+        assert look['look'].startswith('meadow / grass') and Path(look['picture']).stat().st_size > 0, look
+        before = play('state', 'hero.y')['state']
+        moved = play('do', 'forward 0.5, jump, strike', timeout=60)
+        assert moved['message'] == 'Advanced 42 frames (0.70 s).' and 'Jumped' in moved['happened'], moved
+        after = play('state', 'hero.y')['state']
+        assert math.isfinite(after) and after > before, (before, after)
+        assert play('errors')['errors'] == []
+    finally:
+        if started:
+            assert play('stop')['message'] == 'Stopped.'
+
+
+def run_lab(out):
+    try:
+        lab()
+        print('chromium-lab: OK', flush=True)
+        return 0
+    except (AssertionError, OSError, ValueError, subprocess.SubprocessError) as error:
+        out.mkdir(parents=True, exist_ok=True)
+        (out / 'chromium-lab.log').write_text(str(error) + '\n', encoding='utf-8')
+        print(f'chromium-lab: {error}', file=sys.stderr, flush=True)
+        return 1
 
 
 def run_case(browser, url, kind, case, out):
@@ -194,6 +249,8 @@ def main():
                     code = max(code, run_case(browser, url, kind, case, args.out))
             finally:
                 browser.close()
+            if kind == 'chromium':
+                code = max(code, run_lab(args.out))
     return code
 
 

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { addEnemy } from '../src/enemies.js';
 import { BOTS, newMemory } from '../src/lab/bots.js';
+import { REACTION } from '../src/lab/dodge.js';
 import { FIGHTS } from '../src/lab/fights.js';
 import { createInspector } from '../src/lab/inspect.js';
 import { createRecorder, replay } from '../src/lab/record.js';
@@ -66,6 +67,24 @@ test('the inspector catches six planted faults', () => {
   }
 });
 
+test('the escape rule sees height and dash immunity', () => {
+  for (const ready of [false, true]) {
+    const run = json(FIGHTS.shadow.setup({ seed: 1 }));
+    const inspector = createInspector(run), enemy = run.enemies[0];
+    assert.ok(run.hero.y > run.tuning.jump.low);
+    run.hero.dashCooldown = ready ? 0 : REACTION + 1;
+    run.tuning.shadow.sweep.tell = REACTION;
+    // The mark covers every route on the first reaction tick, before a jump clears it.
+    Object.assign(enemy, { state: 'tell', move: 'sweep' });
+    run.tick++;
+    const mark = { id: run.nextId++, cast: enemy.id, enemyId: enemy.id, kind: 'circle',
+      x: run.hero.x, z: run.hero.z, r: 8, low: true, total: REACTION, due: run.tick + REACTION };
+    run.marks.push(mark);
+    inspector.look([{ type: 'tell', id: enemy.id, enemyType: 'shadow', move: 'sweep', cast: mark.cast }]);
+    assert.deepEqual(inspector.faults.map(fault => fault.rule), ready ? [] : ['escape']);
+  }
+});
+
 test('a recording replays tick for tick', () => {
   for (const level of ['meadow', 'temple']) {
     const run = createRun({ level, seed: 3 });
@@ -77,9 +96,10 @@ test('a recording replays tick for tick', () => {
     while (calls < 5700) {
       const order = BOTS.walker(run, memory);
       if (run.status === 'choosing') {
-        events.push(...choose(run, order.choose));
-        full.choose(run, order.choose);
-        rolling.choose(run, order.choose);
+        const picked = choose(run, order.choose);
+        events.push(...picked);
+        full.choose(run, order.choose, picked);
+        rolling.choose(run, order.choose, picked);
       } else {
         const before = run.tick;
         const after = step(run, order);

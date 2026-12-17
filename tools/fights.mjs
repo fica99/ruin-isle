@@ -1,16 +1,15 @@
 import { writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
-import { BOTS } from '../src/lab/bots.js';
-import { FIGHTS, playFight, playLevel } from '../src/lab/fights.js';
+import { BOTS, BOT_NAMES } from '../src/lab/bots.js';
+import { FIGHTS, limitsOf, playFight, playLevel } from '../src/lab/fights.js';
 import { LEVELS } from '../src/levels/index.js';
 
-const travelling = ['careful', 'clumsy', 'masher', 'chaser', 'circler', 'dasher'];
-const fightBots = ['idle', 'masher', 'chaser', 'circler', 'dasher', 'clumsy', 'careful'];
+const travelling = BOT_NAMES.filter(name => name !== 'idle');
 const usage = 'node tools/fights.mjs [--seeds 20] [--fight name,...] [--bot name,...] [--levels] [--json FILE] [--quick]';
 
 function options(args) {
-  const opts = { seedCount: 20, fights: Object.keys(FIGHTS), bots: fightBots };
+  const opts = { seedCount: 20, fights: Object.keys(FIGHTS), bots: BOT_NAMES };
   let filtered = false;
   for (let i = 0; i < args.length; i++) {
     const key = args[i];
@@ -56,18 +55,11 @@ function runFights(opts, numbers) {
   }
 
   for (const name of opts.fights) {
-    const fight = FIGHTS[name];
     for (const bot of opts.bots) {
       const runs = numbers.map(seed => {
         const r = playFight(name, bot, seed);
         store(r, name, bot, seed);
-        if (bot === 'careful' && !r.won) limits.push({ scenario: name, bot, seed, tick: r.tick, text: 'Careful did not win' });
-        if (bot === 'careful' && (fight.temple || fight.shadow || name.startsWith('shade')) && r.taken > 2) {
-          limits.push({ scenario: name, bot, seed, tick: r.tick, text: `Careful took ${r.taken} hits` });
-        }
-        if (fight.shadow && bot === 'idle' && (!r.shadowBlows || r.shadowMisses)) {
-          limits.push({ scenario: name, bot, seed, tick: r.tick, text: `${r.shadowMisses} of ${r.shadowBlows} Shadow blows missed a stationary hero` });
-        }
+        limits.push(...limitsOf(name, bot, seed, r));
         return { seed, ...r };
       });
       fights.push({ name, bot, runs });
@@ -79,10 +71,7 @@ function runFights(opts, numbers) {
       const runs = numbers.map(seed => {
         const r = playLevel(level, bot, seed);
         store(r, level, bot, seed);
-        if (bot === 'careful' && !r.won) limits.push({ scenario: level, bot: 'walker', seed, tick: r.tick, text: 'Walker did not finish' });
-        if (bot === 'careful' && level === 'temple' && r.taken > 2) {
-          limits.push({ scenario: level, bot, seed, tick: r.tick, text: `Careful took ${r.taken} hits in total` });
-        }
+        limits.push(...limitsOf(level, bot, seed, r));
         return { seed, ...r };
       });
       levels.push({ level, bot, runs });

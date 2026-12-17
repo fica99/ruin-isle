@@ -80,8 +80,17 @@ function readPart(record) {
   const change = timing(), steady = timing();
   const boundary = record.start + 1000;
   change.elapsed = Math.min(record.end, boundary) - record.start;
-  change.longest = record.firstPictureMs ?? 0;
   steady.elapsed = Math.max(0, record.end - boundary);
+  function gapAt(start, end, missed) {
+    const gap = end - start;
+    if (gap <= 0) return;
+    const after = Math.max(0, end - Math.max(start, boundary));
+    const steadyMisses = Math.round(missed * after / gap);
+    steady.missed += steadyMisses;
+    change.missed += missed - steadyMisses;
+    steady.longest = Math.max(steady.longest, after);
+    change.longest = Math.max(change.longest, gap - after);
+  }
   let last = NaN, debt = 0, lastSlot = 0;
   for (let i = 0; i < record.count; i++) {
     const stamp = record.stamps[i], slot = record.slots[i];
@@ -96,14 +105,18 @@ function readPart(record) {
       debt += gap / lastSlot - 1;
       const missed = Math.max(0, Math.round(debt));
       debt = Math.max(-.5, debt - missed);
-      const gapBucket = last < boundary ? change : steady;
-      gapBucket.missed += missed;
-      gapBucket.gaps.push(gap);
-      gapBucket.longest = Math.max(gapBucket.longest, gap);
+      (last < boundary ? change : steady).gaps.push(gap);
+      gapAt(last, stamp, missed);
+    } else {
+      gapAt(record.start, stamp, Math.max(0, Math.round((stamp - record.start) / slot) - 1));
     }
     last = stamp;
     lastSlot = slot;
   }
+  // Time before the first picture and after the last also costs drawing slots.
+  const start = Number.isFinite(last) ? last : record.start;
+  const tail = (record.end - start) / (lastSlot || record.startSlot);
+  gapAt(start, record.end, Math.max(0, Math.floor(tail + debt)));
   return { change, steady };
 }
 
@@ -170,6 +183,8 @@ export function createLab(game) {
     card = cardName(canvas);
     route = ROUTE.parts.filter(part => part.level === game.view.stage.name);
     skipped = ROUTE.parts.filter(part => !route.includes(part));
+    // ?lab=bench&short is the smoke route: eight seconds at the meadow start.
+    if (params.has('short')) route = [{ ...route[0], seconds: 8 }];
     totalSeconds = route.reduce((sum, part) => sum + part.seconds, 0);
     get('#speed-duration').textContent = `The game plays itself and measures how smoothly it runs for about ${totalSeconds} seconds.`;
     title.hidden = true;
@@ -208,11 +223,16 @@ export function createLab(game) {
     current = records[position];
     current.start = now;
     game.pace.place();
+    current.startSlot = game.pace.every * 1000 / game.pace.rate;
     bot = BOTS[current.part.bot];
     restartPart();
   }
 
   function frame(now) {
+    // Offers and the end screen are handled by the route itself.
+    const offer = game.state === 'choosing' && game.run.status === 'choosing';
+    const won = game.state === 'result' && game.run.status === 'won';
+    if (game.state !== 'playing' && !offer && !won) return finish('The game was paused during the test.');
     if (current.count === current.stamps.length) return finish('The frame sample buffer filled up.');
     const i = current.count++;
     // Main registers its next callback first, so both observers share this stamp.
@@ -232,8 +252,8 @@ export function createLab(game) {
       startPart(now);
     } else if (game.canPick()) {
       const { choose } = bot(game.run, memory);
-      game.pick(choose >= 0 ? choose : 0);
-    } else if (game.state === 'result') restartPart();
+      game.pick(choose);
+    } else if (won) restartPart();
     if (now - progressAt >= 500) {
       line.style.setProperty('--speed-done', Math.min(1, (now - startAt) / (totalSeconds * 1000)));
       progressAt = now;

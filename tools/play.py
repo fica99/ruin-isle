@@ -30,6 +30,7 @@ from pathlib import Path
 import re
 import secrets
 import socket
+import stat
 import subprocess
 import sys
 import threading
@@ -91,7 +92,7 @@ def private_acl(path):
     match = re.search(rb'S-1-(?:\d+-)+\d+', sid)
     if not match:
         raise PlayError('Could not find the current Windows user SID.')
-    grant = '*' + match[0].decode() + ':F'
+    grant = '*' + match[0].decode() + (':(OI)(CI)F' if path.is_dir() else ':F')
     result = subprocess.run(['icacls', str(path), '/inheritance:r', '/grant:r', grant,
                              '/remove', '*S-1-5-18', '*S-1-5-32-544', '*S-1-3-4'],
                             capture_output=True, text=True, creationflags=NO_WINDOW, timeout=10)
@@ -99,24 +100,43 @@ def private_acl(path):
         raise PlayError(f'Could not make {path} private: {result.stderr or result.stdout}')
 
 
+def check_folder():
+    try:
+        info = OUT.lstat()
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(info.st_mode) or WIN and info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise PlayError(f'{OUT} is a symlink or junction. Use a real directory.')
+
+
 def private_folder():
+    check_folder()
     OUT.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if not WIN:
+    check_folder()
+    if WIN:
+        private_acl(OUT)
+    else:
         OUT.chmod(0o700)
 
 
 @contextmanager
-def lock(name):
+def lock(name, wait=0):
+    deadline = time.monotonic() + wait
     with (OUT / name).open('a+b') as file:
-        try:
-            if WIN:
-                import msvcrt
-                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as error:
-            raise PlayError('Another play session is starting or still closing.') from error
+        while True:
+            try:
+                if WIN:
+                    import msvcrt
+                    msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as error:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise PlayError('Another play session is starting or still closing.') from error
+                time.sleep(min(.1, left))
         yield
 
 
@@ -382,7 +402,7 @@ class Hands:
                     return box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
         return None
 
-    def press(self, key, ticks):
+    def press(self, key, ticks, accepted=None):
         name = key.lower()
         action = ALIASES.get(name, name)
         target = self.phone_menu(action) if self.touch else None
@@ -398,7 +418,14 @@ class Hands:
                 self.mode = 'simulated keyboard'
             self.keyboard({MENU.get(name, TAP.get(name, MOVE.get(name, key)))})
         try:
-            self.page.evaluate('n => __lab.advance(n)', ticks)
+            if accepted is not None:
+                self.page.evaluate('() => __lab.advance(1)')
+                if not accepted():
+                    return False
+                ticks -= 1
+            if ticks:
+                self.page.evaluate('n => __lab.advance(n)', ticks)
+            return True
         finally:
             self.clear()
 
@@ -462,16 +489,30 @@ class Session:
 
     def action_key(self, key, times, ticks=1):
         before = self.lab('state', 'state')
+        action = ALIASES.get(key.lower(), key.lower())
         for _ in range(times):
-            wait = self.lab('menuWait')
-            if wait:
-                self.lab('advance', wait)
-            self.hands.press(key, ticks)
+            state = self.lab('state', 'state')
+            self.lab('menuWait')
+            # Non-card menus signal acceptance by moving focus or changing screens.
+            retry = (state in ('ready', 'result') and action == 'confirm'
+                     or state == 'paused' and action in MENU)
+            focus = self.page.evaluate('() => document.activeElement?.id') if retry else None
+
+            def accepted():
+                return self.page.evaluate(
+                    '([state, focus]) => __game.state !== state || document.activeElement?.id !== focus',
+                    [state, focus])
+
+            for _ in range(60 if retry else 1):
+                if self.hands.press(key, ticks, accepted if retry else None):
+                    break
+            else:
+                raise PlayError(f'The {state} menu did not accept {key}.')
         after = self.lab('state', 'state')
         return f'{key}: {before} -> {after}.' if before != after else f'{key}: sent {times} press(es).'
 
     def notes(self, since):
-        events = [e for e in self.lab('events', 500) if e['seq'] > since]
+        events = self.lab('events', 500, since)
         counts = Counter(filter(None, map(event_words, events)))
         summary = [f'{label} x{n}' if n > 1 else label for label, n in counts.items()]
         if len(summary) > 12:
@@ -519,9 +560,7 @@ class Session:
         elif command == 'tap':
             target = args['target']
             pair = re.fullmatch(r'\s*(\d+(?:\.\d*)?|\.\d+)\s*,\s*(\d+(?:\.\d*)?|\.\d+)\s*', target)
-            wait = self.lab('menuWait')
-            if wait:
-                self.lab('advance', wait)
+            self.lab('menuWait')
             if pair:
                 x, y = map(float, pair.groups())
                 if not 0 <= x <= 1 or not 0 <= y <= 1:
@@ -572,12 +611,18 @@ def browser_session(url, options):
             browser = playwright.webkit.launch(headless=True, timeout=15000)
             engine = 'Playwright WebKit'
         else:
-            try:
-                browser = playwright.chromium.launch(channel='chrome', args=FLAGS, headless=True, timeout=15000)
-                engine = 'Chrome'
-            except Error as error:
-                print(f'Chrome launch failed, trying bundled Chromium: {error}', flush=True)
-                browser = playwright.chromium.launch(headless=True, timeout=15000)
+            browser = None
+            # CI installs bundled Chromium and may have no GPU.
+            ci = os.environ.get('CI') == 'true'
+            if not ci:
+                try:
+                    browser = playwright.chromium.launch(channel='chrome', args=FLAGS, headless=True, timeout=15000)
+                    engine = 'Chrome'
+                except Error as error:
+                    print(f'Chrome launch failed, trying bundled Chromium: {error}', flush=True)
+            if browser is None:
+                flags = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] if ci or not WIN else []
+                browser = playwright.chromium.launch(headless=True, args=flags, timeout=15000)
                 engine = 'bundled Chromium'
         try:
             context = browser.new_context(viewport={'width': width, 'height': height}, has_touch=touch,
@@ -603,10 +648,16 @@ def browser_session(url, options):
             except Error as error:
                 raise PlayError('The lab did not reach Play. ' + ' | '.join(errors[-8:])) from error
             session = Session(browser, page, engine, device, errors)
+            if options['at']:
+                level, _, step = options['at'].partition(':')
+                actual_level, actual_step = session.lab('state', 'level'), session.lab('state', 'step')
+                if actual_level != level or step and actual_step != step:
+                    asked = f'{level}/{step}' if step else level
+                    why = ': main.js does not read ?level= yet' if actual_level != level else ': unknown step for this level'
+                    raise PlayError(f'The game started at {actual_level}/{actual_step}, not {asked}{why}.')
             session.lab('advance', 0)
             if not options['fresh']:
-                session.lab('advance', session.lab('menuWait'), {'draw': False})
-                page.keyboard.press('Enter')
+                session.action_key('Enter', 1)
                 if session.lab('state', 'state') != 'playing':
                     raise PlayError('Enter did not start the game.')
                 for _ in range(10):
@@ -624,10 +675,21 @@ def browser_session(url, options):
 
 def handle(conn, token, session):
     try:
-        conn.settimeout(2)
-        with conn.makefile('rb') as stream:
-            data = stream.readline(MAX_LINE + 1)
-        if len(data) > MAX_LINE or not data.endswith(b'\n'):
+        deadline = time.monotonic() + 2
+        data = bytearray()
+        while len(data) < MAX_LINE:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return False, False
+            conn.settimeout(left)
+            chunk = conn.recv(min(4096, MAX_LINE - len(data)))
+            if not chunk:
+                return False, False
+            line, end, _ = chunk.partition(b'\n')
+            data.extend(line)
+            if end:
+                break
+        else:
             return False, False
         request = json.loads(data)
         key = request.get('token')
@@ -647,6 +709,7 @@ def handle(conn, token, session):
     watchdog.daemon = True
     watchdog.start()
     try:
+        conn.settimeout(2)
         try:
             reply = session.command(cmd, args)
         except Exception as error:
@@ -664,6 +727,7 @@ def handle(conn, token, session):
 def serve(options):
     owner = False
     try:
+        check_folder()
         with lock('serve.lock'):
             try:
                 with site(ROOT / 'dist-lab') as url, browser_session(url, options) as session, socket.socket() as listener:
@@ -696,6 +760,9 @@ def serve(options):
             finally:
                 if owner:
                     SESSION.unlink(missing_ok=True)
+    except PlayError as error:
+        print(error, flush=True)
+        return 1
     except Exception:
         traceback.print_exc()
         return 1
@@ -711,16 +778,14 @@ def start(options):
         raise PlayError('Seed must be between 0 and 4294967295.')
     private_folder()
     with lock('start.lock'):
-        old = session_info()
-        if old:
-            try:
-                ask(old, 'stop', {})
-            except OSError:
-                pass
-            else:
-                wait_closed(old)
+        try:
+            old = session_info()
+            if old:
+                ask(old, 'stop', {}, timeout=2)
+        except (OSError, PlayError, ValueError, KeyError, TypeError, RecursionError):
+            pass
         # A live daemon owns this lock until it finishes browser cleanup.
-        with lock('serve.lock'):
+        with lock('serve.lock', wait=15):
             SESSION.unlink(missing_ok=True)
         if not options['no_build']:
             result = subprocess.run(['node', 'build.mjs', '--lab'], cwd=ROOT, capture_output=True,
@@ -823,6 +888,7 @@ def main():
     command = options.pop('command')
     options.pop('json')
     try:
+        check_folder()
         if command == 'start':
             reply = start(options)
         else:

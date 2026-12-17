@@ -2,10 +2,9 @@ import { seeded } from '../cards.js';
 import { clearRay, distance, touches } from '../enemies.js';
 import { groundOf } from '../levels/ground.js';
 import { goalOf } from './places.js';
+import { directions, REACTION } from './dodge.js';
 
 const open = ['recover', 'dizzy', 'tired', 'flinch'];
-const reaction = 13;
-const directions = Array.from({ length: 16 }, (_, i) => ({ x: Math.cos(i * Math.PI / 8), z: Math.sin(i * Math.PI / 8) }));
 
 export function newMemory(seed = 1) {
   return { random: seed >>> 0, calls: 0, noticed: {}, misses: 0, inGap: false, look: 0 };
@@ -43,7 +42,7 @@ function marksSeen(run, memory, style) {
     if (mark.done) continue;
     noticed[mark.cast] = memory.noticed[mark.cast] ?? (style === 'clumsy'
       ? draw(memory) < .25 ? -1 : 19 + Math.floor(draw(memory) * 12)
-      : reaction);
+      : REACTION);
   }
   memory.noticed = noticed;
   return run.marks.filter(mark => !mark.done && !mark.forced && noticed[mark.cast] >= 0 && mark.t >= noticed[mark.cast]);
@@ -131,7 +130,7 @@ function fight(run, enemy, memory, style) {
   const approach = marks.some(mark => !mark.low && touches(mark, enemy, .4)) ? {} : toward(hero, enemy);
   if (attack) return { ...toward(hero, enemy), strike: !run.buttons.strike && !hero.air };
   if (marks.length && marks.some(mark => mark.kind === 'line' && mark.t >= mark.total)) return {};
-  return gap < reach - .48 && !attack ? {} : approach;
+  return gap < reach - .48 ? {} : approach;
 }
 
 function follow(run, memory, style) {
@@ -173,7 +172,8 @@ function player(style, walks) {
   return (run, memory) => {
     if (run.status === 'choosing') {
       const preferred = ['edge', 'quick', 'ember', 'wind', 'heart', 'storm'].find(id => run.offer.includes(id));
-      return { choose: style === 'clumsy' ? Math.floor(draw(memory) * run.offer.length) : run.offer.indexOf(preferred) };
+      const choice = style === 'clumsy' ? Math.floor(draw(memory) * run.offer.length) : run.offer.indexOf(preferred);
+      return { choose: Math.max(0, choice) };
     }
     memory.calls++;
     let order = {};
@@ -187,8 +187,8 @@ function player(style, walks) {
   };
 }
 
-const names = ['idle', 'masher', 'chaser', 'circler', 'dasher', 'clumsy', 'careful'];
-export const BOTS = Object.fromEntries(names.map(name => [name, player(name, false)]));
+export const BOT_NAMES = ['idle', 'masher', 'chaser', 'circler', 'dasher', 'clumsy', 'careful'];
+export const BOTS = Object.fromEntries(BOT_NAMES.map(name => [name, player(name, false)]));
 BOTS.walker = player('careful', true);
 
 export function travel(name) {

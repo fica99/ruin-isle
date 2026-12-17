@@ -1,8 +1,8 @@
 import { body, clearRay, distance, facingToward, position, rayDisc, touches } from '../enemies.js';
 import { STRIDE } from '../geometry.js';
 import { groundOf } from '../levels/ground.js';
+import { directions, REACTION } from './dodge.js';
 
-const REACTION = 13;
 const BUSY = 6 * 60;
 // Settle aims within 1e-6 of contact. Leave room for its four passes at a seam.
 const EPS = 1e-5;
@@ -12,7 +12,6 @@ const SEPARATION = .12;
 // A walker presses into a body that stands still, for its tell, by about one stride; both may then hold still
 // for a whole tell. A few centimetres of overlap cannot be seen; more than this can.
 const CROWD = .1;
-const directions = Array.from({ length: 16 }, (_, i) => ({ x: Math.cos(i * Math.PI / 8), z: Math.sin(i * Math.PI / 8) }));
 const shape = ['kind', 'x', 'z', 'fx', 'fz', 'r', 'half', 'length', 'width', 'travel', 'low', 'forced', 'index', 'total', 'due', 'cast', 'enemyId'];
 const changing = ['tick', 'stepTick', 'nextId', 'downTick', 'freeze', 'pace', 'hero', 'enemies', 'marks', 'projectiles', 'solids', 'story', 'stats', 'lastImpact', 'gateTick'];
 
@@ -41,10 +40,11 @@ function jumpHeight(jump, age) {
   return age > 0 && age < jump.air ? 4 * jump.apex * age * (jump.air - age) / jump.air ** 2 : 0;
 }
 
-function escape(run, marks) {
+function escape(run, marks, cast) {
   const { hero, tuning, gates, solids, tick } = run;
   const ground = groundOf(run), radius = tuning.hero.radius;
-  // A blow that lands before the hero could react to this warning was judged at its own tell.
+  // Only older blows that beat this reaction window were judged at their own tell.
+  if (marks.some(mark => mark.cast === cast && mark.due - tick < REACTION && touches(mark, hero, radius))) return false;
   marks = marks.filter(mark => mark.due - tick >= REACTION);
   if (!marks.length) return true;
   const last = Math.max(...marks.map(mark => mark.due - tick));
@@ -88,7 +88,7 @@ function escape(run, marks) {
         ground.slide(point, dir.x * speed, dir.z * speed, radius, gates, solids);
       }
       const hole = ground.hole(point.x, point.z, run);
-      const height = air ? ground.height(point.x, point.z) : 0;
+      const height = ground.height(point.x, point.z);
       if (air) {
         y += vy;
         vy -= 8 * tuning.jump.apex / tuning.jump.air ** 2;
@@ -96,10 +96,10 @@ function escape(run, marks) {
           air = false;
           y = height;
         }
-      }
+      } else y = height;
       const due = marks.filter(mark => mark.due === tick + t);
       if (hole && (!air || y < height - tuning.fall.depth || due.length) || due.some(mark =>
-        touches(mark, point, radius) && !(mark.low && y - height > tuning.jump.low))) {
+        (!dashing || mark.forced) && touches(mark, point, radius) && !(mark.low && y - height > tuning.jump.low))) {
         legal = false;
         break;
       }
@@ -190,6 +190,7 @@ export function createInspector(run) {
   const faults = [], seen = {};
   const reported = new Set(), casts = new Map(), hurtCasts = new Map(), busy = new Map(), breaches = new Map();
   let tick = run.tick, status = run.status, lastFirst = -Infinity;
+  let hitsTaken = run.stats.hitsTaken;
   let statesBefore = new Map(run.enemies.map(e => [e.id, e.state]));
   const count = name => { seen[name] = (seen[name] ?? 0) + 1; };
   const fault = (rule, enemy, text, key = text) => {
@@ -229,7 +230,7 @@ export function createInspector(run) {
       }
       const live = run.marks.filter(mark => !mark.done && !forced(mark, casts.get(mark.cast) ?? {}));
       if (marks.some(mark => !forced(mark, cast)) && live.some(mark => touches(mark, run.hero, run.tuning.hero.radius)) &&
-        run.status === 'play' && run.hero.state === 'move' && !run.hero.air && !escape(run, live)) {
+        run.status === 'play' && run.hero.state === 'move' && !run.hero.air && !escape(run, live, event.cast)) {
         fault('escape', event.id, `No exit after ${REACTION} ticks for ${event.move}`);
       }
     }
@@ -335,6 +336,11 @@ export function createInspector(run) {
   }
 
   function look(events = []) {
+    const damage = run.stats.hitsTaken - hitsTaken;
+    if (damage > 0 && damage > events.filter(event => event.type === 'hurt').length) {
+      fault('hit', null, 'damage without a hurt event');
+    }
+    hitsTaken = run.stats.hitsTaken;
     if (run.tick === tick && !events.length) return;
     tick = run.tick;
     const cleared = status === 'down' || run.status === 'down' ||

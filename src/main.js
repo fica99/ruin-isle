@@ -279,7 +279,7 @@ ui.restart.addEventListener('click', () => begin(false));
 ui.resume.addEventListener('click', () => { setState('playing'); announce('Resumed.'); });
 ui.pause.addEventListener('click', pause);
 ui.skip.addEventListener('click', () => { if (scene && scene.t > .4) endScene(); });
-ui.sound.addEventListener('click', () => { sound.unlock(); sound.toggle(); showSound(); });
+ui.sound.addEventListener('click', () => { if (lab?.speed) return; sound.unlock(); sound.toggle(); showSound(); });
 function showSound() { ui.sound.textContent = `Sound ${sound.muted ? 'off' : 'on'}`; }
 ui.choices.addEventListener('pointerover', e => { const c = e.target.closest('.card'); if (c && e.pointerType === 'mouse' && Number(c.dataset.index) !== focus) select(Number(c.dataset.index)); });
 ui.choices.addEventListener('click', e => { const c = e.target.closest('.card'); if (c) pick(Number(c.dataset.index)); });

@@ -204,7 +204,7 @@ def mac_runs(devices):
               f'python tools/bench.py --device {shlex.quote(names)} --json -')
     with tempfile.TemporaryFile() as stream:
         with tarfile.open(fileobj=stream, mode='w:gz') as archive:
-            for item in ('dist', 'serve.mjs', 'check.py', 'tools'):
+            for item in ('dist', 'check.py', 'tools'):
                 archive.add(HERE / item, arcname=item, filter=archive_file)
         stream.seek(0)
         response = subprocess.run(['ssh', '--', host, remote], stdin=stream, stdout=subprocess.PIPE, timeout=600)

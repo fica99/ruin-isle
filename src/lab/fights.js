@@ -112,7 +112,7 @@ export function playFight(name, bot, seed, { tuning } = {}) {
       break;
     }
   }
-  return { won, seconds, taken: run.stats.hitsTaken, given, threat: threat / seconds,
+  return { won, seconds, taken: run.stats.hitsTaken, given, threat: seconds ? threat / seconds : 0,
     faults: inspector.faults, seen: inspector.seen, shadowBlows, shadowMisses, tick: run.tick };
 }
 
@@ -133,4 +133,22 @@ export function playLevel(level, bot, seed) {
     inspector.look(step(run, input));
   }
   return { won: win(run), seconds, beats, taken: run.stats.hitsTaken, deaths: run.stats.deaths, faults: inspector.faults, tick: run.tick };
+}
+
+export function limitsOf(scenario, bot, seed, result) {
+  const fight = FIGHTS[scenario], limits = [];
+  const add = (text, name = bot) => limits.push({ scenario, bot: name, seed, tick: result.tick, text });
+  if (fight) {
+    if (bot === 'careful' && !result.won) add('Careful did not win');
+    if (bot === 'careful' && (fight.temple || fight.shadow || scenario.startsWith('shade')) && result.taken > 2) {
+      add(`Careful took ${result.taken} hits`);
+    }
+    if (fight.shadow && bot === 'idle' && (!result.shadowBlows || result.shadowMisses)) {
+      add(`${result.shadowMisses} of ${result.shadowBlows} Shadow blows missed a stationary hero`);
+    }
+  } else if (bot === 'walker' || bot === 'careful') {
+    if (!result.won) add('Walker did not finish', 'walker');
+    if (scenario === 'temple' && result.taken > 2) add(`Careful took ${result.taken} hits in total`);
+  }
+  return limits;
 }
