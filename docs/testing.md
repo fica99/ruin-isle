@@ -1,0 +1,79 @@
+# Как проверять игру
+
+Здесь все проверки игры. Одна строка — одна команда. Сначала `npm ci`.
+
+## Что запускать и когда
+
+| Когда | Команда | Что проверяет |
+|---|---|---|
+| После любой правки | `npm test` | Правила, прыжок, враги, храм, сохранения, темп кадров, лаборатория. Меньше 10 секунд |
+| Правка врагов, боя или уровня | `npm run fights` | Все боты против всех врагов на 20 зёрнах. Печатает победы, урон, длину каждого шага |
+| Перед PR | `npm run build`, потом `npm run smoke` | Игра грузится в Chromium и WebKit, ходит, прыгает, бьёт, ставится на паузу |
+| Перед PR, вся игра | `uv run --no-project --with playwright python check.py` | Весь луг клавиатурой, геймпадом и пальцем |
+| Сыграть руками или агентом | `npm run play -- start`, потом `look`, `do`, `stop` | Настоящая игра в браузере. Игра ждёт между командами |
+| Скорость на этом компьютере | `npm run bench` | Кадры в секунду, пропуски, самая долгая пауза. Размеры из `tools/devices.json` |
+| Скорость на любом устройстве | открыть `/?lab=bench` | Игра сама играет 45 секунд и пишет ответ: «Steady», «Almost steady» или «Not steady» |
+
+На каждый PR GitHub сам запускает `npm test`, `npm run fights`, сборку и `smoke` (файл `.github/workflows/check.yml`). Скорость там не меряется: у GitHub нет видеокарты.
+
+## Боты и инспектор
+
+Боты — это простые игроки в `src/lab/bots.js`. Они видят только то, что видит человек:
+
+- `careful` — внимательный игрок. Видит знак удара через 0,22 секунды.
+- `clumsy` — новичок. Смотрит по сторонам, отвечает поздно и иногда забывает увернуться.
+- `masher`, `chaser`, `circler`, `dasher` — бьют, бегут, кружат, всё время делают рывок.
+- `idle` — стоит на месте.
+- `walker` — проходит уровень целиком.
+
+Инспектор (`src/lab/inspect.js`) смотрит каждый шаг игры и ничего не меняет. Он проверяет:
+
+- у каждого удара было полное предупреждение;
+- удар попал туда, где был знак;
+- от удара можно было уйти;
+- нападают не больше двух врагов сразу;
+- никто не стоит в стене и не застрял.
+
+Если что-то не так, `npm run fights` пишет правило, зерно и шаг. По ним ошибку можно повторить.
+
+## Запись игры
+
+`src/lab/record.js` пишет игру: начало и все нажатия. Запись проигрывается шаг в шаг. Найденную ошибку можно сохранить как запись и сделать из неё тест.
+
+## Чему не верить
+
+- Размер телефона в браузере компьютера — это не телефон.
+- Playwright WebKit — это не Safari.
+- Скорость на настоящем iPhone мы не меряли. Её меряет человек по ссылке `/?lab=bench`.
+
+## Что чем проверено
+
+| Механика | Проверка |
+|---|---|
+| Ходьба | `sim.test.js`: «walking stays on land…»; `check.py`; `smoke` |
+| Прыжок | `sim-jump.test.js`: высота, длина, ранние и поздние нажатия; `smoke` |
+| Падение в провал | `sim-jump.test.js`: «the hole takes a walker…»; `sim-temple.test.js` |
+| Рывок | `sim.test.js`: «dash distance…»; `sim-jump.test.js`: рывок в воздухе |
+| Три удара мечом | `sim.test.js`: «strike chain…», «strike assists…» |
+| Знаки и попадания | инспектор в `npm run fights`; `lab.test.js` ловит шесть подложенных ошибок |
+| Слизень: прыжок | `fights`: `blob-hop` |
+| Разбойник: удар | `fights`: `raider-cut` |
+| Кабан: разбег и удар о стену | `fights`: `tusker-charge`, `tusker-crash` |
+| Страж: удар, взмах, камни, усталость | `fights`: `warden-slam`, `warden-sweep`, `warden-stones`; `sim.test.js` |
+| Тень-разбойник храма | `fights`: `shade-cut`, `temple-waves` |
+| Тень: удар, низкий взмах, последний удар | `fights`: `shadow-slam`, `shadow-sweep`, `shadow-last`; `sim-temple.test.js` |
+| Очередь нападения | `sim.test.js`: «two attack tokens…»; инспектор |
+| Сердца и повтор | `sim.test.js`: «a hit costs one heart…»; `check.py keys` (одно падение) |
+| Зеркала | `sim.test.js`: «the mirror trace…»; `check.py` |
+| Ворота | `sim.test.js`; `sim-temple.test.js` (двор и дым) |
+| Сундуки и каждый подарок | `sim.test.js`: «cards freeze offers…»; `check.py`; `smoke` |
+| Осыпь лестницы | `sim-temple.test.js`: «the stairs crumble…» |
+| Четыре огня | `sim-temple.test.js`: «a careful player and a clumsy one…» |
+| Пролог от лестницы до моря | `sim-temple.test.js`; `fights`: уровень `temple` |
+| Сохранения | `sim-levels.test.js`; `sim-temple.test.js`: «each temple step survives JSON…» |
+| Запись игры | `lab.test.js`: «a recording replays tick for tick» |
+| Пауза | `check.py focus`; `smoke` |
+| Темп кадров | `pace.test.js`; `npm run bench`; `/?lab=bench` |
+| Первый запуск, пропуск, берег, меню, настройки | пока нет проверки |
+| Звук после первого нажатия | пока нет проверки |
+| Потеря картинки (lost context) | пока нет проверки |

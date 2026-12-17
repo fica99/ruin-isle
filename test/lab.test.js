@@ -111,3 +111,32 @@ test('a recording replays tick for tick', () => {
     assert.throws(() => replay({ ...saved, orders: 'no movement' }), /Malformed/);
   }
 });
+
+test('the lab stays out of the player\'s bundle', async () => {
+  const { build } = await import('esbuild');
+  for (const lab of [false, true]) {
+    const { metafile, outputFiles } = await build({ entryPoints: ['src/main.js'], bundle: true, minify: true, format: 'esm', write: false,
+      metafile: true, define: { LAB: String(lab) }, logLevel: 'silent' });
+    assert.deepEqual(Object.keys(metafile.inputs).filter(file => file.includes('src/lab/')), []);
+    const code = outputFiles[0].text;
+    assert.ok(code.includes('./speed.js'));
+    // Only a build made for the lab knows the controls' file at all.
+    assert.equal(code.includes('./control.js'), lab);
+  }
+});
+
+test('the order language of play.py parses and times right', async () => {
+  const { plan } = await import('../src/lab/orders.js');
+  assert.deepEqual(plan('forward 1.2, jump, left+strike 0.3, wait 0.5, turn right 45, forward+right'), [
+    { ticks: 72, hold: ['forward'], tap: [], turn: 0 },
+    { ticks: 6, hold: [], tap: ['jump'], turn: 0 },
+    { ticks: 18, hold: ['left'], tap: ['strike'], turn: 0 },
+    { ticks: 30, hold: [], tap: [], turn: 0 },
+    { ticks: Math.round(Math.PI / 4 / 2.3 * 60), hold: [], tap: [], turn: Math.PI / 4 },
+    { ticks: 18, hold: ['forward', 'right'], tap: [], turn: 0 }
+  ]);
+  for (const bad of ['fly 1', 'forward -1', 'forward 1 2', 'turn up 30', 'wait+jump', 'forward+back+left', 'wait 61', Array(101).fill('jump').join(',')]) {
+    assert.throws(() => plan(bad), Error, bad.slice(0, 20));
+  }
+  assert.throws(() => plan('fly'), /Known orders: forward/);
+});
