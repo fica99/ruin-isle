@@ -48,12 +48,12 @@ export function makeShots() {
         lens = 38;
       }
     } else if (step === 'fall') {
-      // Thrown over the edge: from the court's rim the eye follows him down, the temple dark behind.
-      const from = story.from ?? SPOTS.doorCourt;
+      // Thrown over the edge: from out over the sea the eye sees him fall, and the temple's lights die above him.
+      const near = smoothstep(300, 430, t);
       want = 1;
-      at.set(from.x - 3, (from.y ?? 33.5) + 3.5 - smoothstep(60, 430, t) * 6, from.z - 5);
-      to.set(hero.x, Math.max(hero.y, SEA - 2) + 1, hero.z);
-      lens = 46 - 12 * smoothstep(80, 400, t);
+      at.set(84 - near * 6, 7 - near * 9, -100 + near * 6);
+      to.set(hero.x + (52 - hero.x) * .35 * (1 - near), hero.y + (52 - hero.y) * .4 * (1 - near), hero.z + (-160 - hero.z) * .35 * (1 - near));
+      lens = 34 + near * 8;
     }
     on = calm ? (want > .3 ? Math.min(want, .85) : 0) : ease(on, want, 3.2, real);
     rig.on = on;

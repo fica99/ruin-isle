@@ -92,12 +92,14 @@ void main() {
     bool low = uKind < 3.5;
     float front = limit * (low ? mix(.12, 1., uFill) : mix(1., .095, uFill));
     float gap = low ? front - r : abs(r - front);
-    float crest = 1. - smoothstep(.055, low ? .19 : .13, abs(r - front));
-    float band = (1. - smoothstep(.14, low ? .74 : .25, gap)) * (low ? step(0., gap) : 1.);
+    float crest = 1. - smoothstep(low ? .14 : .055, low ? .36 : .13, abs(r - front));
+    float band = (1. - smoothstep(.14, low ? 1.3 : .25, gap)) * (low ? step(0., gap) : 1.);
+    // The low wave rolls out with two smaller crests behind it: a thing to jump, not a place to leave.
+    if (low) crest = max(crest, max(1. - smoothstep(.06, .16, abs(gap - .55)), 1. - smoothstep(.05, .12, abs(gap - 1.0))) * .6);
     float ray = abs(fract(atan(vLocal.y, vLocal.x) * (8. / 3.141593)) - .5);
     float teeth = (1. - smoothstep(.13, .31, ray)) * (1. - smoothstep(.13, .38, abs(r - front - .22)));
     float border = 1. - smoothstep(.035, .11, limit - r);
-    float k = max(max(crest * .94, band * .48), low ? border * .32 : teeth * .75);
+    float k = max(max(crest * .94, band * (low ? .36 : .48)), low ? border * .32 : teeth * .75);
     vec3 c = low ? mix(vec3(.15, .35, 1.15), vec3(.56, .94, 1.55), crest) : mix(vec3(.65, .24, 1.), vec3(1.35, .73, 1.65), crest);
     gl_FragColor = vec4(c * k, k * .8) * uAlpha;
     return;
