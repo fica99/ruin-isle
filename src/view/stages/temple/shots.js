@@ -18,10 +18,12 @@ export function makeShots() {
     let want = 0, lens = 48;
     if (step === 'climb' && run.tick < 200) {
       // The first breath: low behind the hero, the stairs going up and the lit temple over them.
+      // A tall screen keeps the hero in the picture: the eye looks more up the stairs and less towards the temple.
+      const tall = typeof innerWidth === 'number' && innerWidth < innerHeight;
       want = 1 - smoothstep(110, 200, run.tick);
-      at.set(hero.x + 1.4, hero.y + 1.5, hero.z + 6);
-      to.set(TEMPLE.x * .35, TEMPLE.y * .55 + hero.y * .45, TEMPLE.z * .5 + hero.z * .5);
-      lens = 44;
+      at.set(hero.x + (tall ? .5 : 1.4), hero.y + 1.5, hero.z + (tall ? 7.5 : 6));
+      to.set(TEMPLE.x * (tall ? .12 : .35), TEMPLE.y * .55 + hero.y * .45, TEMPLE.z * .5 + hero.z * .5);
+      lens = tall ? 58 : 44;
     } else if (step === 'terrace' && story.fireTick !== null) {
       // A fire dies: the eye turns to it for a moment, from over the hero's shoulder.
       const since = run.tick - story.fireTick, index = Math.max(0, story.fires.lastIndexOf(0));
