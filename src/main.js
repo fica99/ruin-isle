@@ -331,8 +331,10 @@ function frame(now) {
   if (state === 'ready') { titleShot(); rig.shot.at.x += Math.sin(now * .00011) * .7 * (calm ? 0 : 1); rig.shot.at.y += Math.sin(now * .00017) * .22 * (calm ? 0 : 1); }
   view.post.grade.uHurt.value += ((run.hero.immune > 40 ? 1 : run.status === 'down' ? .8 : 0) - view.post.grade.uHurt.value) * Math.min(1, real * 9);
   view.post.grade.uFadeOut.value += ((run.status === 'down' && run.downTick > 55 ? 1 : 0) - view.post.grade.uFadeOut.value) * Math.min(1, real * 7);
+  // Before the picture: a new size clears the canvas.
+  if (playing) view.measure(passed, run.enemies.length > 0);
   view.render(run, mix, dt, real, false, calm);
-  if (playing) { hud(); label(); view.measure(passed, run.stepName !== 'grass' && run.stepName !== 'puzzle'); sound.air(now / 1000, Math.hypot(run.hero.vx, run.hero.vz), run.hero.z > 3, false); }
+  if (playing) { hud(); label(); sound.air(now / 1000, Math.hypot(run.hero.vx, run.hero.vz), run.hero.z > 3, false); }
 }
 
 window.addEventListener('resize', () => view?.resize());
@@ -342,6 +344,8 @@ help();
   const quality = /^[0-3]$/.test(params.get('quality') ?? '') ? Number(params.get('quality')) : null;
   run = createRun({ seed: fixedSeed ?? newSeed(), step: startStep, firstVisit: !visited });
   view = await createView(ui.world, rig, { quality });
+  await view.warm(run);
+  sound.prepare();
   view.reset(run, false);
   titleShot();
   ui.loading.hidden = true;

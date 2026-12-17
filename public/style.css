@@ -50,7 +50,7 @@ h1, h2 { font: 700 1em/1 Almendra, serif; letter-spacing: -.01em; text-wrap: bal
 #hud { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 #hud > * { transition: opacity 250ms; }
 #hud button { pointer-events: auto; }
-#hearts { position: absolute; top: var(--top); left: var(--left); display: flex; flex-wrap: wrap; gap: 5px; filter: drop-shadow(0 1px 4px #1d162a80); }
+#hearts { position: absolute; top: var(--top); left: var(--left); display: flex; flex-wrap: wrap; gap: 5px; }   /* no filter: with the lost-heart move it stops the picture for 100 ms */
 #hearts svg { width: 30px; height: 30px; }
 #hearts svg { --rim: #2b2638d9; --core: #f2a64a; }
 #hearts .empty { --core: #6c6173; }

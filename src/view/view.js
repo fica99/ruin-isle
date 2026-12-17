@@ -79,22 +79,45 @@ export async function createView(canvas, rig, { quality = null } = {}) {
   }
   resize();
 
-  // Frame time over two seconds decides; going up needs a long calm stretch, and it never swings back twice.
-  let sum = 0, count = 0, calm = 0, ceiling = QUALITY.length - 1;
+  /** Draws everything once, also what is hidden or behind you, so shaders and buffers are ready before the first step. */
+  async function warm(run) {
+    foes.prepare();
+    rig.reset(run.hero);
+    view.render(run, 1, 0, 0);
+    await renderer.compileAsync(scene, rig.camera);
+    const before = [];
+    scene.traverse(o => { before.push([o, o.visible, o.frustumCulled]); o.visible = true; o.frustumCulled = false; });
+    const empty = before.map(([o]) => o.geometry).filter(g => g?.instanceCount === 0);
+    for (const g of empty) g.instanceCount = 1;
+    post.render(scene, rig.camera);
+    for (const g of empty) g.instanceCount = 0;
+    for (const [o, visible, culled] of before) { o.visible = visible; o.frustumCulled = culled; }
+    foes.reset();
+    // Reading one pixel back waits until the graphics card has really done it.
+    const gl = renderer.getContext();
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+  }
+
+  // Two seconds of frames decide, without their three worst: one hitch is not a slow machine.
+  // Going up needs ten calm seconds and a pause between fights. A level that was too slow twice is not tried again, so it cannot flicker.
+  const slow = matchMedia('(pointer: coarse)').matches ? 34 : 18, falls = QUALITY.map(() => 0);
+  let frames = [], sum = 0, calm = 0, settle = 3000;
   const recent = [];
   function measure(ms, fighting) {
-    if (ms <= 0 || ms > 250) return;
+    if (ms <= 0) return;
     recent.push(ms);
     if (recent.length > 240) recent.shift();
+    if (settle > 0) { settle -= ms; return; }
+    frames.push(ms);
     sum += ms;
-    count++;
     if (sum < 2000) return;
-    const average = sum / count;
-    sum = count = 0;
-    if (quality !== null) return;
-    if (average > 18 && level > 0) { ceiling = level = level - 1; calm = 0; resize(); }
-    else if (average < 17.2 && !fighting && level < ceiling) { if (++calm >= 5) { level++; calm = 0; resize(); } }
-    else calm = 0;
+    const kept = frames.sort((a, b) => a - b).slice(0, -3), average = kept.reduce((a, b) => a + b, 0) / kept.length;
+    frames = [];
+    sum = 0;
+    if (quality !== null || !kept.length) return;
+    if (average > slow && level > 0) { falls[level--]++; calm = 0; settle = 1000; resize(); }
+    else if (average > 17.2) calm = 0;
+    else if (++calm >= 5 && !fighting && level < QUALITY.length - 1 && falls[level + 1] < 2) { level++; calm = 0; settle = 1000; resize(); }
   }
 
   const at = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3(), center = new THREE.Vector3();
@@ -104,8 +127,8 @@ export async function createView(canvas, rig, { quality = null } = {}) {
     const h = run.hero, x = lerp(h.px, h.x, mix), z = lerp(h.pz, h.z, mix);
     return out.set(x, z < 1.4 ? FLOOR : height(x, z), z);
   }
-  return {
-    renderer, rig, scene, effects, hero, foes, ruins, post, grassAt, resize, measure,
+  const view = {
+    renderer, rig, scene, effects, hero, foes, ruins, post, grassAt, resize, measure, warm,
     get stats() { return stats; },
     get frame() {
       const sorted = [...recent].sort((a, b) => a - b), pick = p => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? 0;
@@ -115,7 +138,7 @@ export async function createView(canvas, rig, { quality = null } = {}) {
       foes.reset();
       effects.reset();
       hero.reset();
-      if (fresh) grass.regrow();
+      if (fresh) { grass.regrow(); settle = 3000; frames = []; sum = 0; }
       place(run, 1, at);
       rig.reset(run.hero);
     },
@@ -182,4 +205,5 @@ export async function createView(canvas, rig, { quality = null } = {}) {
       return { x: (out.x * .5 + .5) * width, y: (.5 - out.y * .5) * tall, ahead: out.z < 1 };
     }
   };
+  return view;
 }

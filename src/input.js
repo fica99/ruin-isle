@@ -13,7 +13,7 @@ export function createInput({ surface, stick, strikeButton, dashButton }) {
   let strike = false, dash = false, turnX = 0, turnY = 0, armed = false;       // armed: presses count for the game
   let moveId = null, baseX = 0, baseY = 0, tx = 0, tz = 0;
   let lookId = null, lookX = 0, lookY = 0, dragged = 0, press = null;
-  let pad = { x: 0, z: 0, cx: 0, cy: 0 }, padIndex = null, padWas = null, padDirection = '', padRepeat = 0;
+  let pad = { x: 0, z: 0, cx: 0, cy: 0 }, padIndex = null, padWas = null, padAxes = [], padDirection = '', padRepeat = 0;
   const locked = () => document.pointerLockElement === surface;
   const fresh = name => { if (armed) { if (name === 'strike') strike = true; else dash = true; } };
 
@@ -118,7 +118,7 @@ export function createInput({ surface, stick, strikeButton, dashButton }) {
     const busy = p => p.buttons.some(b => b.pressed) || p.axes.slice(0, 4).some(a => Math.abs(a) > .3);
     const now = pads.find(busy) ?? pads.find(p => p.index === padIndex) ?? pads[0];
     if (!now) return;
-    if (now.index !== padIndex) { padIndex = now.index; padWas = null; }
+    if (now.index !== padIndex) { padIndex = now.index; padWas = null; padAxes = []; }
     const axis = (a, b) => {
       const x = now.axes[a] || 0, y = now.axes[b] || 0, l = Math.hypot(x, y), gain = l > .18 ? Math.min(1, (l - .18) / .78) / l : 0;
       return [x * gain, y * gain];
@@ -127,7 +127,11 @@ export function createInput({ surface, stick, strikeButton, dashButton }) {
     const was = padWas ?? b, hit = k => b[k] && !was[k];
     [pad.x, pad.z] = axis(0, 1);
     [pad.cx, pad.cy] = axis(2, 3);
-    if (busy(now)) device = 'pad';
+    // A stick that rests off its centre must not take the game away from the keyboard: only a change counts.
+    const axes = now.axes.slice(0, 4);
+    if (now.buttons.some(b => b.pressed) || busy(now) && axes.some((a, i) => Math.abs(a - (padAxes[i] ?? a)) > .02)) device = 'pad';
+    padAxes = axes;
+    if (device !== 'pad') return void (padWas = b);
     // Squared turn: small corrections stay small.
     turnX += pad.cx * Math.abs(pad.cx) * dt * 3.3;
     turnY += pad.cy * Math.abs(pad.cy) * dt * 2.1;

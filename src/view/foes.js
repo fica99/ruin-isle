@@ -299,6 +299,15 @@ export function makeFoes(parts, raider, heroClips) {
   const spare = { blob: [], raider: [], tusker: [], warden: [] };
   return {
     group, live,
+    /** Builds as many as a fight needs, so the first one to appear costs nothing. They stand in the scene until reset(). */
+    prepare() {
+      for (const [type, n] of Object.entries({ blob: 3, raider: 1, tusker: 1, warden: 1 })) for (let i = 0; i < n; i++) {
+        const f = make[type]();
+        f.type = type;
+        live.set(`${type}${i}`, f);
+        group.add(f.group);
+      }
+    },
     reset() { for (const [id, f] of live) { group.remove(f.group); spare[f.type].push(f); live.delete(id); } },
     update(run, mix, dt, real) {
       const seen = new Set();

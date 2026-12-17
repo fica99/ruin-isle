@@ -6,25 +6,28 @@ export function createSound() {
   try { muted = localStorage.getItem(preference) === 'off'; } catch { /* private mode */ }
   const level = () => muted ? 0 : .8;
 
-  function unlock() {
+  /** Opening the sound device can stop the page for 200 ms, so it happens while the island loads. It stays silent until unlock(). */
+  function prepare() {
     const Audio = window.AudioContext || window.webkitAudioContext;
-    if (!Audio || dead) return;
+    if (!Audio || dead || context) return;
     try {
-      if (!context) {
-        context = new Audio();
-        output = context.createGain();
-        output.gain.value = level();
-        const press = context.createDynamicsCompressor();
-        press.threshold.value = -18;
-        press.ratio.value = 4;
-        output.connect(press).connect(context.destination);
-        noise = context.createBuffer(1, context.sampleRate * 3, context.sampleRate);
-        const samples = noise.getChannelData(0);
-        for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
-        startWind();
-      }
-      if (context.state !== 'running') context.resume().catch(() => {});
+      context = new Audio();
+      output = context.createGain();
+      output.gain.value = level();
+      const press = context.createDynamicsCompressor();
+      press.threshold.value = -18;
+      press.ratio.value = 4;
+      output.connect(press).connect(context.destination);
+      noise = context.createBuffer(1, context.sampleRate * 3, context.sampleRate);
+      const samples = noise.getChannelData(0);
+      for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
     } catch { dead = true; context = undefined; }
+  }
+  function unlock() {
+    prepare();
+    if (!context) return;
+    if (!wind) startWind();
+    if (context.state !== 'running') context.resume().catch(() => {});
   }
   function startWind() {
     const source = context.createBufferSource(), low = context.createBiquadFilter(), high = context.createBiquadFilter();
@@ -77,7 +80,7 @@ export function createSound() {
   const chime = (notes, at, gap, gain, length = 1.1) => notes.forEach((n, i) => ring(song[n], at + i * gap, gain, length, [1, 2.01, 3.9]));
 
   return {
-    unlock,
+    prepare, unlock,
     get muted() { return muted; },
     toggle() {
       muted = !muted;
