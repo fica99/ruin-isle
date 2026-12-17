@@ -12,7 +12,6 @@
 ## Как запустить
 
 ```
-cd prototypes/ruin-isle
 npm ci
 npm run build
 npm run serve
