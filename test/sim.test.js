@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CARDS, deal } from '../src/cards.js';
 import { addEnemy, distance, facingToward, touches } from '../src/enemies.js';
-import { trace } from '../src/puzzle.js';
+import { trace } from '../src/levels/meadow/puzzle.js';
 import { choose, createRun, step } from '../src/sim.js';
-import { PLACES, settle, walk } from '../src/world.js';
+import { PLACES, settle, walk } from '../src/levels/meadow/land.js';
 
 function deepFreeze(value) {
   if (value && typeof value === 'object') {

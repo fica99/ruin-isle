@@ -1,4 +1,5 @@
-import { PLACES, clamp, raycast, settle, slide } from './world.js';
+import { clamp } from './geometry.js';
+import { PLACES, raycast, settle, slide } from './levels/meadow/land.js';
 
 export const radians = degrees => degrees * Math.PI / 180;
 export const distance = (a, b) => Math.hypot(b.x - a.x, b.z - a.z);

@@ -1,7 +1,7 @@
 // The hero: a KayKit rig with our own proportions, a cape and a scarf that hang on real cloth, and a blade that leaves light.
 import * as THREE from 'three';
 import { stone, toon, shared } from './light.js';
-import { height } from '../world.js';
+import { height } from '../levels/meadow/land.js';
 
 const ease = (value, goal, rate, dt) => value + (goal - value) * (1 - Math.exp(-rate * dt));
 export const HERO_SCALE = .74;

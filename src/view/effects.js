@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { NOISE, shared, MEADOW } from './light.js';
 import { BEAM_Y } from './ruins.js';
-import { FLOOR, PLACES, height } from '../world.js';
+import { FLOOR, PLACES, height } from '../levels/meadow/land.js';
 
 const rand = (a = 1, b) => b === undefined ? Math.random() * a : a + Math.random() * (b - a);
 const lerp = (a, b, t) => a + (b - a) * t;

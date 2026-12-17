@@ -9,7 +9,7 @@ import { makeHero } from './hero.js';
 import { makeFoes } from './foes.js';
 import { makeEffects } from './effects.js';
 import { makePost } from './post.js';
-import { FLOOR, height } from '../world.js';
+import { FLOOR, height } from '../levels/meadow/land.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
 // Grass density, pixel ratio, shadow size. The frame time picks the row.

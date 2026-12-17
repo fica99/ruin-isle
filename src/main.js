@@ -4,7 +4,7 @@ import { createSound } from './sound.js';
 import { createView } from './view/view.js';
 import { DT, choose, createRun, step } from './sim.js';
 import { CARDS } from './cards.js';
-import { FLOOR, PLACES, height } from './world.js';
+import { FLOOR, PLACES, height } from './levels/meadow/land.js';
 
 const $ = id => document.getElementById(id);
 const ui = Object.fromEntries(['world', 'stick', 'strike', 'dash', 'hud', 'hearts', 'owned', 'boss', 'boss-fill', 'boss-chip', 'hint', 'label', 'ready', 'play', 'ready-hint', 'loading', 'choosing',

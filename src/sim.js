@@ -1,7 +1,8 @@
-import { PLACES, clamp, raycast, slide } from './world.js';
+import { clamp } from './geometry.js';
+import { PLACES, raycast, slide } from './levels/meadow/land.js';
 import { TUNING } from './tuning.js';
 import { deal } from './cards.js';
-import { initialMirrors, trace } from './puzzle.js';
+import { initialMirrors, trace } from './levels/meadow/puzzle.js';
 import {
   addEnemy, body, clearRay, damage, distance, enemyImpacts, facing, facingToward,
   flinch, hittable, moveEnemies, position, radians, rayDisc, separateBodies, touches
