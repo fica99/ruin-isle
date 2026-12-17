@@ -67,7 +67,7 @@ export async function build(kit, { ruins: file }, breathe) {
     picture('warden', 300, [-6, 6, -15], [1, 2.5, -30], 50)
   ];
   return {
-    name: 'meadow', group, mood, camera, views, ground, grassAt, lampAt: ruins.lampAt, fade: ruins.fade,
+    name: 'meadow', group, mood, camera, views, ground, lampAt: ruins.lampAt, fade: ruins.fade,
     lift: (x, z) => z < 3 ? .07 : .12,
     markDepth: (x, z) => z < 3,
     reset(run, fresh) { if (fresh) grass.regrow(); light.reset(); },
@@ -75,6 +75,7 @@ export async function build(kit, { ruins: file }, breathe) {
     event(e, run, calm) {
       light.event(e, run, calm);
       if (e.type !== 'swing') return;
+      e.cut = e.z > 3 && grassAt(e.x + e.fx, e.z + e.fz) > .4;          // the sound of it
       effects.leaves(grass.cut(e.x, e.z, e.fx, e.fz, e.reach + .1, e.half, grassAt), e.fx, e.fz);
       swipe = 1;
       sweep.set(e.x, e.z, 1.6, e.index === 1 ? -1 : 1);

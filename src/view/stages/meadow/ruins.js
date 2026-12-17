@@ -1,7 +1,8 @@
 // The stones that Blender built: where they stand, how doors, mirrors and chests move, and the light that runs through them.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { FLOOR, PLACES, COLLIDERS, height, clamp, smoothstep } from './land.js';
+import { clamp, smoothstep } from '../../../geometry.js';
+import { FLOOR, PLACES, COLLIDERS, height } from './land.js';
 import { stone, toon } from '../../light.js';
 
 const ease = (value, goal, rate, dt) => value + (goal - value) * (1 - Math.exp(-rate * dt));
@@ -65,7 +66,7 @@ export function makeRuins(parts) {
     return { holder, material, x: holder.position.x, z: holder.position.z, fade: 1 };
   });
   const doors = { front: held('door_front', stone({ carve: glow.front, moss: .6 })), court: held('door_court', stone({ carve: glow.gate, moss: .5, fade: true })), far: held('door_far', stone({ carve: glow.far, moss: .6 })) };
-  const sink = { front: 4.75, court: 3.4, far: 5.7 }, shut = { front: 1, court: 0, far: 1 };
+  const sink = { front: 4.75, court: 3.4, far: 5.7 };
 
   // Source, mirrors, chests stand on the land as it is there.
   const put = (name, place, y, material) => {
@@ -142,7 +143,7 @@ outgoingLight = skyColor(normalize(bounce + vec3(0., .25, 0.))) * .85 + vec3(.10
   group.traverse(o => { if (!moving.has(o)) o.matrixAutoUpdate = false; });
   let veil = 1;
   return {
-    group, crystal, mirrors, chests, hill, lamps, glow, pillars, doors,
+    group,
     lampAt(i, out) { return lamps[i].lamp.getWorldPosition(out); },
     update(run, time, dt, still) {
       const fed = run.story.beam.fed;
@@ -160,7 +161,6 @@ outgoingLight = skyColor(normalize(bounce + vec3(0., .25, 0.))) * .85 + vec3(.10
         if (state === 'opening') up = 1 - smoothstep(.15, 1.75, t);
         else if (state === 'shut' && name === 'court') up = smoothstep(0, .42, t);
         else if (state === 'open' && name !== 'front') up = 1 - smoothstep(0, 1.8, t);
-        shut[name] = up;
         const door = doors[name], moving = up > .001 && up < .999 && !still;
         door.position.y = door.userData.home.y - (1 - up) * sink[name];
         door.position.x = door.userData.home.x + (moving ? Math.sin(time * 61) * .018 : 0);
@@ -179,7 +179,6 @@ outgoingLight = skyColor(normalize(bounce + vec3(0., .25, 0.))) * .85 + vec3(.10
         mirror.angle += mirror.spin * Math.min(dt, .033);
         if (still) { mirror.angle = goal; mirror.spin = 0; }
         mirror.head.rotation.y = mirror.angle;
-        mirror.head.children[1].rotation.y = 0;
       }
       const { small, big } = chests;
       small.open = ease(small.open, run.story.chests.small === 'open' ? 1 : 0, 6, dt);

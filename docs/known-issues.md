@@ -33,5 +33,6 @@ Tests and documents
 22. FIXED before publishing: dist/ now ships the licence texts of the fonts and three.js.
 23. read: build.mjs breaks on a path with a space.
 Cost (counted, not measured)
-24. grass vertices on bare ground (62-89% in court/Warden views), MSAA depth resolve, discard in every material, floor casting shadows, cloud texture 44 MB on phones, full render while paused, dead code and unused clips (about 50 KB).
+24. FIXED: grass vertices on bare ground, MSAA depth resolve, discard in every material, floor casting shadows, cloud texture 44 MB on phones, full render while paused. Still there: unused animation clips (about 50 KB).
+25. measured: no real iPhone was measured. Speed is known on a PC and on a Mac M1 (Chrome and Playwright WebKit, which is not Safari).
 Fixed in this round: start hitch, quality drop for good, blank frame on a quality step, phone limit 34 ms, off-centre stick blocking the keyboard.

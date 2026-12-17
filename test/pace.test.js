@@ -56,15 +56,12 @@ test('the snapped clock tracks a minute of jitter and missing callbacks', () => 
     const pace = createPace(), display = screen(pace, rate);
     display.run(2);
     const start = display.now, frame = display.next();
-    let seconds = frame.real, since = frame.draw ? 0 : frame.since;
+    let seconds = frame.real;
     for (let i = 1; display.now - start < 60000; i++) {
       if (i % 127 === 0) display.miss(2);
       assert.equal(display.next(), frame);
       seconds += frame.real;
       if (i < 120) assert.ok(Math.abs(frame.real * rate - 1) <= .06, `${rate} Hz: ${frame.real}`);
-      since += frame.real;
-      assert.ok(Math.abs(frame.since - since) < 1e-9);
-      if (frame.draw) since = 0;
     }
     assert.ok(Math.abs(seconds * 1000 - (display.now - start)) < 20, `${rate} Hz: ${seconds} s`);
     pace.restart();
@@ -93,9 +90,9 @@ test('scale drops quickly, recovers slowly and settles below the GPU limit', () 
   assert.ok(attempts[1][0] - changes[firstUp + 1][0] >= 30000);
   assert.ok(changes.length < 18, JSON.stringify(changes));
   assert.ok(scale >= .6 && scale <= (1000 / 60 - 3) / 19, String(scale));
-  const fixed = createPace({ sharp: .8 });
+  const fixed = createPace({ sharp: true });
   screen(fixed, 60, () => 22).run(10);
-  assert.equal(fixed.scale, .8);
+  assert.equal(fixed.scale, 1);
   assert.equal(fixed.rate, 60);
 });
 
@@ -119,6 +116,19 @@ test('one long hitch keeps scale and cadence and drops excess time', () => {
   assert.equal(lagging.scale, 1);
   assert.equal(lagging.rate, 60);
   assert.ok(lagging.stats.missed < 4, String(lagging.stats.missed));
+  const fast = createPace(), smooth = screen(fast, 120);
+  smooth.run(3);
+  let stamp = Math.ceil(smooth.now) + 2, passed = 0, seconds = 0;
+  for (let i = 0; i < 1200; i++) {
+    const step = [14, 3, 14, 2, 14, 3][i % 6];
+    passed += step;
+    seconds += fast.tick(stamp += step).real;
+  }
+  assert.ok(Math.abs(seconds * 1000 - passed) < 40, `${seconds} s for ${passed} ms`);
+  const uneven = createPace();
+  stamp = 0;
+  for (let i = 0; i < 1200; i++) uneven.tick(stamp += i < 200 ? 50 / 3 : [25, 25, 25, 25, 25, 8, 8, 9, 8, 9][i % 10]);
+  assert.equal(uneven.rate, 60);
 });
 
 test('slow mode waits for sustained misses at the lowest scale', () => {

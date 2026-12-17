@@ -13,8 +13,8 @@ const $ = id => document.getElementById(id);
 const ui = Object.fromEntries(['world', 'stick', 'strike', 'dash', 'jump', 'hud', 'hearts', 'owned', 'boss', 'boss-fill', 'boss-chip', 'hint', 'label', 'ready', 'play', 'ready-hint', 'loading', 'choosing',
   'choices', 'paused', 'resume', 'restart', 'sound', 'result', 'again', 'facts', 'result-cards', 'bars', 'live', 'pause', 'skip'].map(id => [id, $(id)]));
 const params = new URLSearchParams(location.search), motion = matchMedia('(prefers-reduced-motion: reduce)');
-const quality = /^[0-3]$/.test(params.get('quality') ?? '') ? Number(params.get('quality')) : null, sharp = quality !== null ? true : null;
-const pace = createPace({ sharp });
+const quality = /^[0-3]$/.test(params.get('quality') ?? '') ? Number(params.get('quality')) : null;
+const pace = createPace({ sharp: quality !== null });
 const fixedSeed = /^\d+$/.test(params.get('seed') ?? '') ? Number(params.get('seed')) >>> 0 : null;
 const level = 'meadow';                                    // the only place the view can show so far
 const stepNames = LEVELS[level].steps;
@@ -244,7 +244,6 @@ function result() {
 
 function happen(events) {
   for (const e of events) {
-    if (e.type === 'swing') e.cut = e.z > 3 && view.stage.grassAt(e.x + e.fx, e.z + e.fz) > .4;
     view.event(e, run, motion.matches);
     sound.event(e);
     switch (e.type) {
@@ -308,7 +307,7 @@ window.addEventListener('keydown', e => {
 });
 window.addEventListener('blur', () => { pace.restart(); pause(); });
 input.onLost(pause);
-document.addEventListener('visibilitychange', () => { pace.restart(); if (document.hidden) pause(); });
+document.addEventListener('visibilitychange', () => { pace.restart(); changed = true; if (document.hidden) pause(); });
 document.addEventListener('pointerlockchange', () => { if (!input.locked && state === 'playing') pause(); });
 
 // ---------------------------------------------------------------- the loop
@@ -359,14 +358,13 @@ export function advance(ms, draw = true) {
   }
   const mix = run.freeze || !playing || run.status === 'won' ? 1 : pile / DT;
   if (state === 'ready') { titleShot(); rig.shot.at.x += Math.sin(now * .00011) * .7 * (calm ? 0 : 1); rig.shot.at.y += Math.sin(now * .00017) * .22 * (calm ? 0 : 1); }
-  view.post.grade.uHurt.value += ((run.hero.immune > 40 ? 1 : run.status === 'down' ? .8 : 0) - view.post.grade.uHurt.value) * Math.min(1, real * 9);
-  view.post.grade.uFadeOut.value += ((run.status === 'down' && run.downTick > 55 ? 1 : 0) - view.post.grade.uFadeOut.value) * Math.min(1, real * 7);
+  view.follow(run, mix, real, calm);
   if (state === 'playing') { hud(real); sound.air(now / 1000, run.hero.air || run.status === 'down' ? 0 : Math.hypot(run.hero.vx, run.hero.vz), run.hero.z > 3, false); }
   if (draw || wantsPicture()) { pictureDt += dt; pictureReal += real; }
   if (!draw) return;
   // Resize here so a skipped draw leaves the last picture on the canvas.
   if (resized) view.resize();
-  view.render(run, mix, pictureDt, pictureReal, false, calm);
+  view.render(run, mix, pictureDt, pictureReal, calm);
   pictureDt = pictureReal = 0;
   changed = resized = false;
   if (state === 'playing') label();
@@ -402,11 +400,8 @@ function contextLost() {
   ui.loading.hidden = false;
   ui.loading.classList.remove('progress');
   ui.loading.textContent = 'One moment.';
-  const key = 'ruin-isle.context-lost', now = Date.now();
-  try {
-    if (now - Number(sessionStorage.getItem(key)) < 10000) return loadingError();
-    sessionStorage.setItem(key, String(now));
-  } catch { return loadingError(); }
+  // Lost again right after a reload: another one would not help.
+  if (performance.now() < 10000 && performance.getEntriesByType('navigation')[0]?.type === 'reload') return loadingError();
   setTimeout(() => location.reload(), 100);
 }
 
@@ -423,7 +418,6 @@ help();
   if (lost) return;
   view.show('meadow', run);
   sound.prepare();
-  view.reset(run, false);
   titleShot();
   ui.loading.hidden = true;
   ui.play.hidden = false;

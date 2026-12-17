@@ -41,7 +41,7 @@ INIT = """(() => {
   function snapshot() {
     const g = window.__game;
     const h = g?.hero;
-    return { state: g?.state, step: g?.step, level: g?.level,
+    return { state: g?.state, step: g?.step,
       hero: h && { x: h.x, y: h.y, z: h.z }, frame: g?.frame };
   }
   function sample() {

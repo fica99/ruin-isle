@@ -1,4 +1,4 @@
-// One sun, one sky, one air. Every place uses the same light.
+// One sun, one sky, one air. Every material of a place is lit by the same few lines; the mood fills in the colours.
 import * as THREE from 'three';
 import { air } from './mood.js';
 
@@ -11,8 +11,6 @@ export const world = {
 export const shared = {
   ...air, ...world,
   uTime: { value: 0 },
-  uHero: { value: new THREE.Vector3() },
-  uGlow: { value: 0 },
   uFire: { value: new THREE.Vector4() }
 };
 
@@ -36,7 +34,7 @@ vec3 skyColor(vec3 d) {
   vec2 sun = uSun.xz / max(length(uSun.xz), 1e-5);
   float h = max(d.y, 0.), s = dot(d, uSun), around = dot(normalize(d.xz + 1e-5), sun) * .5 + .5;
   vec3 horizon = mix(uHorizonAway, uHorizonSun, smoothstep(uHorizonCurve.x, uHorizonCurve.y, around));
-  vec3 middle = mix(uMiddleAway, uMiddleSun, pow(around, uHorizonCurve.z));
+  vec3 middle = mix(uMiddleAway, uMiddleSun, pow(max(around, 0.), uHorizonCurve.z));
   vec3 top = uSkyTop;
   vec3 c = mix(horizon, middle, smoothstep(uSkyHeights.x, uSkyHeights.y, h));
   c = mix(c, top, smoothstep(uSkyHeights.z, uSkyHeights.w, h));
@@ -89,7 +87,7 @@ vAt = worldPosition.xyz;
 
 /**
  * options: vertex (extra code after begin_vertex), head (declarations for both), albedo (code that may change `diffuseColor.rgb`, `n`, `ao`),
- * after (code that may change `outgoingLight`), uniforms, flash (give every mesh its own flash uniform).
+ * after (code that may change `outgoingLight`), uniforms, fade (the material can turn to dust through uFade; only such a one discards).
  */
 export function toon({ color = 0xffffff, map = null, vertexColors = false, side = THREE.FrontSide, transparent = false, fade = false, head = '', vertexHead = '', vertex = '', albedo = '', after = '', uniforms = {}, key = '' } = {}) {
   const material = new THREE.MeshLambertMaterial({ color, map, vertexColors: false, side, transparent });
@@ -118,7 +116,7 @@ varying vec3 vAt;
 #ifdef STONE
 varying vec4 vStone;
 #endif
-uniform float uTime; uniform float uGlow; uniform float uFlash; ${fade ? 'uniform float uFade;' : ''}
+uniform float uTime; uniform float uFlash; ${fade ? 'uniform float uFade;' : ''}
 ${NOISE}${AIR}${PAINT}${WORLD}${head}`)
       .replace('#include <bumpmap_pars_fragment>', '#include <shadowmask_pars_fragment>\n#include <bumpmap_pars_fragment>')
       .replace('#include <lights_lambert_fragment>', '')

@@ -113,9 +113,9 @@ void main() {
       const colorAndDepth = scene.width * scene.height * (pixelBytes + 4) * (1 + scene.samples);
       return colorAndDepth + (glow ? steps.reduce((sum, t) => sum + t.width * t.height * pixelBytes, 0) : 0);
     },
-    render(world, eye, scale = 1, output = null) {
-      const w = scene.width, h = scene.height, side = Math.sqrt(scale);
-      const pw = Math.max(1, Math.floor(w * side)), ph = Math.max(1, Math.floor(h * side));
+    /** Draws into the first pw x ph pixels of the target and spreads them over the output. */
+    render(world, eye, pw, ph, output = null) {
+      const w = scene.width, h = scene.height;
       part.value.set(pw / w, ph / h);
       scene.viewport.set(0, 0, pw, ph);
       scene.scissor.copy(scene.viewport);

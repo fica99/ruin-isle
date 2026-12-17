@@ -282,7 +282,7 @@ export function makeEffects() {
     stones(x, y, z, n) {
       burst(n, a => { const s = rand(1.4, 4.6); bits.add('leaf', x + Math.cos(a) * .6, y + .1, z + Math.sin(a) * .6, { vx: Math.cos(a) * s, vy: rand(2.4, 6.4), vz: Math.sin(a) * s, size: rand(.12, .32), long: .85, life: rand(.7, 1.2), color: [.50, .42, .36], fall: 15, drag: .6, spin: rand(-9, 9), floor: y + .05 }); });
     },
-    update(run, { mix, hero, dt, camera }) {
+    update(run, { mix, hero, dt, tall }) {
       for (let i = 0; i < marks.length; i++) {
         const m = marks[i], mark = run.marks[i];
         m.mesh.visible = !!mark;
@@ -315,7 +315,7 @@ export function makeEffects() {
         arc.uniforms.uT.value += dt / arc.long;
         arc.mesh.visible = arc.uniforms.uT.value < 1;
       }
-      motes.material.uniforms.uScale.value = camera.userData.tall;
+      motes.material.uniforms.uScale.value = tall;
     },
     finish(dt) {
       slash.update(dt);

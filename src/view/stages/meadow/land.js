@@ -4,7 +4,7 @@ import { clamp, fbm, noise, smoothstep } from '../../../geometry.js';
 import { COURT, FLOOR, height, land, pathDistance, COLLIDERS, PLACES, walk, raycast } from '../../../levels/meadow/land.js';
 import { NOISE, world } from '../../light.js';
 
-export { COURT, FLOOR, height, COLLIDERS, PLACES, fbm, walk, land, smoothstep, clamp, raycast };
+export { COURT, FLOOR, height, COLLIDERS, PLACES, walk, land, raycast };
 export const ground = (x, z) => z < 1.4 ? FLOOR : height(x, z);
 
 export const AREA = { x0: -44, z0: -64, w: 88, d: 176 };

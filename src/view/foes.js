@@ -288,7 +288,7 @@ export function makeWarden(parts) {
   };
 }
 
-export async function makeFoes({ kinds, parts, files, clips, ground, depth = new THREE.MeshDepthMaterial() }, breathe) {
+export async function makeFoes({ kinds, parts, files, clips, ground }, breathe) {
   const group = new THREE.Group(), live = new Map(), spare = {};
   let source;
   if (kinds.raider) {
@@ -306,7 +306,6 @@ export async function makeFoes({ kinds, parts, files, clips, ground, depth = new
   function makeBody(type) {
     const f = make[type]();
     f.type = type;
-    f.group.traverse(o => { if (o.isMesh && o.castShadow) o.customDepthMaterial ??= depth; });
     group.add(f.group);
     return f;
   }

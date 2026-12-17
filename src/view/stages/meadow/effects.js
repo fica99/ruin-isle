@@ -39,9 +39,12 @@ void main() {
     strips.push(strip);
     group.add(strip);
   }
+  let shown;
   return {
     group, end: new THREE.Vector3(),
     update(points) {
+      if (points === shown) return;
+      shown = points;
       for (let i = 0; i < strips.length; i++) {
         const strip = strips[i], a = points[i], b = points[i + 1];
         strip.visible = !!b;
@@ -50,7 +53,6 @@ void main() {
         strip.position.set(a.x, BEAM_Y, a.z);
         strip.rotation.y = Math.atan2(b.x - a.x, b.z - a.z);
         strip.scale.set(1, 1, Math.max(.01, l));
-        strip.updateMatrixWorld();
       }
       const last = points[points.length - 1];
       this.end.set(last.x, BEAM_Y, last.z);

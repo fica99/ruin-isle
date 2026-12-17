@@ -2,7 +2,8 @@
 import * as THREE from 'three';
 import { AIR, WORLD, NOISE, shared, world, toon } from '../../light.js';
 import { air } from '../../mood.js';
-import { AREA, STEP, GUST, MEADOW, COLLIDERS, height, land, walk, clamp, smoothstep } from './land.js';
+import { AREA, STEP, GUST, MEADOW, COLLIDERS, height, land, walk } from './land.js';
+import { clamp, smoothstep } from '../../../geometry.js';
 
 const CHUNK = 8, MOST = 13000;                              // blades in one square right under your feet
 const BLOCK = 32, TABLE_W = 1024;
@@ -358,8 +359,8 @@ export async function makeGrass(landscape, tone, random, breathe, phone) {
       const detail = clamp(Math.sqrt(density / .74 * .00115 * tier.h / slope), MIN_DETAIL, 1.25);
       // Dense tiers keep the extra bend farther out, where more blades overlap.
       const fine = clamp((density - .5) / .24, 0, 1);
-      const mid = (tier.phone ? 4 : NEAR + fine * 13) * detail;
-      const far = (tier.phone ? 10 : FAR + fine * 20) * detail, eye = camera.position;
+      const mid = (phone ? 4 : NEAR + fine * 13) * detail;
+      const far = (phone ? 10 : FAR + fine * 20) * detail, eye = camera.position;
       for (const batch of batches) batch.count = 0;
       for (const { sphere, c, s, patches } of chunks) {
         if (!frustum.intersectsSphere(sphere)) continue;
@@ -370,7 +371,7 @@ export async function makeGrass(landscape, tone, random, breathe, phone) {
         const array = batch.instances.array, corners = shapes[shape].length * 2 + 1;
         for (const patch of patches) {
           if (patch.bounds && !frustum.intersectsBox(patch.bounds)) continue;
-          const distance = phone ? squareDistance(eye, patch.x, patch.z, half) : near;
+          const distance = squareDistance(eye, patch.x, patch.z, half);
           const count = bladeCount(list, patch.first, patch.end, Math.ceil(MOST * density * keepAt(distance)));
           for (let i = 0; i < count; i += block) {
             const k = batch.count++ * 8;

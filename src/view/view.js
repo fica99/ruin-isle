@@ -8,7 +8,6 @@ import { makeHero } from './hero.js';
 import { makeFoes } from './foes.js';
 import { makeEffects } from './effects.js';
 import { makePost } from './post.js';
-import { createPace } from './pace.js';
 import { batchCost, chooseTier, pictureTiers } from './tiers.js';
 
 const COMMON = ['hero', 'kit'];
@@ -41,13 +40,32 @@ function dispose(roots, uploaded) {
     materials(o, material);
   });
   if (uploaded) for (const t of uploaded) if (!t.isRenderTargetTexture && t !== defaultWorld) resources.add(t);
-  for (const resource of resources) resource.dispose();
+  for (const resource of resources) {
+    resource.dispose();
+    resource.image?.close?.();                            // a decoded picture outlives its texture
+  }
 }
 
 const lerp = (a, b, t) => a + (b - a) * t;
-const yieldTask = () => new Promise(resolve => setTimeout(resolve, 0));
+// A message, not a timer: timers of a page in the background run once a second.
+const channel = new MessageChannel(), waiting = [];
+channel.port1.onmessage = () => waiting.shift()();
+const yieldTask = () => new Promise(resolve => { waiting.push(resolve); channel.port2.postMessage(0); });
+const visible = () => document.hidden ? new Promise(resolve => {
+  const look = () => { if (!document.hidden) { document.removeEventListener('visibilitychange', look); resolve(); } };
+  document.addEventListener('visibilitychange', look);
+}) : undefined;
+function makeBreathe(onWait) {
+  let started = performance.now();
+  return async () => {
+    if (performance.now() - started < 12) return;
+    onWait?.();
+    await yieldTask();
+    started = performance.now();
+  };
+}
 
-export async function createView(canvas, rig, { quality = null, picture = 'auto', pace = createPace({ sharp: quality === null ? null : true }) } = {}) {
+export async function createView(canvas, rig, { pace, quality = null, picture = 'auto' }) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', depth: false, stencil: false });
   renderer.info.autoReset = false;
   renderer.shadowMap.enabled = true;
@@ -83,7 +101,6 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
     if (!show || selecting) return;
     setTier(rows()[tier.index]);
     if (canvas.width !== tier.w || canvas.height !== tier.h) renderer.setSize(tier.w, tier.h, false);
-    rig.camera.userData.tall = tier.h;
   }
 
   async function waitForCard() {
@@ -157,7 +174,6 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
     shared.uArea.value.set(0, 0, 1, 1);
     shared.uFire.value.set(0, 0, 0, 0);
     shared.uStorm.value = 0;
-    shared.uGlow.value = 0;
     defaultWorld.dispose();
     dispose([...roots, effects.group], uploaded);
     effects.group.traverse(o => { if (o.customDepthMaterial) delete o.customDepthMaterial; });
@@ -174,6 +190,8 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
     show = false;
   }
 
+  function clearBodies() { foes.reset(); effects.reset(); hero.reset(); }
+
   async function load(name, progress) {
     let last = 0;
     const report = value => { last = Math.max(last, value); progress(last); };
@@ -183,13 +201,8 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
     readSize();
     phone = matchMedia('(pointer: coarse)').matches && Math.min(width, tall) < 700;
 
-    let started = performance.now(), steps = 0;
-    const breathe = async () => {
-      if (performance.now() - started < 12) return;
-      if (last < .8) report(.79 - .22 / (1 + ++steps * .08));
-      await yieldTask();
-      started = performance.now();
-    };
+    let steps = 0;
+    const breathe = makeBreathe(() => { if (last < .8) report(.79 - .22 / (1 + ++steps * .08)); });
     const files = {};
     // A stage owns its depth variants so the renderer can release them with the other programs.
     const depth = new THREE.MeshDepthMaterial();
@@ -206,7 +219,7 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
       report(.69);
       nextStage = await spec.build(kit, stageFiles, breathe);
       nextHero = await makeHero(files.hero, parts.h_blade, nextStage.ground, breathe);
-      nextFoes = await makeFoes({ kinds: spec.foes, parts, files: stageFiles, clips: files.hero.animations, ground: nextStage.ground, depth }, breathe);
+      nextFoes = await makeFoes({ kinds: spec.foes, parts, files: stageFiles, clips: files.hero.animations, ground: nextStage.ground }, breathe);
     } catch (error) {
       const built = [nextStage?.group, nextHero?.group, nextHero?.world, ...Object.values(files).map(f => f.scene)];
       dispose(built.filter(Boolean));
@@ -219,7 +232,7 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
     stage = nextStage;
     hero = nextHero;
     foes = nextFoes;
-    for (const root of [stage.group, hero.group, hero.world, effects.group]) root.traverse(o => {
+    for (const root of [stage.group, hero.group, hero.world, foes.group, effects.group]) root.traverse(o => {
       if (o.isMesh && o.castShadow) o.customDepthMaterial ??= depth;
     });
     roots = [stage.group, hero.group, hero.world, foes.group, ...Object.values(files).map(f => f.scene)];
@@ -233,9 +246,7 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
     try {
       await yieldTask();
       await preparePicture(breathe, report, true);
-      foes.reset();
-      effects.reset();
-      hero.reset();
+      clearBodies();
     } catch (error) {
       drop(name);
       depth.dispose();
@@ -248,6 +259,8 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
   let time = 0;
   const stats = { calls: 0, triangles: 0 }, frame = { hero: at };
   let pixels = 0;
+
+  function place({ hero: h }, mix) { at.set(lerp(h.px, h.x, mix), lerp(h.py, h.y, mix), lerp(h.pz, h.z, mix)); }
 
   function shadow(yaw) {
     // Move the shadow box in whole texels so its edges stay still.
@@ -264,13 +277,11 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
   }
 
   function updatePicture(run, camera, mix, dt, real, calm, scale) {
-    shared.uHero.value.copy(at);
     hero.update(run, at.x, at.y, at.z, dt, real, mix);
     foes.update(run, mix, dt, real);
     const side = Math.sqrt(scale);
     frame.width = Math.max(1, Math.floor(tier.w * side));
     frame.tall = Math.max(1, Math.floor(tier.h * side));
-    camera.userData.tall = frame.tall;
     frame.camera = camera; frame.time = time; frame.dt = dt; frame.real = real;
     frame.mix = mix; frame.calm = calm; frame.tier = tier;
     effects.update(run, frame);
@@ -280,6 +291,7 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
   }
 
   function shot({ run, at: from, to, lens }) {
+    clearBodies();                                        // every run counts its foes from one
     eye.layers.set(0);
     eye.aspect = tier.w / tier.h;
     eye.fov = lens ?? 48;
@@ -399,11 +411,11 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
       for (const o of lights) o.layers.disable(warmLayer);
       for (const o of hidden) o.visible = false;
     }
-    post.render(scene, eye, 1, output);
+    post.render(scene, eye, tier.w, tier.h, output);
     await waitForCard();
   }
 
-  async function preparePicture(breathe, report, warm) {
+  async function preparePicture(breathe, report, warm, again = true) {
     const list = rows(), first = list[quality ?? (phone ? 1 : 2)], old = tier;
     const measured = [], output = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
     const setup = row => { setTier(row); output.setSize(row.w, row.h); };
@@ -412,22 +424,24 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
       setup(first);
       shot(stage.views[0]);
       if (warm) await warmDraws(output, breathe, report);
-      const chosen = quality !== null ? first : await chooseTier(list, picture, 1000 * pace.every / pace.rate, async row => {
+      // Never more than a 60 Hz slot: the rate may be disturbed by loading, and steady 30 is not a goal.
+      let chosen = quality !== null ? first : await chooseTier(list, picture, Math.min(1000 / 60, 1000 * pace.every / pace.rate), async row => {
         setup(row);
         let worst = 0;
         for (let i = 0; i < stage.views.length; i++) {
           shot(stage.views[i]);
-          post.render(scene, eye, 1, output);
+          post.render(scene, eye, tier.w, tier.h, output);
           await waitForCard();
           const ms = await batchCost(async () => {
+            await visible();
             await breathe();
             const start = performance.now();
             for (let j = 0; j < 4; j++) {
-              post.render(scene, eye, 1, output);
+              post.render(scene, eye, tier.w, tier.h, output);
               if (j < 3 && performance.now() - start > 24) await breathe();
             }
             await waitForCard();
-            return (performance.now() - start) / 4;
+            return document.hidden ? Infinity : (performance.now() - start) / 4;
           });
           worst = Math.max(worst, ms);
           measured.push({ tier: row.index, view: i, ms });
@@ -435,9 +449,15 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
         report(.99);
         return worst;
       });
+      readSize();
+      const now = rows();
+      if (now[chosen.index].w !== chosen.w || now[chosen.index].h !== chosen.h) {
+        if (again) return await preparePicture(breathe, report, false, false);      // turned or resized meanwhile
+        chosen = now[chosen.index];
+      }
       setup(chosen);
       shot(stage.views[0]);
-      post.render(scene, eye, 1, output);
+      post.render(scene, eye, tier.w, tier.h, output);
       await waitForCard();
       costs = measured;
       accountMemory();
@@ -451,24 +471,27 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
   }
 
   function present(run, mix, dt, real, calm) {
-    const camera = rig.camera, scale = quality === null ? pace.scale : 1;
+    const camera = rig.camera, scale = pace.scale;
     updatePicture(run, camera, mix, dt, real, calm, scale);
     shadow(rig.yaw);
     renderer.info.reset();
-    post.render(scene, camera, scale);
+    post.render(scene, camera, frame.width, frame.tall);
     stats.calls = renderer.info.render.calls;
     stats.triangles = renderer.info.render.triangles;
     pixels = Math.sqrt(frame.width * frame.tall / (width * tall));
   }
 
   const view = {
-    renderer, rig, scene, effects, post, resize, drop,
-    get hero() { return hero; },
-    get foes() { return foes; },
+    renderer, scene, resize,
     get stage() { return stage; },
     fetch(name) { return fetchStage(name).then(() => undefined); },
     load(name, progress = () => {}) {
       const next = pending.then(() => load(name, progress));
+      pending = next.catch(() => {});
+      return next;
+    },
+    drop(name) {
+      const next = pending.then(() => drop(name));
       pending = next.catch(() => {});
       return next;
     },
@@ -486,21 +509,17 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
       const next = pending.then(async () => {
         picture = mode;
         if (!stage || quality !== null) return tier?.index;
-        let started = performance.now();
-        const breathe = async () => {
-          if (performance.now() - started < 12) return;
-          await yieldTask();
-          started = performance.now();
-        };
         try {
-          await preparePicture(breathe, () => {}, false);
+          await preparePicture(makeBreathe(), () => {}, false);
         } finally {
           if (show) {
             resize();
             pace.place();
             if (lastRun) {
-              const h = lastRun.hero;
-              at.set(lerp(h.px, h.x, lastMix), lerp(h.py, h.y, lastMix), lerp(h.pz, h.z, lastMix));
+              // The measured pictures moved doors, cloth and lights: let them settle back before the one picture of a pause.
+              clearBodies();
+              place(lastRun, lastMix);
+              for (let i = 0; i < 40; i++) updatePicture(lastRun, rig.camera, lastMix, 1 / 60, 1 / 60, true, pace.scale);
               present(lastRun, lastMix, 0, 0, lastCalm);
             }
           }
@@ -513,21 +532,16 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
     setMood(value, seconds = 0) { mood.set(value, seconds); },
     cue(callback) { onCue = callback; },
     onLost(callback) {
-      const lost = e => { e.preventDefault(); callback(e); };
-      canvas.addEventListener('webglcontextlost', lost);
-      return () => canvas.removeEventListener('webglcontextlost', lost);
+      canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); callback(e); });
     },
-    get stats() { return stats; },
     get frame() {
       const { shadows, textures, buffers } = memory;
-      return { level: tier?.index, scale: quality === null ? pace.scale : 1, every: pace.every, slow: pace.slow,
+      return { level: tier?.index, scale: pace.scale, every: pace.every, slow: pace.slow,
         ...pace.stats, ...stats, pixels, costs,
         bytes: { targets: post.bytes() + shadows, textures, buffers: buffers + canvas.width * canvas.height * 8 } };
     },
     reset(run, fresh) {
-      foes.reset();
-      effects.reset();
-      hero.reset();
+      clearBodies();
       stage.reset?.(run, fresh);
       rig.reset(run.hero);
     },
@@ -543,16 +557,22 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
         case 'crash': rig.shake(.5 * near); break;
       }
     },
-    render(run, mix, dt, real, still, calmly, extra) {
+    /** The eye follows on every step of the clock, drawn or not: where you walk depends on where you look. */
+    follow(run, mix, real, calm) {
+      place(run, mix);
+      rig.update(run, at.x, at.y, at.z, real, calm);
+    },
+    render(run, mix, dt, real, calm) {
       if (!show || selecting) return;
       time += dt;
       shared.uTime.value = time;
       mood.update(real);
-      const h = run.hero;
-      at.set(lerp(h.px, h.x, mix), lerp(h.py, h.y, mix), lerp(h.pz, h.z, mix));
-      rig.update(run, at.x, at.y, at.z, extra?.hold ? 0 : real, calmly);
-      present(run, mix, dt, real, calmly);
-      lastRun = run; lastMix = mix; lastCalm = calmly;
+      place(run, mix);
+      const { uHurt, uFadeOut } = post.grade, down = run.status === 'down';
+      uHurt.value += ((run.hero.immune > 40 ? 1 : down ? .8 : 0) - uHurt.value) * Math.min(1, real * 9);
+      uFadeOut.value += ((down && run.downTick > 55 ? 1 : 0) - uFadeOut.value) * Math.min(1, real * 7);
+      present(run, mix, dt, real, calm);
+      lastRun = run; lastMix = mix; lastCalm = calm;
     },
     screen(x, y, z, out) {
       out.set(x, y, z).project(rig.camera);

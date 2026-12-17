@@ -14,14 +14,12 @@ function refreshPeriod(step, tolerance = .045) {
   return 1000 / near;
 }
 
-export function createPace({ sharp = null } = {}) {
-  const fixed = sharp === null ? null : typeof sharp === 'number'
-    ? Math.max(floor, Math.min(100, sharp * 100)) : 100;
-  const frame = { real: 0, draw: false, since: 0 };
+export function createPace({ sharp = false } = {}) {
+  const frame = { real: 0, draw: false };
   const steps = new Float64Array(32), distances = new Float32Array(240);
   const failures = new Uint8Array(101), blockedUntil = new Float64Array(101);
-  let scale = fixed ?? 100, period = 1000 / 60, every = 1, slow = false;
-  let previous = null, lastDraw = null, debt = 0, since = 0, slots = 0;
+  let scale = 100, period = 1000 / 60, every = 1, slow = false;
+  let previous = null, lastDraw = null, debt = 0, slots = 0;
   let clock = 0, calmSince = 0, raisedAt = -Infinity;
   let stepCount = 0, nextStep = 0, probe = 0, nextProbe = 0, probeWait = 10000;
   let windowDrawn = 0, windowLag = 0, calmLag = 0, smallWindows = 0, floorWindows = 0;
@@ -31,6 +29,7 @@ export function createPace({ sharp = null } = {}) {
     windowDrawn = windowLag = calmLag = smallWindows = floorWindows = 0;
   }
 
+  // Slow mode halves a 60 Hz screen. At 48 or 50 Hz there is no even rhythm left above 30, so every refresh stays.
   function drawEvery() {
     const rate = Math.round(1000 / period);
     return Math.max(1, slow ? Math.floor(rate / 30) : Math.round(rate / 72));
@@ -46,12 +45,12 @@ export function createPace({ sharp = null } = {}) {
 
   function restart() {
     previous = null;
-    debt = since = stepCount = nextStep = probe = 0;
+    debt = stepCount = nextStep = probe = 0;
     cadence();
   }
 
   function place() {
-    scale = fixed ?? 100;
+    scale = 100;
     slow = false;
     drawn = sampleCount = missed = longest = 0;
     raisedAt = -Infinity;
@@ -73,6 +72,14 @@ export function createPace({ sharp = null } = {}) {
     }
     const mean = sum / weights;
     return lo >= minimum && hi <= maximum && hi - lo <= Math.max(9, mean * .22) ? mean : 0;
+  }
+
+  /** Missing callbacks only make steps longer, so a short mean is always a faster screen. */
+  function sampled(n) {
+    if (stepCount < n) return 0;
+    let sum = 0;
+    for (let i = 1; i <= n; i++) sum += steps[(nextStep + steps.length - i) % steps.length];
+    return sum / n;
   }
 
   function setPeriod(step) {
@@ -97,7 +104,7 @@ export function createPace({ sharp = null } = {}) {
     const drift = Math.max(period * .08, 5 / 10);
     const longer = estimate > period + drift && steady(10, period);
     // A browser that catches up after a lag gives a few short steps too: believe a run of clearly short ones, or a long sample.
-    const shorter = steady(10, 0, period * .8) || (steady(32) < period * .9 && steady(32));
+    const shorter = steady(10, 0, period * .8) || (sampled(32) < period * .9 && sampled(32));
     if (shorter || (!drawing && longer)) {
       setPeriod(shorter || longer);
     } else if (drawing && clock >= nextProbe &&
@@ -140,7 +147,7 @@ export function createPace({ sharp = null } = {}) {
       calmLag = 0;
       calmSince = clock;
     }
-    if (late >= 4 && scale > floor && fixed === null) {
+    if (late >= 4 && scale > floor && !sharp) {
       lower();
       return;
     }
@@ -148,13 +155,13 @@ export function createPace({ sharp = null } = {}) {
       smallWindows = late >= 2 ? smallWindows + 1 : 0;
       floorWindows = scale === floor && late >= 4 ? floorWindows + 1 : 0;
       windowDrawn = windowLag = 0;
-      if (smallWindows === 3 && scale > floor && fixed === null) lower();
+      if (smallWindows === 3 && scale > floor && !sharp) lower();
       if (floorWindows === 2 && !slow) {
         slow = true;
         cadence();
       }
     }
-    if (fixed !== null || scale === 100 || clock - calmSince < 4000) return;
+    if (sharp || scale === 100 || clock - calmSince < 4000) return;
     const next = Math.min(100, scale + 4);
     if (failures[next] >= 2 || clock < blockedUntil[next]) return;
     scale = next;
@@ -163,10 +170,10 @@ export function createPace({ sharp = null } = {}) {
   }
 
   function timeStep(step) {
-    // One long step is a lost slot. A small lag is paid back below; only a whole lost slot of it is passed on at once.
+    // One long step is a lost slot. A small lag is paid back below; only a whole slot of it is passed on, or held back, at once.
     const elapsed = debt + step, gap = step > period + Math.max(period * .6, Math.min(5, period * .8));
-    const passed = gap ? Math.max(2, Math.round(step / period)) : elapsed > period * 2.5 ? 2 : 1;
-    slots += passed;
+    const passed = gap ? Math.max(1, Math.round(elapsed / period)) : elapsed > period * 2.5 ? 2 : elapsed < period * -.5 ? 0 : 1;
+    slots += gap ? Math.round(step / period) : passed;
     const snapped = passed * period;
     if (step >= 100) {
       debt = 0;
@@ -187,11 +194,10 @@ export function createPace({ sharp = null } = {}) {
     clock += step;
     const skip = !first && observe(step, drawing);
     frame.real = first ? 0 : timeStep(step);
-    frame.since = since += frame.real;
     frame.draw = drawing && !skip && (lastDraw === null || slots >= every);
     if (!drawing) {
       lastDraw = null;
-      slots = missRun = since = 0;
+      slots = missRun = 0;
       calmSince = clock;
       clearWindows();
     }
@@ -200,15 +206,16 @@ export function createPace({ sharp = null } = {}) {
     drawn++;
     if (lastDraw !== null) {
       distances[sampleCount++ % distances.length] = now - lastDraw;
-      const gap = now - lastDraw, lost = Math.max(0, Math.round(gap / period) - every);
-      lag = Math.max(0, lag + gap - every * period);
-      while (lag > period * 1.5) { lag -= period; missed++; }
+      const gap = now - lastDraw, over = gap - every * period, lost = over > Math.max(period * .6, 5) ? Math.max(1, Math.round(over / period)) : 0;
+      missed += lost;
+      lag = Math.max(0, lag + over - lost * period);
+      if (lag > period + Math.max(period * .5, 5)) { lag -= period; missed++; }
       missRun = lost ? missRun + lost : 0;
       longest = Math.max(longest, missRun);
       adjust(gap);
     }
     lastDraw = now;
-    slots = since = 0;
+    slots = 0;
     return frame;
   }
 
