@@ -68,7 +68,12 @@ export function createCamera() {
       const seen = { ...run.gates, court: 'open' };            // the low gate of the court fades instead
       // With a wall at your back the camera climbs and looks down instead of creeping into your hood.
       const back = raycast(pivot.x, pivot.z, -Math.sin(yaw), -Math.cos(yaw), length + .4, seen, LOW) - .45;
-      const climb = back < length * Math.cos(pitch) ? Math.acos(clamp(back / length, .70, 1)) : pitch;
+      const climb = back < length * Math.cos(pitch) ? Math.acos(clamp(back / length, .60, 1)) : pitch;
+      if (back < length * .75 && !hand && inCourt) {
+        // Still tight: swing to the side where there is more room.
+        const room = turn => raycast(pivot.x, pivot.z, -Math.sin(yaw + turn), -Math.cos(yaw + turn), length + .4, seen, LOW);
+        yaw = wrap(yaw + Math.sign(room(.5) - room(-.5)) * (1 - back / (length * .75)) * 2.2 * dt);
+      }
       squeeze = ease(squeeze, Math.max(0, climb - pitch), 5, dt);
       const high = pitch + squeeze;
       const cp = Math.cos(high), dx = -Math.sin(yaw) * cp, dy = Math.sin(high), dz = -Math.cos(yaw) * cp;
@@ -76,11 +81,13 @@ export function createCamera() {
       let limit = length;
       const flat = Math.hypot(dx, dz) || 1e-6;
       const wall = raycast(pivot.x, pivot.z, dx / flat, dz / flat, length * flat + .4, seen, LOW) / flat;
-      if (wall < limit && pivot.y + dy * wall < 7.2) limit = Math.max(1.2, wall - .35);
+      if (wall < limit && pivot.y + dy * wall < 7.2) limit = Math.max(2.4, wall - .35);
       for (let s = .6; s < limit; s += .45) {
         const px = pivot.x + dx * s, pz = pivot.z + dz * s, py = pivot.y + dy * s;
-        if (py < height(px, pz) + .42) { limit = Math.max(1.2, s - .45); break; }
-        if (pivot.z < -9.5 && !(Math.abs(px) < 3.3 && pz > -14) && Math.hypot(px - COURT.x, pz - COURT.z) > 12.7 && Math.hypot(pivot.x, pivot.z + 23) < 13.2 && py < 6.4) { limit = Math.max(1.2, s - .3); break; }
+        if (py < height(px, pz) + .42) { limit = Math.max(2.4, s - .45); break; }
+        // The front wall is thick: from inside, only the mouth of its arch lets the eye through.
+        if (pivot.z < .3 && pz > .2 && pz < 3.4 && py < 8 && (Math.abs(px) > 1.5 || py > 5.4)) { limit = Math.max(2.4, s - .3); break; }
+        if (pivot.z < -9.5 && !(Math.abs(px) < 3.3 && pz > -14) && Math.hypot(px - COURT.x, pz - COURT.z) > 12.7 && Math.hypot(pivot.x, pivot.z + 23) < 13.2 && py < 6.4) { limit = Math.max(2.4, s - .3); break; }
       }
       free = limit < free ? ease(free, limit, 24, dt) : ease(free, limit, 3, dt);
       if (free > limit + .25) free = limit + .25;

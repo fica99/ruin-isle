@@ -22,8 +22,8 @@ float bank(vec2 p, float base, float tall, float scale, float seed, float cover)
   float top = base + tall * smoothstep(1. - cover, 1.05, hump + .12 + (puffs(vec2(p.x * scale * .8 + seed, seed)) - .6) * .35);
   float y = (p.y - base) / max(top - base, .001);
   float round_ = 1. - y * y;
-  float d = round_ * .62 + .30 * smoothstep(.75, .25, y) + (billow(vec2(p.x * scale, p.y * scale * 1.15) + seed) - .56) * .95;
-  return (d - .5 * smoothstep(.42, .10, (top - base) / tall)) * smoothstep(-.10, .12, y) * step(base + .004, top);
+  float d = round_ * .62 + .30 * smoothstep(.75, .25, y) * smoothstep(.30, .65, (top - base) / tall) + (billow(vec2(p.x * scale, p.y * scale * 1.15) + seed) - .56) * .95;
+  return (d - .7 * smoothstep(.50, .12, (top - base) / tall)) * smoothstep(-.10, .12, y) * step(base + .004, top);
 }
 vec4 layer(vec2 p, float base, float tall, float scale, float seed, float cover, vec3 litC, vec3 midC, vec3 darkC) {
   float d = bank(p, base, tall, scale, seed, cover);

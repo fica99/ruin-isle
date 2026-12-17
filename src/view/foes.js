@@ -218,7 +218,7 @@ function makeTusker(parts) {
 
 function makeWarden(parts) {
   const uniforms = life(), carve = { value: 0 }, core = { value: 0 };
-  const skin = stone({ moss: 1, carve, head: burnHead, uniforms, after: burn, tint: 0xe9ddcb });
+  const skin = stone({ moss: 1, carve, head: burnHead, uniforms, after: burn, tint: 0x9c8a86 });
   const heart = toon({ key: 'core', color: 0xffa63a, head: 'uniform float uCore;\n', uniforms: { uCore: core }, after: 'float c = pow(max(dot(n, v), 0.), 1.4); outgoingLight = mix(vec3(.16, .09, .06), vec3(2.1, .98, .25) + vec3(1.4, 1.1, .6) * c, uCore);' });
   const r = rig(parts, [
     ['hips', 'w_hips', 'root', [0, 1.72, 0]], ['chest', 'w_chest', 'hips', [0, .22, 0]], ['core', 'w_core', 'chest', [0, .84, .16]], ['head', 'w_head', 'chest', [0, 1.66, .12]],
@@ -321,7 +321,7 @@ export function makeFoes(parts, raider, heroClips) {
         f.update(e, dt, e.stateTick + mix);
         f.uniforms.uBurn.value = ease(f.uniforms.uBurn.value, e.burn > 0 ? 1 : 0, 8, dt);
         f.uniforms.uGone.value = e.state === 'dead' ? smoothstep(e.type === 'warden' ? .55 : .35, 1, (e.stateTick + mix) / e.stateTicks) * 1.05 : 0;
-        const flash = e.flash < 4 ? .9 : 0;
+        const flash = e.flash < 4 ? (e.type === 'warden' ? .42 : .9) : 0;
         for (const m of f.materials) m.userData.uniforms.uFlash.value = ease(m.userData.uniforms.uFlash.value, flash, flash ? 60 : 20, real);
       }
       for (const [id, f] of live) if (!seen.has(id)) { group.remove(f.group); spare[f.type].push(f); live.delete(id); }

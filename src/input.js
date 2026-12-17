@@ -116,7 +116,7 @@ export function createInput({ surface, stick, strikeButton, dashButton }) {
     if (document.hidden || !document.hasFocus()) return;
     const pads = [...navigator.getGamepads?.() ?? []].filter(p => p?.connected);
     const busy = p => p.buttons.some(b => b.pressed) || p.axes.slice(0, 4).some(a => Math.abs(a) > .3);
-    const now = pads.find(busy) ?? pads.find(p => p.index === padIndex);
+    const now = pads.find(busy) ?? pads.find(p => p.index === padIndex) ?? pads[0];
     if (!now) return;
     if (now.index !== padIndex) { padIndex = now.index; padWas = null; }
     const axis = (a, b) => {

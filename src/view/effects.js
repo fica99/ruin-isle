@@ -82,14 +82,14 @@ void main() {
   if (inside < 0.) discard;
   edge = smoothstep(.085, .045, inside);
   float ring = smoothstep(.10, .0, abs(fill - uFill)) * step(fill, uFill + .04);
-  float body = step(fill, uFill) * .34 + .13 + .07 * smoothstep(.45, .6, vnoise(vLocal * 2.6 + uTime * .3));
+  float body = step(fill, uFill) * .40 + .24 + .07 * smoothstep(.45, .6, vnoise(vLocal * 2.6 + uTime * .3));
   float k = max(max(edge * .95, body), ring * .8) * uAlpha;
-  gl_FragColor = vec4(mix(vec3(1.25, .20, .13), vec3(1.7, .62, .42), max(edge, ring) * .5) * k, k * .86);
+  gl_FragColor = vec4(mix(vec3(1.05, .10, .06), vec3(1.7, .50, .30), max(edge, ring) * .5) * k, k * .95);
 }`;
 function makeMark() {
   const uniforms = { uKind: { value: 0 }, uSize: { value: new THREE.Vector2() }, uHalf: { value: 0 }, uFill: { value: 0 }, uAlpha: { value: 0 }, uTime: shared.uTime, uWorld: shared.uWorld };
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1, 18, 18).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
-    ...glowing, uniforms, fragmentShader: MARK, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+    ...glowing, uniforms, side: THREE.DoubleSide, fragmentShader: MARK, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
     vertexShader: /* glsl */`
 varying vec2 vLocal; uniform float uKind; uniform vec2 uSize;
 ${NOISE}${MEADOW}
