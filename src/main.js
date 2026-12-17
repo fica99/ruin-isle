@@ -1,0 +1,351 @@
+import { createInput } from './input.js';
+import { createCamera } from './camera.js';
+import { createSound } from './sound.js';
+import { createView } from './view/view.js';
+import { DT, choose, createRun, step } from './sim.js';
+import { CARDS } from './cards.js';
+import { FLOOR, PLACES, height } from './world.js';
+
+const $ = id => document.getElementById(id);
+const ui = Object.fromEntries(['world', 'stick', 'strike', 'dash', 'hud', 'hearts', 'owned', 'boss', 'boss-fill', 'boss-chip', 'hint', 'label', 'ready', 'play', 'ready-hint', 'loading', 'choosing',
+  'choices', 'paused', 'resume', 'restart', 'sound', 'result', 'again', 'facts', 'result-cards', 'bars', 'live', 'pause', 'skip'].map(id => [id, $(id)]));
+const params = new URLSearchParams(location.search), motion = matchMedia('(prefers-reduced-motion: reduce)');
+const fixedSeed = /^\d+$/.test(params.get('seed') ?? '') ? Number(params.get('seed')) >>> 0 : null;
+const stepNames = ['grass', 'puzzle', 'court', 'warden', 'end'];
+const startStep = stepNames.includes(params.get('step')) ? params.get('step') : 'grass';
+const newSeed = () => crypto.getRandomValues(new Uint32Array(1))[0];
+const cardOf = new Map(CARDS.map(card => [card.id, card]));
+const art = id => `<svg class="sign" viewBox="0 0 64 64" aria-hidden="true"><use href="#sign-${id}"/></svg>`;
+const clock = seconds => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+
+const input = createInput({ surface: ui.world, stick: ui.stick, strikeButton: ui.strike, dashButton: ui.dash });
+const sound = createSound(), rig = createCamera();
+const visitKey = 'ruin-isle.visited';
+let visited = false;
+try { visited = localStorage.getItem(visitKey) === 'yes'; } catch { /* private mode */ }
+
+let state = 'loading', run, view, opened = 0, focus = 0, started = false;
+let previous = 0, pile = 0, device = '', hearts = '', hintKey = '', taught = { move: 0, strike: 0, dash: 0, mirror: 0 };
+let scene = null, bossSeen = 1, lockWanted = false;
+
+const announce = text => { ui.live.textContent = text; };
+
+// ---------------------------------------------------------------- screens
+function setState(next) {
+  state = next;
+  document.body.dataset.state = next;
+  opened = performance.now();
+  const playing = next === 'playing';
+  ui.ready.hidden = next !== 'ready' && next !== 'loading';
+  ui.hud.hidden = next !== 'playing' && next !== 'paused' && next !== 'choosing';
+  ui.hud.inert = !playing;
+  ui.choosing.hidden = next !== 'choosing';
+  ui.paused.hidden = next !== 'paused';
+  ui.result.hidden = next !== 'result';
+  if (!playing) ui.label.hidden = true;
+  input.arm(playing);
+  if (playing) { if (lockWanted) input.lock(); document.activeElement?.blur?.(); } else input.unlock();
+  if (next === 'ready') ui.play.focus({ preventScroll: true });
+  if (next === 'paused') ui.resume.focus({ preventScroll: true });
+  if (next === 'result') ui.again.focus({ preventScroll: true });
+}
+const keys = (...names) => names.map(n => `<kbd>${n}</kbd>`).join('');
+const HELP = {
+  keys: { move: `${keys('W', 'A', 'S', 'D')} move`, look: `${keys('Mouse')} look`, strike: `${keys('Click')} strike`, dash: `${keys('Space')} dash` },
+  pad: { move: `${keys('L')} move`, look: `${keys('R')} look`, strike: `${keys('X')} strike`, dash: `${keys('A')} dash` },
+  touch: { move: 'Left thumb moves', look: 'drag to look', strike: '', dash: '' }
+};
+function help() {
+  if (device !== input.device) {
+    device = input.device;
+    document.body.dataset.device = device;
+    const all = HELP[device];
+    ui['ready-hint'].innerHTML = [all.move, all.look, all.strike, all.dash].filter(Boolean).map(t => `<span>${t}</span>`).join('');
+    hintKey = '';
+  }
+  // One lesson at a time, only until it is done once.
+  let want = '';
+  if (state === 'playing' && !scene && run.stepName === 'grass' && startStep === 'grass') want = taught.move < 6 ? 'move' : !taught.strike ? 'strike' : taught.move > 24 && !taught.dash ? 'dash' : '';
+  if (want !== hintKey) {
+    hintKey = want;
+    const text = HELP[device][want] || { move: 'Left thumb moves', strike: 'Strike with the sword', dash: 'Dash out of danger' }[want] || '';
+    ui.hint.hidden = !want;
+    if (want) ui.hint.innerHTML = text;
+  }
+}
+const heart = full => `<svg viewBox="0 0 28 28" aria-hidden="true" class="${full ? '' : 'empty'}"><use href="#i-heart"/></svg>`;
+function hud() {
+  const h = run.hero, key = `${h.hearts}/${h.maxHearts}`;
+  if (key !== hearts) {
+    const was = parseInt(hearts) || 0;
+    hearts = key;
+    ui.hearts.innerHTML = Array.from({ length: h.maxHearts }, (_, i) => heart(i < h.hearts)).join('');
+    ui.hearts.setAttribute('aria-label', `${h.hearts} of ${h.maxHearts} hearts`);
+    if (h.hearts < was) ui.hearts.children[h.hearts]?.classList.add('lost');
+    ui.hearts.classList.toggle('low', h.hearts === 1);
+  }
+  const boss = run.enemies.find(e => e.type === 'warden'), on = !!boss && boss.state !== 'wake' && !scene;
+  if (ui.boss.hidden === on) ui.boss.hidden = !on;
+  if (on) {
+    const part = Math.max(0, boss.hp / boss.maxHp);
+    bossSeen = part > bossSeen ? part : bossSeen + (part - bossSeen) * .05;
+    ui['boss-fill'].style.transform = `scaleX(${part})`;
+    ui['boss-chip'].style.transform = `scaleX(${bossSeen})`;
+    ui.boss.classList.toggle('open', boss.state === 'tired');
+  }
+  if (device === 'touch') ui.dash.style.setProperty('--wait', h.dashCooldown / run.tuning.dash.cooldown);
+}
+const spot = { set: null };
+function label() {
+  let near = null;
+  if (run.stepName === 'puzzle' && !run.solved && taught.mirror < 2 && !scene) {
+    for (const place of [PLACES.mirrorA, PLACES.mirrorB]) {
+      const d = Math.hypot(run.hero.x - place.x, run.hero.z - place.z);
+      if (d < 4.6 && (!near || d < near.d)) near = { ...place, d };
+    }
+  }
+  ui.label.hidden = !near;
+  if (!near) return;
+  const p = view.screen(near.x, FLOOR + 2.55, near.z, rig.camera.position.clone());
+  ui.label.hidden = !p.ahead;
+  ui.label.style.transform = `translate(-50%, -100%) translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
+}
+
+// ---------------------------------------------------------------- cards
+function openCards() {
+  ui.choices.innerHTML = run.offer.map((id, i) => {
+    const card = cardOf.get(id);
+    return `<button class="card" type="button" data-index="${i}" style="--i:${i}">${art(id)}<strong>${card.name}</strong><span>${card.line}</span></button>`;
+  }).join('');
+  setState('choosing');
+  select(0, false);
+  announce('A chest. Choose one gift.');
+}
+function select(index, tick = true) {
+  if (state !== 'choosing') return;
+  focus = (index + 3) % 3;
+  [...ui.choices.children].forEach((c, i) => { c.dataset.on = i === focus; });
+  ui.choices.children[focus].focus({ preventScroll: true });
+  if (tick) sound.event({ type: 'hover' });
+}
+function pick(index) {
+  if (state !== 'choosing' || performance.now() - opened < 350) return;
+  const events = choose(run, index);
+  if (!events.length) return;
+  happen(events);
+  ui.owned.innerHTML = run.cards.map(id => `<span title="${cardOf.get(id).name}">${art(id)}</span>`).join('');
+  announce(`${cardOf.get(run.cards.at(-1)).name}.`);
+  pile = 0;
+  setState('playing');
+}
+
+// ---------------------------------------------------------------- little scenes: a few seconds of camera, always skippable
+function play(kind) {
+  const calm = motion.matches, P = PLACES, at = rig.shot.at, to = rig.shot.to;
+  if (kind === 'opening') scene = { kind, t: 0, long: 2.1, frame: t => { rig.shot.on = 1 - Math.min(1, t / 2.1); } };
+  if (kind === 'warden') {
+    if (calm) return;
+    at.set(2.6, FLOOR + 1.5, -24.4);
+    scene = { kind, t: 0, long: 2.25, bars: true, frame: t => { rig.shot.on = Math.min(1, t / .45, Math.max(0, (2.25 - t) / .4)); rig.shot.lens = 46; to.set(P.statue.x, FLOOR + 1.5 + t * .65, P.statue.z); } };
+  }
+  if (kind === 'ending') {
+    let lit = false;
+    const top = view.ruins.lampAt(0, rig.camera.position.clone());
+    scene = {
+      kind, t: 0, long: 5, bars: true,
+      frame: t => {
+        const k = Math.min(1, t / (calm ? .01 : 2.6)), e = k * k * (3 - 2 * k);
+        at.set(0 + e * 1.4, FLOOR + 3 + e * 8.5, -25 - e * 6);
+        to.set(top.x * (.25 + .62 * e), FLOOR + 5 + (top.y * .80 - FLOOR - 5) * e, -60 + (top.z + 60) * e);
+        rig.shot.on = calm ? 1 : Math.min(1, t / .9);
+        rig.shot.lens = 48 - 17 * e;
+        if (!lit && t > 2.0) { lit = true; sound.event({ type: 'light' }); }
+      },
+      done: result
+    };
+  }
+  document.body.classList.toggle('scene', !!scene?.bars);
+  ui.skip.hidden = kind !== 'ending';
+}
+function endScene() {
+  const done = scene?.done;
+  if (!done) rig.shot.on = 0;
+  scene = null;
+  document.body.classList.remove('scene');
+  ui.skip.hidden = true;
+  done?.();
+}
+function titleShot() {
+  // Over the hero's shoulder: the field, the ruin, the sea, and far behind them the temple.
+  const s = PLACES.start;
+  rig.shot.at.set(s.x - (innerWidth < innerHeight ? 1.2 : 3.4), height(s.x, s.z) + 3.0, s.z + 8.2);
+  rig.shot.to.set(5, 12.2, -60);
+  rig.shot.lens = innerWidth < innerHeight ? 58 : 44;
+  rig.shot.on = 1;
+}
+
+// ---------------------------------------------------------------- run
+function begin(first) {
+  run = createRun({ seed: first ? run.seed : fixedSeed ?? newSeed(), step: startStep, firstVisit: !visited });
+  visited = true;
+  try { localStorage.setItem(visitKey, 'yes'); } catch { /* private mode */ }
+  started = true;
+  pile = 0;
+  hearts = '';
+  bossSeen = 1;
+  taught = { move: 0, strike: 0, dash: 0, mirror: 0 };
+  ui.owned.innerHTML = run.cards.map(id => `<span title="${cardOf.get(id).name}">${art(id)}</span>`).join('');
+  const keep = rig.shot.on;
+  if (scene) { scene.done = null; endScene(); }
+  view.reset(run, true);
+  sound.unlock();
+  sound.event({ type: 'start' });
+  lockWanted = true;
+  setState('playing');
+  if (startStep === 'grass') { titleShot(); if (first && keep && !motion.matches) play('opening'); else rig.shot.on = 0; } else rig.shot.on = 0;
+}
+function pause() {
+  if (state !== 'playing') return;
+  input.clear();
+  setState('paused');
+  announce('Paused.');
+}
+function result() {
+  const s = run.stats;
+  ui.facts.innerHTML = [['Time', clock(s.ticks / 60)], ['Hits taken', s.hitsTaken], ['Falls', s.deaths]].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+  ui['result-cards'].innerHTML = run.cards.map(id => `<span>${art(id)}${cardOf.get(id).name}</span>`).join('');
+  setState('result');
+  announce('One light of three. The temple waits.');
+}
+
+function happen(events) {
+  for (const e of events) {
+    if (e.type === 'swing') e.cut = e.z > 3 && view.grassAt(e.x + e.fx, e.z + e.fz) > .4;
+    view.event(e, run, motion.matches);
+    sound.event(e);
+    switch (e.type) {
+      case 'swing': taught.strike++; break;
+      case 'dash': taught.dash++; break;
+      case 'mirror': taught.mirror++; break;
+      case 'solved': sound.event({ type: 'grind' }); announce('The gate opens.'); break;
+      case 'offer': openCards(); break;
+      case 'wave': announce(e.index === 1 ? 'The court closes.' : 'More come.'); break;
+      case 'wake': play('warden'); announce('The Warden wakes.'); break;
+      case 'tired': announce('The Warden is tired.'); break;
+      case 'retry': view.reset(run, false); hearts = ''; bossSeen = 1; break;
+      case 'won': play('ending'); break;
+    }
+  }
+}
+
+// ---------------------------------------------------------------- menus
+ui.play.addEventListener('click', () => begin(true));
+ui.again.addEventListener('click', () => begin(false));
+ui.restart.addEventListener('click', () => begin(false));
+ui.resume.addEventListener('click', () => { setState('playing'); announce('Resumed.'); });
+ui.pause.addEventListener('click', pause);
+ui.skip.addEventListener('click', () => { if (scene && scene.t > .4) endScene(); });
+ui.sound.addEventListener('click', () => { sound.unlock(); sound.toggle(); showSound(); });
+function showSound() { ui.sound.textContent = `Sound ${sound.muted ? 'off' : 'on'}`; ui.sound.setAttribute('aria-pressed', String(!sound.muted)); }
+ui.choices.addEventListener('pointerover', e => { const c = e.target.closest('.card'); if (c && e.pointerType === 'mouse' && Number(c.dataset.index) !== focus) select(Number(c.dataset.index)); });
+ui.choices.addEventListener('click', e => { const c = e.target.closest('.card'); if (c) pick(Number(c.dataset.index)); });
+ui.world.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse' && state === 'playing') { sound.unlock(); if (!input.locked) input.lock(); } });
+for (const name of ['pointerup', 'keydown']) window.addEventListener(name, () => { if (started) sound.unlock(); }, { passive: true });
+
+const menuOf = () => state === 'paused' ? [ui.resume, ui.restart, ui.sound] : state === 'result' ? [ui.again] : state === 'ready' ? [ui.play] : [];
+input.onMenu((action, e) => {
+  if (action === 'pause') {
+    if (scene?.kind === 'ending') { if (scene.t > .4) endScene(); } else if (state === 'playing') pause();
+    else if (state === 'paused' && performance.now() - opened > 200) ui.resume.click();
+    return;
+  }
+  if (state === 'playing') { if (action === 'confirm' && scene && scene.t > .4 && scene.kind !== 'opening') endScene(); return; }
+  if (performance.now() - opened < 350) return;
+  if (state === 'choosing') {
+    if (action === 'confirm') pick(focus);
+    else if (action === 'left' || action === 'up') select(focus - 1);
+    else if (action === 'right' || action === 'down') select(focus + 1);
+    else pick(['one', 'two', 'three'].indexOf(action));
+    return;
+  }
+  const menu = menuOf(), at = menu.indexOf(document.activeElement);
+  if (action === 'confirm') (menu[Math.max(0, at)])?.click();
+  else if (action === 'up' || action === 'left') menu[(at - 1 + menu.length) % menu.length]?.focus();
+  else if (action === 'down' || action === 'right') menu[(at + 1) % menu.length]?.focus();
+});
+window.addEventListener('keydown', e => {
+  if (e.code !== 'Tab') return;
+  const menu = state === 'choosing' ? [...ui.choices.children] : menuOf();
+  if (!menu.length) return;
+  e.preventDefault();
+  const at = menu.indexOf(document.activeElement), next = (at + (e.shiftKey ? -1 : 1) + menu.length) % menu.length;
+  if (state === 'choosing') select(next); else menu[next].focus();
+});
+window.addEventListener('blur', pause);
+input.onLost(pause);
+document.addEventListener('visibilitychange', () => { previous = 0; if (document.hidden) pause(); });
+document.addEventListener('pointerlockchange', () => { if (!input.locked && state === 'playing') pause(); });
+
+// ---------------------------------------------------------------- the loop
+Object.defineProperty(window, '__game', {
+  get() {
+    if (!run) return { state };
+    const { stepName, status, hero, enemies, marks, mirrors, beam, gates, chests, cards, offer, stats, tick, seed, solved, wave, lastHit } = run;
+    return structuredClone({
+      state, step: stepName, status, tick, seed, hero, hearts: hero.hearts, marks, mirrors, beam, gates, chests, cards, offer, stats, solved, wave, lastHit, focus, device: input.device, scene: scene?.kind ?? null, locked: input.locked,
+      enemies: enemies.map(({ id, type, x, z, hp, state: s, stateTick, stateTicks, move, radius, fx, fz }) => ({ id, type, x, z, hp, state: s, stateTick, stateTicks, move, radius, fx, fz })),
+      camera: { yaw: rig.yaw, pitch: rig.pitch, x: rig.camera.position.x, y: rig.camera.position.y, z: rig.camera.position.z }, frame: view?.frame
+    });
+  }
+});
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  const passed = previous ? now - previous : 0, real = Math.min(.1, passed / 1000), calm = motion.matches;
+  previous = now;
+  input.poll(real);
+  help();
+  const playing = state === 'playing';
+  const turn = input.turn();
+  if (playing && !scene?.bars) rig.turn(turn.x, turn.y);
+  let dt = playing || state === 'ready' || state === 'result' ? real : 0;
+  if (playing && run.status !== 'won') {
+    pile = Math.min(pile + real, DT * 6);
+    const held = scene?.bars;
+    while (pile >= DT && state === 'playing') {
+      pile -= DT;
+      const m = held ? { x: 0, z: 0 } : input.move(), fx = Math.sin(rig.yaw), fz = Math.cos(rig.yaw), press = input.presses();
+      const order = { x: fx * -m.z - fz * m.x, z: fz * -m.z + fx * m.x, strike: press.strike && !held, dash: press.dash && !held };
+      if (calm && run.freeze) { step(run, order); while (run.freeze) step(run, {}); }
+      happen(step(run, order));
+      taught.move += Math.hypot(run.hero.x - run.hero.px, run.hero.z - run.hero.pz);
+    }
+    if (run.freeze) dt = 0;
+  }
+  if (scene && (playing || scene.kind !== 'opening')) {
+    if (playing) scene.t += real;
+    scene.frame(scene.t);
+    if (scene.t >= scene.long) endScene();
+  }
+  const mix = run.freeze || !playing || run.status === 'won' ? 1 : pile / DT;
+  if (state === 'ready') { titleShot(); rig.shot.at.x += Math.sin(now * .00011) * .7 * (calm ? 0 : 1); rig.shot.at.y += Math.sin(now * .00017) * .22 * (calm ? 0 : 1); }
+  view.post.grade.uHurt.value += ((run.hero.immune > 40 ? 1 : run.status === 'down' ? .8 : 0) - view.post.grade.uHurt.value) * Math.min(1, real * 9);
+  view.post.grade.uFadeOut.value += ((run.status === 'down' && run.downTick > 55 ? 1 : 0) - view.post.grade.uFadeOut.value) * Math.min(1, real * 7);
+  view.render(run, mix, dt, real, false, calm);
+  if (playing) { hud(); label(); view.measure(passed, run.stepName !== 'grass' && run.stepName !== 'puzzle'); sound.air(now / 1000, Math.hypot(run.hero.vx, run.hero.vz), run.hero.z > 3, false); }
+}
+
+window.addEventListener('resize', () => view?.resize());
+showSound();
+help();
+(async () => {
+  const quality = /^[0-3]$/.test(params.get('quality') ?? '') ? Number(params.get('quality')) : null;
+  run = createRun({ seed: fixedSeed ?? newSeed(), step: startStep, firstVisit: !visited });
+  view = await createView(ui.world, rig, { quality });
+  view.reset(run, false);
+  titleShot();
+  ui.loading.hidden = true;
+  ui.play.hidden = false;
+  setState('ready');
+  requestAnimationFrame(frame);
+})().catch(error => { console.error(error); ui.loading.textContent = 'This browser could not start the 3D picture.'; });
