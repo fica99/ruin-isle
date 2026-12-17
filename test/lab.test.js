@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { addEnemy } from '../src/enemies.js';
+import { BOTS, newMemory } from '../src/lab/bots.js';
+import { FIGHTS } from '../src/lab/fights.js';
+import { createInspector } from '../src/lab/inspect.js';
+import { createRecorder, replay } from '../src/lab/record.js';
+import { offer } from '../src/script.js';
+import { choose, createRun, step } from '../src/sim.js';
+
+const json = value => JSON.parse(JSON.stringify(value));
+
+test('the inspector catches six planted faults', () => {
+  const cases = {
+    warning(run, events) {
+      events.push({ type: 'strike', id: run.enemies[0].id, cast: 12345 });
+      return true;
+    },
+    mark(run, events) {
+      if (!run.marks.length || events.some(e => e.type === 'tell')) return false;
+      run.marks[0].x += .1;
+      return true;
+    },
+    turns(run) {
+      if (run.enemies.filter(e => e.impact !== null).length !== 2) return false;
+      const e = run.enemies.find(e => e.impact === null);
+      e.impact = run.tick + 60;
+      return true;
+    },
+    busy(run) {
+      run.enemies[0].x = -6;
+      return run.tick >= 362;
+    },
+    place(run) {
+      Object.assign(run.hero, { x: 8, z: 20 });
+      return true;
+    },
+    states(run) {
+      run.enemies[0].state = 'dizzy';
+      return true;
+    }
+  };
+  for (const [rule, plant] of Object.entries(cases)) {
+    const fixture = rule === 'busy' ? 'shade-cut' : 'blob-hop';
+    const clean = FIGHTS[fixture].setup({ seed: 1 });
+    if (rule === 'turns') {
+      addEnemy(clean, 'blob', { x: 1.4, z: clean.hero.z }, 'move', []);
+      addEnemy(clean, 'blob', { x: 0, z: clean.hero.z + 9 }, 'move', []);
+    }
+    if (rule === 'busy') {
+      clean.enemies = [];
+      addEnemy(clean, 'shade', { x: -6, z: clean.hero.z }, 'move', []);
+    }
+    const broken = json(clean);
+    const good = createInspector(clean), bad = createInspector(broken);
+    let planted = false;
+    for (let i = 0; i < 400 && !planted; i++) {
+      good.look(step(clean));
+      const events = step(broken);
+      planted = plant(broken, events);
+      bad.look(events);
+    }
+    assert.ok(planted, `never planted ${rule}`);
+    assert.deepEqual(good.faults, [], `clean ${rule} fixture`);
+    assert.deepEqual(bad.faults.map(fault => fault.rule), [rule], JSON.stringify(bad.faults));
+  }
+});
+
+test('a recording replays tick for tick', () => {
+  for (const level of ['meadow', 'temple']) {
+    const run = createRun({ level, seed: 3 });
+    // The temple has no chest, so start its recording with a real offer already open.
+    if (level === 'temple') offer(run, []);
+    const full = createRecorder(run), rolling = createRecorder(run, { rolling: true });
+    const events = [], memory = newMemory(run.seed);
+    let calls = 0, froze = false;
+    while (calls < 5700) {
+      const order = BOTS.walker(run, memory);
+      if (run.status === 'choosing') {
+        events.push(...choose(run, order.choose));
+        full.choose(run, order.choose);
+        rolling.choose(run, order.choose);
+      } else {
+        const before = run.tick;
+        const after = step(run, order);
+        froze ||= run.tick === before && run.status === 'play';
+        events.push(...after);
+        full.order(run, order, after);
+        rolling.order(run, order, after);
+        calls++;
+      }
+    }
+    assert.equal(run.status, 'won');
+    assert.ok(froze && events.some(e => e.type === 'card'));
+    const saved = json(full.take()), tail = json(rolling.take());
+    assert.equal(saved.calls, calls);
+    assert.ok(tail.calls < calls && tail.calls >= 3600);
+    const played = replay(saved);
+    assert.ok(played.same);
+    assert.deepEqual(played.run, run);
+    assert.deepEqual(played.events, events);
+    const recent = replay(tail);
+    assert.ok(recent.same);
+    assert.deepEqual(recent.run, run);
+    assert.deepEqual(recent.events, events.slice(events.length - recent.events.length));
+    saved.orders = saved.orders.replace(/(^| )(\d+\*)?[^# ,]+,/, '$1$2-0.625,');
+    const changed = replay(saved);
+    assert.equal(changed.same, false);
+    assert.equal(changed.firstDifference, 600);
+    assert.throws(() => replay({ ...saved, v: 2 }), /version/);
+    assert.throws(() => replay({ ...saved, orders: 'no movement' }), /Malformed/);
+  }
+});
