@@ -111,7 +111,9 @@ test('a dash avoids the slam, a jump the sweep, standing still neither, and noth
   }
 });
 
-function templeInput({ careful = true } = {}) {
+/** No two players are alike: the seed sets how fast this one walks, looks around, reacts and presses. */
+function templeInput({ careful = true, seed = 11 } = {}) {
+  const pace = .8 + (seed % 11) * .01, pause = 45 + seed * 2, react = 22 + seed % 7, rhythm = 5 + seed % 4;
   let look = 180, landings = 0, misses = 0, backtracking = false, walkedBack = false, observedWave = 0;
   return (run, last, i) => {
     const { hero, story } = run;
@@ -122,23 +124,23 @@ function templeInput({ careful = true } = {}) {
       }
       if (hero.z <= [-48, -92.5, -104][landings]) {
         landings++;
-        look = 59;
+        look = pause;
         return {};
       }
       if (!careful && !walkedBack && (backtracking || hero.z < -75)) {
         backtracking = true;
         walkedBack = last.some(e => e.type === 'back');
-        return { z: .85 };
+        return { z: pace };
       }
       if (last.some(e => e.type === 'fell' && e.z < lip)) misses++;
-      return { z: -.85, jump: (careful || misses >= 3) && hero.z <= lip + .5 && hero.z >= lip };
+      return { z: -pace, jump: (careful || misses >= 3) && hero.z <= lip + .3 + (seed % 5) * .15 && hero.z >= lip };
     }
     if (run.stepName === 'fight') {
       if (has(last, 'strike')) observedWave = story.wave;
-      const mark = run.marks.find(m => !m.done && m.due - run.tick <= 25 && touches(m, hero, .5));
+      const mark = run.marks.find(m => !m.done && m.due - run.tick <= react && touches(m, hero, .5));
       if (mark && careful) {
         const { fx, fz } = facingToward(mark, hero);
-        return { x: fx * .85, z: fz * .85, dash: i % 2 === 0 && !hero.dashCooldown };
+        return { x: fx * pace, z: fz * pace, dash: i % 2 === 0 && !hero.dashCooldown };
       }
       const foe = run.enemies.filter(e => e.hp && e.state !== 'spawn')
         .sort((a, b) => distance(a, hero) - distance(b, hero))[0];
@@ -147,7 +149,7 @@ function templeInput({ careful = true } = {}) {
       // Watch the first blow of each wave before committing to a chain.
       if (careful && observedWave !== story.wave) return gap < 1.8 ? {} : walk(run, foe);
       if (!careful && run.stats.hitsTaken < 4) return gap < 1.4 ? {} : walk(run, foe);
-      return { ...walk(run, foe), strike: i % 6 === 0 && gap < 2.65 };
+      return { ...walk(run, foe), strike: i % rhythm === 0 && gap < 2.65 };
     }
     if (run.stepName === 'terrace') {
       if (hero.x < 8 && Math.abs(hero.z - SPOTS.terraceStart.z) > .12) {
@@ -188,7 +190,7 @@ test('a careful player and a clumsy one both reach the sea, beat by beat', () =>
   const storyEvents = ['door', 'rise', 'broken', 'dark', 'dark', 'dark', 'dark', 'sea', 'won'];
   for (const careful of [true, false]) for (let seed = 1; seed <= (careful ? 20 : 1); seed++) {
     const run = createRun({ level: 'temple', seed });
-    const { events, elapsed } = play(run, { careful });
+    const { events, elapsed } = play(run, { careful, seed });
     assert.deepEqual(events.filter(e => e.type === 'step').map(e => e.name), Object.keys(windows).slice(1));
     assert.deepEqual(events.map(e => e.type).filter(type => storyEvents.includes(type)), storyEvents);
     const outs = events.filter(e => e.type === 'out');
