@@ -97,6 +97,7 @@ kbd:last-of-type { margin-right: 3px; }
 #ready h1 { font-size: clamp(72px, 12.5vw, 190px); line-height: .82; letter-spacing: -.035em; margin: 0 0 26px -.04em; text-shadow: 0 3px 30px #3a24306b; }
 #ready .main { pointer-events: auto; min-width: 168px; }
 #loading { min-height: 52px; font-size: 21px; display: grid; align-items: center; animation: wait 1.8s ease-in-out infinite; }
+#loading.progress::after { content: ""; width: min(100%, 168px); height: 2px; justify-self: start; align-self: start; background: linear-gradient(to right, var(--amber) calc(var(--done, 0) * 100%), #fff4dc40 0); }
 @keyframes wait { 50% { opacity: .5; } }
 #ready-hint { margin-top: 22px; gap: 8px 22px; flex-wrap: wrap; justify-content: flex-start; min-height: 30px; }
 #ready-hint span { display: flex; align-items: center; gap: 4px; }
@@ -132,6 +133,7 @@ kbd:last-of-type { margin-right: 3px; }
 @media (max-width: 640px) {
   :root { --left: max(16px, env(safe-area-inset-left)); --right: max(16px, env(safe-area-inset-right)); }
   #ready { align-items: center; text-align: center; padding-top: calc(var(--top) + 5vh); }
+  #loading.progress::after { justify-self: center; }
   #ready h1 { font-size: min(27vw, 140px); margin-bottom: auto; }
   #ready-hint { justify-content: center; }
   #hearts svg { width: 26px; height: 26px; }

@@ -40,8 +40,7 @@ vec4 layer(vec2 p, float base, float tall, float scale, float seed, float cover,
   c += litC * .5 * (1. - smoothstep(.22, .40, d)) * exp(-length((uSunAt - p) * vec2(.8, 1.)) * 1.6);   // bright hem near the sun
   return vec4(c, a);
 }
-void main() {
-  vec2 p = vec2((vUv.x - .5) * 6.28318, vUv.y * 1.5708);
+vec4 paint(vec2 p) {
   float sunny = exp(-length((uSunAt - p) * vec2(.55, .9)) * .9);
   vec3 hot = mix(uHot, uHotSun, sunny), mid = mix(uMid, uMidSun, sunny), dark = mix(uDark, uDarkSun, sunny);
   vec4 sum = vec4(0.);
@@ -51,11 +50,20 @@ void main() {
   vec4 l = layer(p, .085, .20, 5.5, 3.1, uCover.x, mix(hot, mid, .35), mix(mid, dark, .2), mix(dark, mid, .35)); sum = mix(sum, vec4(l.rgb, 1.), l.a * .85);
   l = layer(p, .035, .34, 3.6, 11.7, uCover.y, hot, mid, dark); sum = mix(sum, vec4(l.rgb, 1.), l.a * .95);
   l = layer(p, .42, .17, 4.2, 27.3, uCover.z, hot * 1.04, mid, dark); sum = mix(sum, vec4(l.rgb, 1.), l.a * .95);
-  gl_FragColor = sum;
+  return sum;
+}
+void main() {
+  vec2 p = vec2((vUv.x - .5) * 6.28318, vUv.y * 1.5708);
+  vec4 clouds = paint(p);
+  // Blend across 40 degrees around south and keep the rest of the painting.
+  float seam = smoothstep(2.792525, 3.490655, abs(p.x));
+  if (seam > 0.) clouds = mix(clouds, paint(p - vec2(sign(p.x) * 6.28318, 0.)), seam);
+  gl_FragColor = vec4(sqrt(max(clouds.rgb, 0.) * .5), clouds.a);
 }`;
 
-function paintClouds(renderer, mood) {
-  const target = new THREE.WebGLRenderTarget(4096, 1024, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, wrapS: THREE.RepeatWrapping });
+function paintClouds(renderer, mood, phone) {
+  // Keep more of the dark cloud tones in the byte texture.
+  const target = new THREE.WebGLRenderTarget(phone ? 2816 : 4096, phone ? 704 : 1024, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, wrapS: THREE.RepeatWrapping });
   const sun = new THREE.Vector3(...mood.sun).normalize();
   const sunAt = new THREE.Vector2(Math.atan2(sun.x, -sun.z), Math.asin(sun.y));
   const uniforms = { uSunAt: { value: sunAt } };
@@ -75,7 +83,9 @@ function paintClouds(renderer, mood) {
 }
 
 export function makeSky(renderer, mood) {
-  const clouds = paintClouds(renderer, mood);
+  const canvas = renderer.domElement;
+  const phone = matchMedia('(pointer: coarse)').matches && Math.min(canvas.clientWidth || innerWidth, canvas.clientHeight || innerHeight) < 700;
+  const clouds = paintClouds(renderer, mood, phone);
   const dome = new THREE.Mesh(new THREE.SphereGeometry(600, 48, 24), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false,
     uniforms: { ...air, uClouds: { value: clouds.texture }, uTime: shared.uTime },
@@ -88,10 +98,14 @@ void main() {
   vec3 d = normalize(vDir), c = skyColor(d);
   float s = dot(d, uSun);
   c += uDiscColor * smoothstep(uDisc.x, uDisc.y, s);
+  vec2 uv = vec2(atan(d.x, -d.z) / 6.28318 + .5 - uTime * .00012, asin(d.y) / 1.5708);
+  vec2 dx = dFdx(uv), dy = dFdy(uv);
+  // Take the short way across the wrap, with the same one-level mip bias.
+  dx.x -= round(dx.x);
+  dy.x -= round(dy.x);
   if (d.y > 0.) {
-    vec2 uv = vec2(atan(d.x, -d.z) / 6.28318 + .5 - uTime * .00012, asin(d.y) / 1.5708);
-    vec4 k = texture2D(uClouds, uv, -1.);
-    c = mix(c, mix(k.rgb * uCloudTint + uStormColor * uStorm, c, uCloudBlend.x + uCloudBlend.y * (1. - smoothstep(0., uCloudBlend.z, d.y))), k.a * smoothstep(0., uCloudBlend.w, d.y));
+    vec4 k = textureGrad(uClouds, uv, dx * .5, dy * .5);
+    c = mix(c, mix(k.rgb * k.rgb * 2. * uCloudTint + uStormColor * uStorm, c, uCloudBlend.x + uCloudBlend.y * (1. - smoothstep(0., uCloudBlend.z, d.y))), k.a * smoothstep(0., uCloudBlend.w, d.y));
   }
   gl_FragColor = vec4(c, 1.);
 }`
