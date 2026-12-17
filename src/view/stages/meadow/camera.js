@@ -1,6 +1,7 @@
 import { COURT, height, raycast } from './land.js';
 
 const LOW = ['pillar', 'tree', 'menhir', 'mirrorA', 'mirrorB', 'source', 'chest', 'boulder'];       // the eye may pass these
+const liveWarden = e => e.type === 'warden' && e.state !== 'dead';
 
 const seen = { front: 'shut', court: 'open', far: 'shut' }; // The low court gate fades instead.
 function room(x, z, dx, dz, far, run) {
@@ -14,7 +15,7 @@ export const camera = {
   pitch: 19 * Math.PI / 180, length: 7.4, lens: 48, portrait: { length: 10, lens: 56 },
   frame(run) {
     frame.wide = run.stepName === 'court' || run.stepName === 'warden' ? 1 : 0;
-    frame.foe = run.stepName === 'warden' ? run.enemies.find(e => e.type === 'warden' && e.state !== 'dead') ?? null : null;
+    frame.foe = run.stepName === 'warden' ? run.enemies.find(liveWarden) ?? null : null;
     return frame;
   },
   room,

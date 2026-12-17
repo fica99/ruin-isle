@@ -7,6 +7,7 @@ export const glowing = { transparent: true, depthWrite: false, blending: THREE.C
 
 // ---------------------------------------------------------------- particles: one draw for all
 const MOST = 420, SHAPE = { leaf: 0, spark: 1, dust: 2, star: 3 };
+const PARTICLE = { vx: 0, vy: 0, vz: 0, size: .1, grow: 0, life: .5, t: 0, color: [1, 1, 1], alpha: 1, spin: 0, flip: 0, long: 1, fall: 0, drag: 1, floor: -99 };
 class Bits {
   constructor() {
     const quad = new THREE.PlaneGeometry(1, 1), geometry = new THREE.InstancedBufferGeometry();
@@ -43,16 +44,22 @@ void main() {
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 9;
     this.all = [];
+    this.free = Array.from({ length: MOST }, () => ({}));
   }
-  add(kind, x, y, z, o = {}) {
-    if (this.all.length >= MOST) this.all.shift();
-    this.all.push({ kind: SHAPE[kind], x, y, z, vx: 0, vy: 0, vz: 0, size: .1, grow: 0, life: .5, t: 0, color: [1, 1, 1], alpha: 1, spin: 0, turn: rand(6.28), flip: 0, long: 1, fall: 0, drag: 1, floor: -99, ...o });
+  add(kind, x, y, z, o) {
+    const p = this.all.length === MOST ? this.all.shift() : this.free.pop();
+    p.kind = SHAPE[kind]; p.x = x; p.y = y; p.z = z; p.turn = rand(6.28);
+    this.all.push(Object.assign(p, PARTICLE, o));
+  }
+  reset() {
+    for (const p of this.all) this.free.push(p);
+    this.all.length = this.mesh.geometry.instanceCount = 0;
   }
   update(dt) {
     let i = 0;
     for (const p of this.all) {
       p.t += dt;
-      if (p.t >= p.life) continue;
+      if (p.t >= p.life) { this.free.push(p); continue; }
       this.all[i] = p;
       const k = p.t / p.life, d = Math.exp(-p.drag * dt);
       p.vx *= d; p.vy = p.vy * d - p.fall * dt; p.vz *= d;
@@ -65,7 +72,7 @@ void main() {
       i++;
     }
     this.all.length = this.mesh.geometry.instanceCount = i;
-    this.place.needsUpdate = this.paint.needsUpdate = this.shape.needsUpdate = true;
+    if (i) this.place.needsUpdate = this.paint.needsUpdate = this.shape.needsUpdate = true;
   }
 }
 
@@ -219,8 +226,7 @@ export function makeEffects() {
     group, bits, sparks, dust, motes, slash, makeShaft,
     place(place) { stage = place; },
     reset() {
-      bits.all.length = 0;
-      bits.update(0);
+      bits.reset();
       arc.mesh.visible = false;
       for (const m of marks) { m.mesh.visible = false; m.id = null; }
       for (const w of winds) w.visible = false;
@@ -277,8 +283,8 @@ export function makeEffects() {
       burst(n, a => { const s = rand(1.4, 4.6); bits.add('leaf', x + Math.cos(a) * .6, y + .1, z + Math.sin(a) * .6, { vx: Math.cos(a) * s, vy: rand(2.4, 6.4), vz: Math.sin(a) * s, size: rand(.12, .32), long: .85, life: rand(.7, 1.2), color: [.50, .42, .36], fall: 15, drag: .6, spin: rand(-9, 9), floor: y + .05 }); });
     },
     update(run, { mix, hero, dt, camera }) {
-      for (const [i, m] of marks.entries()) {
-        const mark = run.marks[i];
+      for (let i = 0; i < marks.length; i++) {
+        const m = marks[i], mark = run.marks[i];
         m.mesh.visible = !!mark;
         if (!mark) { m.id = null; continue; }
         const u = m.uniforms, t = (mark.t + mix) / mark.total;
@@ -296,14 +302,14 @@ export function makeEffects() {
         m.mesh.position.set(mark.x, 0, mark.z);
         m.mesh.rotation.y = Math.atan2(mark.fx ?? 0, mark.fz ?? 1);
       }
-      winds.forEach((w, i) => {
-        const p = run.projectiles[i];
+      for (let i = 0; i < winds.length; i++) {
+        const w = winds[i], p = run.projectiles[i];
         w.visible = !!p;
-        if (!p) return;
+        if (!p) continue;
         w.position.set(p.x, (ground(p.x, p.z) ?? hero.y) + .85, p.z);
         w.rotation.y = Math.atan2(p.fx, p.fz);
         if (dt > 0 && Math.random() < .5) bits.add('spark', p.x + rand(-.7, .7), w.position.y, p.z + rand(-.7, .7), { vx: p.fx * 3, vz: p.fz * 3, size: .12, life: .25, color: PALE });
-      });
+      }
       if (arc.mesh.visible) {
         arc.mesh.position.copy(hero);
         arc.uniforms.uT.value += dt / arc.long;

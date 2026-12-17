@@ -11,13 +11,14 @@ export function createCamera() {
   const pivot = new THREE.Vector3(), look = new THREE.Vector3(), offset = new THREE.Vector3(), shake = new THREE.Vector3();
   let yaw = 0, pitch = 20 * RAD, hand = 0, length = 7.5, free = 7.5, spread = 0, trauma = 0, clock = 0, push = 0, foe = 0, squeeze = 0;
   const shot = { on: 0, at: new THREE.Vector3(), to: new THREE.Vector3(), lens: 48, free: false };
-  let portrait = false, place;
+  let portrait = false, place, ground, foot = 0;
   return {
     camera, shot,
     /** Direction the picture looks at on the ground: forward is (sin, cos) of it. */
     get yaw() { return yaw; },
     get pitch() { return pitch; },
-    place(camera) { place = camera; },
+    /** The limits of a stage, and the floor under a point of it (null over a hole). */
+    place(camera, floor) { place = camera; ground = floor; },
     resize(w, h) {
       camera.aspect = w / h;
       portrait = w < h;
@@ -27,6 +28,7 @@ export function createCamera() {
       yaw = Math.atan2(hero.fx, hero.fz);
       pitch = place.pitch;
       hand = 0;
+      foot = hero.y;
       pivot.set(hero.x, hero.y + 1.35, hero.z);
       spread = foe = squeeze = 0;
       shot.on = 0;
@@ -48,7 +50,9 @@ export function createCamera() {
       foe = ease(foe, boss ? 1 : 0, 1.4, dt);
       pivot.x = ease(pivot.x, x + h.vx * .10, 11, dt);
       pivot.z = ease(pivot.z, z + h.vz * .10, 11, dt);
-      pivot.y = ease(pivot.y, y + 1.35 + spread * .1, 7, dt);
+      // The land leads the eye: of a jump it takes a small part, down a hole it goes with him.
+      foot = h.state === 'fallen' || h.state === 'held' ? y : Math.min(y, ground(x, z) ?? foot);
+      pivot.y = ease(pivot.y, foot + (y - foot) * .2 + 1.35 + spread * .1, 7, dt);
       if (!hand) {
         // Swings behind your run, most when you run across the picture, not at all when you run at it.
         const pace = Math.hypot(h.vx, h.vz);

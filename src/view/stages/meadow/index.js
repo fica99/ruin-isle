@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { createRun, step } from '../../../sim.js';
 import { makeWarden } from '../../foes.js';
 import { makeSky } from '../../sky.js';
-import { AREA, FLOOR, PLACES, ground, makeWorldTexture } from './land.js';
+import { AREA, FLOOR, PLACES, ground, makeWorldTexture, paintGrass } from './land.js';
 import { makeFlowers, makeGrass, makeGround, makeRandom, makeTrees } from './grass.js';
 import { makeRuins } from './ruins.js';
 import { makeFarIslands, makeSea } from './sky.js';
@@ -13,6 +13,7 @@ import { mood } from './mood.js';
 export const files = ['ruins', 'raider'];
 // The pause between waves outlasts the corpses, and the court clears the field.
 export const foes = { blob: 3, raider: 1, tusker: 1, warden: 1 };
+const warden = enemy => enemy.type === 'warden';
 
 function picture(name, ticks, at, to, lens = 48) {
   const run = createRun({ seed: 7, step: name });
@@ -28,10 +29,12 @@ export async function build(kit, { ruins: file }, breathe) {
   shared.uArea.value.set(AREA.x0, AREA.z0, AREA.w, AREA.d);
   const stones = {};
   file.scene.traverse(o => { if (o.isMesh) stones[o.name] = o; });
-  const ruins = makeRuins(stones), grass = await makeGrass(landscape, random, breathe);
+  const tone = paintGrass(renderer);
+  await breathe();
+  const ruins = makeRuins(stones), grass = await makeGrass(landscape, tone.texture, random, breathe);
   const floor = await makeGround(heights, grass.uCut, breathe);
   const flowers = await makeFlowers(grassAt, grass.uCut, random, breathe), trees = await makeTrees(random, breathe);
-  const islands = await makeFarIslands(toon, breathe), sea = makeSea(), sky = makeSky(renderer, mood);
+  const islands = await makeFarIslands(toon, breathe), sea = makeSea(), sky = makeSky(renderer, mood, kit.phone);
   const light = makeMeadowEffects(kit, ruins), statue = makeWarden(stones);
   statue.group.position.set(PLACES.statue.x, FLOOR, PLACES.statue.z);
   const asleep = { state: 'wake', stateTick: 0, stateTicks: 1e9, x: 0, z: 0, px: 0, pz: 0 };
@@ -53,8 +56,8 @@ export async function build(kit, { ruins: file }, breathe) {
     name: 'meadow', group, mood, camera, views, ground, grassAt, lampAt: ruins.lampAt, fade: ruins.fade,
     lift: (x, z) => z < 3 ? .07 : .12,
     markDepth: (x, z) => z < 3,
-    reset(fresh) { if (fresh) grass.regrow(); light.reset(); },
-    dispose() { texture.dispose(); sky.dispose(); },
+    reset(run, fresh) { if (fresh) grass.regrow(); light.reset(); },
+    dispose() { texture.dispose(); tone.dispose(); sky.dispose(); },
     event(e, run, calm) {
       light.event(e, run, calm);
       if (e.type !== 'swing') return;
@@ -63,9 +66,9 @@ export async function build(kit, { ruins: file }, breathe) {
       sweep.set(e.x, e.z, 1.6, e.index === 1 ? -1 : 1);
     },
     update(run, frame) {
-      const { time, dt, calm, camera, hero, tall, density } = frame;
+      const { time, dt, calm, camera, hero, tall } = frame;
       ruins.update(run, time, dt, calm);
-      statue.group.visible = run.stepName !== 'end' && run.stepName !== 'warden' && !run.enemies.some(e => e.type === 'warden');
+      statue.group.visible = run.stepName !== 'end' && run.stepName !== 'warden' && !run.enemies.some(warden);
       if (statue.group.visible) statue.update(asleep, dt, 0);
       light.update(run, frame);
 
@@ -80,7 +83,7 @@ export async function build(kit, { ruins: file }, breathe) {
       swipe = Math.max(0, swipe - dt * 3.4);
       sweep.z = 1.4 + (1 - swipe) * 2.2;
       sweep.w = (Math.sign(sweep.w) || 1) * Math.max(swipe * swipe * 1.5, 1e-4);
-      grass.update(camera.position, density, 2 * Math.tan(camera.fov * Math.PI / 360) / tall);
+      grass.update(camera, frame.tier, tall);
     }
   };
 }

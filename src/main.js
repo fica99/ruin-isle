@@ -376,7 +376,7 @@ function frame(now) {
   if (lost) return;
   requestAnimationFrame(frame);
   if (document.hidden) return;
-  const t = pace.tick(now, wantsPicture());
+  const t = pace.tick(now, state !== 'loading' && wantsPicture());
   advance(t.real * 1000, t.draw);
 }
 
@@ -418,6 +418,7 @@ help();
   run = createRun({ seed: fixedSeed ?? newSeed(), level, step: startStep, firstVisit: !visited });
   view = await createView(ui.world, rig, { quality, pace });
   view.onLost(contextLost);
+  requestAnimationFrame(frame);                          // the pace learns the screen's rate while the place loads
   await view.load('meadow', progress);
   if (lost) return;
   view.show('meadow', run);
@@ -427,5 +428,4 @@ help();
   ui.loading.hidden = true;
   ui.play.hidden = false;
   setState('ready');
-  requestAnimationFrame(frame);
 })().catch(error => { if (!lost) loadingError(error); });

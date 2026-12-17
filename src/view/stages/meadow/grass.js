@@ -2,10 +2,12 @@
 import * as THREE from 'three';
 import { AIR, WORLD, NOISE, shared, world, toon } from '../../light.js';
 import { air } from '../../mood.js';
-import { AREA, STEP, MEADOW, COLLIDERS, height, land, walk } from './land.js';
+import { AREA, STEP, GUST, MEADOW, COLLIDERS, height, land, walk, clamp, smoothstep } from './land.js';
 
 const CHUNK = 8, MOST = 13000;                              // blades in one square right under your feet
 const CUT = 4;                                            // cut marks per metre
+const NEAR = 10, FAR = 26, MIN_DETAIL = .65;
+const keepAt = d => (1 - .94 * smoothstep(5, 46, d)) * (1 - .5 * smoothstep(46, 90, d));
 export function makeRandom() {
   let seed = 1;
   return () => { seed = Math.imul(seed ^ seed >>> 15, seed | 1) + 0x6d2b79f5 | 0; return ((seed ^ seed >>> 14) >>> 0) / 4294967296; };
@@ -64,26 +66,51 @@ ao = mix(1., .78, cover * (1. - trimmed) * (1. - smoothstep(10., 40., far)));
 }
 
 // ---------------------------------------------------------------- blades
-async function patch(random, breathe) {
-  const side = [], index = [];
-  const rows = [0, .36, .70];                             // two quads and a tip
-  for (const t of rows) side.push(-1, t, 0, 1, t, 0);
-  side.push(0, 1, 0);
-  index.push(0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4, 4, 5, 6);
-  const at = new Float32Array(MOST * 4), more = new Float32Array(MOST * 2);
+async function patches(random, breathe) {
+  const blades = new Uint16Array(MOST * 6), short = v => Math.round(v * 65535);
   // Blades stand in loose tufts; the order is random, so any first part of the list is an even, thinner field.
   const tufts = Array.from({ length: 620 }, () => [random() * CHUNK, random() * CHUNK, random() * 6.283, .7 + random() * .6]);
   for (let i = 0; i < MOST; i++) {
     if (i % 256 === 0) await breathe();
     const t = tufts[Math.floor(random() * tufts.length)], loose = random() < .42;
     const a = random() * 6.283, r = Math.sqrt(random()) * .34;
-    at.set([loose ? random() * CHUNK : (t[0] + Math.cos(a) * r + CHUNK) % CHUNK, loose ? random() * CHUNK : (t[1] + Math.sin(a) * r + CHUNK) % CHUNK,
-      loose ? random() * 6.283 : a + (random() - .5) * 1.4, (loose ? .62 : t[3] * (1.08 - r)) * (.78 + random() * .44)], i * 4);
-    more.set([i / MOST, random()], i * 2);
+    const x = loose ? random() * CHUNK : (t[0] + Math.cos(a) * r + CHUNK) % CHUNK;
+    const z = loose ? random() * CHUNK : (t[1] + Math.sin(a) * r + CHUNK) % CHUNK;
+    const turn = loose ? random() * 6.283 : a + (random() - .5) * 1.4;
+    const tall = (loose ? .62 : t[3] * (1.08 - r)) * (.78 + random() * .44);
+    blades.set([short(x / CHUNK), short(z / CHUNK), short((turn + 1) / 8), short(tall / 2), i, short(random())], i * 6);
+  }
+  // Store all three patches in the same buffers so a square only changes its draw range.
+  const shapes = [[0, 36, 70], [0, 55], [0]], limits = [0, NEAR, FAR];
+  let vertices = 0, indices = 0;
+  const ranges = shapes.map((rows, i) => {
+    const count = Math.ceil(MOST * keepAt(limits[i] * MIN_DETAIL)), corners = rows.length * 2 + 1, each = (corners - 2) * 3;
+    const range = { start: indices, first: vertices, corners, each, count };
+    vertices += corners * count; indices += each * count;
+    return range;
+  });
+  const position = new Int8Array(vertices * 2), at = new Uint16Array(vertices * 4), more = new Uint16Array(vertices * 2);
+  const index = new Uint32Array(indices);
+  for (let detail = 0; detail < shapes.length; detail++) {
+    const { start, first, corners, each, count } = ranges[detail], rows = shapes[detail];
+    const side = [], faces = [];
+    for (const t of rows) side.push(-1, t, 1, t);
+    side.push(0, 100);
+    for (let k = 0; k < corners - 2; k++) faces.push(k + k % 2, k + 1 - k % 2, k + 2);
+    for (let i = 0; i < count; i++) {
+      if (i % 256 === 0) await breathe();
+      const v = first + i * corners, b = i * 6;
+      position.set(side, v * 2);
+      for (let j = v; j < v + corners; j++) {
+        for (let k = 0; k < 4; k++) at[j * 4 + k] = blades[b + k];
+        more[j * 2] = blades[b + 4]; more[j * 2 + 1] = blades[b + 5];
+      }
+      for (let k = 0; k < each; k++) index[start + i * each + k] = v + faces[k];
+    }
   }
   return {
-    position: new THREE.Float32BufferAttribute(side, 3), index,
-    at: new THREE.InstancedBufferAttribute(at, 4), more: new THREE.InstancedBufferAttribute(more, 2)
+    position: new THREE.BufferAttribute(position, 2), index: new THREE.BufferAttribute(index, 1),
+    at: new THREE.BufferAttribute(at, 4, true), more: new THREE.BufferAttribute(more, 2, true), ranges
   };
 }
 
@@ -92,26 +119,34 @@ const BLADE_VERTEX = /* glsl */`
 #include <shadowmap_pars_vertex>
 attribute vec4 aAt; attribute vec2 aMore;
 uniform vec4 uPatch; uniform float uTime; uniform float uDensity; uniform vec4 uPush[6]; uniform sampler2D uCut; uniform vec4 uSwipe; uniform float uPixel;
+uniform sampler2D uTone; uniform float uBendToLOD;
 varying vec3 vColor; varying vec3 vAt; varying vec3 vNormalW; varying float vT; varying float vShine; varying float vDeep;
 uniform vec3 uSun;
-${NOISE}${WORLD}${MEADOW}
+${NOISE}${WORLD}${GUST}
 void main() {
-  vec2 local = aAt.xy - 4.;
+  vec2 local = aAt.xy * 8. - 4.;
   local = uPatch.z * local.x * vec2(1., 0.) + uPatch.w * local.x * vec2(0., 1.) + uPatch.z * local.y * vec2(0., 1.) - uPatch.w * local.y * vec2(1., 0.);
   vec2 root = uPatch.xy + local;
   vec4 w = world(root);
+  vec2 uv = worldUv(root);
+  float trimmed = texture2D(uCut, uv).r;
   float far = length(root - cameraPosition.xz);
   // Fewer, wider blades with distance: each one shrinks away smoothly, nothing pops.
   float keep = uDensity * mix(1., .060, smoothstep(5., 46., far)) * mix(1., .5, smoothstep(46., 90., far));
-  float alive = smoothstep(keep, keep * .82, aMore.x) * step(aMore.y * .85 + .04, w.g);
-  float trimmed = texture2D(uCut, worldUv(root)).r;
-  float tall = aAt.w * (.62 + .62 * vnoise(root * .11 + 20.)) * mix(.45, 1., smoothstep(.15, 1., w.g)) * alive;
+  float alive = (1. - smoothstep(keep * .82, keep, aMore.x * (65535. / ${MOST}.))) * step(aMore.y * .85 + .04, w.g);
+  if (alive < .004) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  vec4 tone = texture2D(uTone, uv);
+  float tall = aAt.w * 2. * (.62 + .62 * tone.a) * mix(.45, 1., smoothstep(.15, 1., w.g)) * alive;
   tall *= mix(1., .16 + aMore.y * .10, trimmed);
   float wide = .0215 * (1. + far * .085) * (.75 + .6 * aMore.y) * alive;
   wide = max(wide, far * uPixel * .62 * alive);
-  float t = position.y;
+  // Fold extra rows onto their neighbours before switching index ranges.
+  float row = position.y, t = row * .01, side = position.x;
+  if (row == 36.) t = mix(.36, 0., uBendToLOD);
+  if (row == 70.) t = mix(.70, .55, uBendToLOD);
+  if (row == 55.) { t = mix(.55, 1., uBendToLOD); side *= 1. - uBendToLOD; }
   // Turn the flat side a little towards the eye so that a blade is never a line.
-  float turn = aAt.z;
+  float turn = aAt.z * 8. - 1.;
   vec2 face = vec2(cos(turn), sin(turn)), eye = normalize(cameraPosition.xz - root);
   vec2 across = vec2(-face.y, face.x);
   across = normalize(mix(across, vec2(-eye.y, eye.x) * (dot(across, vec2(-eye.y, eye.x)) < 0. ? -1. : 1.), .62));
@@ -129,12 +164,12 @@ void main() {
   float bend = length(lean); vec2 dir = lean / max(bend, 1e-4); bend = min(bend, 1.5);
   // A blade is an arc of a circle: it keeps its length when it bends.
   float a = bend * t, out_ = bend > .01 ? (1. - cos(a)) / bend : 0., up = bend > .01 ? sin(a) / bend : t;
-  float thin = position.x * wide * (t > .99 ? 0. : pow(1. - t * .86, .75));
+  float thin = side * wide * pow(1. - t * .86, .75);
   vec3 p = vec3(root.x, w.r - .03, root.y) + vec3(dir.x * out_, up, dir.y * out_) * tall + vec3(across.x, 0., across.y) * thin;
   vec3 stem = normalize(vec3(dir.x * sin(a), cos(a), dir.y * sin(a)));
   vec3 flatN = normalize(cross(vec3(across.x, 0., across.y), stem)); if (dot(flatN, cameraPosition - p) < 0.) flatN = -flatN;
-  vNormalW = normalize(flatN * .55 + vec3(0., .9, 0.) + vec3(across.x, 0., across.y) * position.x * .30);
-  vec3 base = meadow(root);
+  vNormalW = normalize(flatN * .55 + vec3(0., .9, 0.) + vec3(across.x, 0., across.y) * side * .30);
+  vec3 base = tone.rgb * tone.rgb;
   vColor = base * (.84 + .36 * aMore.y); vColor = mix(vColor, vec3(.52, .40, .12), step(.955, aMore.y) * .65);
   vT = t; vShine = blow; vAt = p;
   vDeep = mix(.30, 1., smoothstep(16., 60., far));            // roots fade to the far field colour
@@ -174,8 +209,9 @@ void main() {
   gl_FragColor = vec4(air(c, vAt), 1.);
 }`;
 
-export async function makeGrass(landscape, random, breathe) {
-  const group = new THREE.Group(), parts = await patch(random, breathe), chunks = [];
+export async function makeGrass(landscape, tone, random, breathe) {
+  const group = new THREE.Group(), parts = await patches(random, breathe), chunks = [];
+  group.name = 'grass';
   const cut = new Uint8Array(AREA.w * CUT * AREA.d * CUT);
   const cutTexture = new THREE.DataTexture(cut, AREA.w * CUT, AREA.d * CUT, THREE.RedFormat);
   cutTexture.minFilter = cutTexture.magFilter = THREE.LinearFilter;
@@ -183,10 +219,11 @@ export async function makeGrass(landscape, random, breathe) {
   const uCut = { value: cutTexture };
   const uniforms = {
     ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights),
-    ...air, ...world, uTime: shared.uTime, uCut, uDensity: { value: 1 }, uPixel: { value: .001 },
+    ...air, ...world, uTime: shared.uTime, uCut, uTone: { value: tone }, uDensity: { value: 1 }, uPixel: { value: .001 },
     uPush: { value: Array.from({ length: 6 }, () => new THREE.Vector4(0, 0, .01, 0)) }, uSwipe: { value: new THREE.Vector4(0, 0, 1, 0) }
   };
-  const base = new THREE.ShaderMaterial({ vertexShader: BLADE_VERTEX, fragmentShader: BLADE_FRAGMENT, side: THREE.DoubleSide, lights: true, uniforms: { ...uniforms, uPatch: { value: new THREE.Vector4() } } });
+  const base = new THREE.ShaderMaterial({ vertexShader: BLADE_VERTEX, fragmentShader: BLADE_FRAGMENT, side: THREE.DoubleSide, lights: true, uniforms });
+  const patch = uniforms.uPatch = { value: new THREE.Vector4() }, bend = uniforms.uBendToLOD = { value: 0 };
   for (let cz = AREA.z0 + CHUNK / 2; cz < AREA.z0 + AREA.d; cz += CHUNK) for (let cx = AREA.x0 + CHUNK / 2; cx < AREA.x0 + AREA.w; cx += CHUNK) {
     await breathe();
     let grows = false, low = 99, high = -99;
@@ -199,7 +236,7 @@ export async function makeGrass(landscape, random, breathe) {
     if (!grows) continue;
     const quarter = Math.floor(random() * 4) * Math.PI / 2;
     if (!landscape.grows(cx - 4, cz - 4, CHUNK)) continue;
-    const geometry = new THREE.InstancedBufferGeometry();
+    const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', parts.position);
     geometry.setAttribute('aAt', parts.at);
     geometry.setAttribute('aMore', parts.more);
@@ -207,9 +244,10 @@ export async function makeGrass(landscape, random, breathe) {
     geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, (low + high) / 2 + .4, cz), 6.4 + (high - low) / 2);
     const mesh = new THREE.Mesh(geometry, base);
     const turn = new THREE.Vector4(cx, cz, Math.round(Math.cos(quarter)), Math.round(Math.sin(quarter)));
-    mesh.onBeforeRender = () => { base.uniforms.uPatch.value = turn; base.uniformsNeedUpdate = true; };
+    const chunk = { geometry, x: cx, z: cz, morph: 0 };
+    mesh.onBeforeRender = () => { patch.value = turn; bend.value = chunk.morph; base.uniformsNeedUpdate = true; };
     mesh.receiveShadow = true;
-    chunks.push({ mesh, x: cx, z: cz });
+    chunks.push(chunk);
     group.add(mesh);
   }
   let changed = false;
@@ -231,20 +269,24 @@ export async function makeGrass(landscape, random, breathe) {
       return spots;
     },
     regrow() { cut.fill(0); changed = true; },
-    update(camera, density, pixel) {
+    update(camera, tier, tall) {
       if (changed) { cutTexture.needsUpdate = true; changed = false; }
+      const density = tier.grass, slope = 2 * Math.tan(camera.fov * Math.PI / 360);
       uniforms.uDensity.value = density;
-      base.uniforms.uDensity.value = density;
-      base.uniforms.uPixel.value = pixel;
-      for (const { mesh, x, z } of chunks) {
-        const near = Math.max(0, Math.max(Math.abs(camera.x - x), Math.abs(camera.z - z)) - 4);
+      uniforms.uPixel.value = slope / tall;
+      const detail = clamp(Math.sqrt(density / .74 * .00115 * tier.h / slope), MIN_DETAIL, 1.25);
+      // Dense tiers keep the extra bend farther out, where more blades overlap.
+      const fine = clamp((density - .5) / .24, 0, 1);
+      const mid = (NEAR + fine * 13) * detail, far = (FAR + fine * 20) * detail, eye = camera.position;
+      for (const chunk of chunks) {
+        const { x, z, geometry } = chunk;
+        const near = Math.hypot(Math.max(0, Math.abs(eye.x - x) - 4), Math.max(0, Math.abs(eye.z - z) - 4));
         // The same curve as in the shader, so no blade is left out that should still show.
-        const s = Math.min(1, Math.max(0, (near - 5) / 41)), s2 = Math.min(1, Math.max(0, (near - 46) / 44));
-        const keep = density * (1 + (.060 - 1) * s * s * (3 - 2 * s)) * (1 - .5 * s2 * s2 * (3 - 2 * s2));
-        mesh.geometry.instanceCount = Math.max(60, Math.ceil(MOST * Math.min(1, keep)));
+        const { start, each } = parts.ranges[near < mid ? 0 : near < far ? 1 : 2];
+        chunk.morph = near < mid ? smoothstep(mid - 3, mid, near) : smoothstep(far - 5, far, near);
+        geometry.setDrawRange(start, Math.ceil(MOST * density * keepAt(near)) * each);
       }
-    },
-    base
+    }
   };
 }
 
@@ -278,7 +320,7 @@ export async function makeFlowers(grassAt, uCut, random, breathe) {
   for (const kind of kinds) {
     const mesh = new THREE.InstancedMesh(geometry, toon({
       key: 'flower', color: kind.color, side: THREE.DoubleSide, uniforms: { uHeart: { value: new THREE.Color(kind.heart) }, uCut },
-      vertexHead: 'attribute float tone; varying float vTone; uniform sampler2D uCut;\n',
+      vertexHead: 'attribute float tone; varying float vTone; uniform sampler2D uCut;\n' + GUST,
       head: MEADOW,
       vertex: /* glsl */`
 vTone = tone;
@@ -396,7 +438,7 @@ float blow = gust(transformed.xz, uTime);
 transformed += vec3(.86, 0., .51) * (blow * .22 + sin(uTime * 2.3 + transformed.x * 1.7 + transformed.y) * .035);
 transformed.y += sin(uTime * 3.1 + transformed.z * 2.3 + tone * 9.) * .03;`;
   const material = toon({
-    key: 'leaf', map: spray, side: THREE.DoubleSide, vertexHead: `attribute float tone; varying float vTone;\n${MEADOW}`, vertex: `vTone = tone;\n${sway}`,
+    key: 'leaf', map: spray, side: THREE.DoubleSide, vertexHead: `attribute float tone; varying float vTone;\n${GUST}`, vertex: `vTone = tone;\n${sway}`,
     albedo: /* glsl */`
 if (texture2D(map, vMapUv).a < .5) discard;
 n = normalize((vec4(vNormal, 0.) * viewMatrix).xyz);                 // one rounded crown, not a pile of cards

@@ -42,16 +42,16 @@ void main() {
   return {
     group, end: new THREE.Vector3(),
     update(points) {
-      strips.forEach((strip, i) => {
-        const a = points[i], b = points[i + 1];
+      for (let i = 0; i < strips.length; i++) {
+        const strip = strips[i], a = points[i], b = points[i + 1];
         strip.visible = !!b;
-        if (!b) return;
+        if (!b) continue;
         const l = Math.hypot(b.x - a.x, b.z - a.z);
         strip.position.set(a.x, BEAM_Y, a.z);
         strip.rotation.y = Math.atan2(b.x - a.x, b.z - a.z);
         strip.scale.set(1, 1, Math.max(.01, l));
         strip.updateMatrixWorld();
-      });
+      }
       const last = points[points.length - 1];
       this.end.set(last.x, BEAM_Y, last.z);
     }
@@ -64,6 +64,8 @@ export function makeMeadowEffects({ effects, shared, rig }, ruins) {
   temple.mesh.position.set(PLACES.temple.x, PLACES.temple.y + 14, PLACES.temple.z);
   group.add(first.mesh, beam.group, temple.mesh, chest.mesh);
   ruins.lampAt(0, first.mesh.position);
+  const trail = [[0, 0]];
+  const spark = { vx: 0, vy: 0, vz: 0, size: .13, life: .35, color: GOLD, fall: 3 };
   let power = 0, step = 0, chestGlow = 0;
   return {
     group,
@@ -87,7 +89,8 @@ export function makeMeadowEffects({ effects, shared, rig }, ruins) {
       beam.update(run.story.beam.points);
       if (dt > 0 && Math.random() < dt * 22 && beam.group.visible) {
         const p = beam.end, a = rand(6.28);
-        bits.add('spark', p.x, p.y, p.z, { vx: Math.cos(a) * 1.4, vy: rand(-.4, 1.6), vz: Math.sin(a) * 1.4, size: .13, life: .35, color: GOLD, fall: 3 });
+        spark.vx = Math.cos(a) * 1.4; spark.vy = rand(-.4, 1.6); spark.vz = Math.sin(a) * 1.4;
+        bits.add('spark', p.x, p.y, p.z, spark);
       }
       const front = run.gates.front === 'opening', t = run.gateTick.front / 60;
       if (dt > 0 && front && t > .2 && Math.random() < dt * 60) dust(rand(-2, 2), FLOOR, 2.5, 1, 1, .6);
@@ -99,7 +102,11 @@ export function makeMeadowEffects({ effects, shared, rig }, ruins) {
       // Feet in the grass and dust of the path.
       if (moving && dt > 0) {
         step += dt * moving;
-        if (step > 1.6) { step = 0; if (z > 3) leaves([[x + rand(-.2, .2), z + rand(-.2, .2)]], 0, 0); else dust(x, y, z, 1, .4, .18); }
+        if (step > 1.6) {
+          step = 0;
+          if (z > 3) { trail[0][0] = x + rand(-.2, .2); trail[0][1] = z + rand(-.2, .2); leaves(trail, 0, 0); }
+          else dust(x, y, z, 1, .4, .18);
+        }
       }
     }
   };

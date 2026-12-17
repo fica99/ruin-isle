@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { clamp, fbm, noise, smoothstep } from '../../../geometry.js';
 import { COURT, FLOOR, height, land, pathDistance, COLLIDERS, PLACES, walk, raycast } from '../../../levels/meadow/land.js';
+import { NOISE, world } from '../../light.js';
 
 export { COURT, FLOOR, height, COLLIDERS, PLACES, fbm, walk, land, smoothstep, clamp, raycast };
 export const ground = (x, z) => z < 1.4 ? FLOOR : height(x, z);
@@ -60,6 +61,9 @@ vec3 meadow(vec2 p) {
   col = mix(col, vec3(.46, .38, .085), smoothstep(.60, .92, a * .6 + b * .25 + c * .25) * .7);
   return col;
 }
+`;
+
+export const GUST = /* glsl */`
 // Slow fronts of wind that roll over the field, 0..1.
 float gust(vec2 p, float t) {
   vec2 w = vec2(.86, .51);
@@ -69,3 +73,25 @@ float gust(vec2 p, float t) {
   return smoothstep(.30, .86, n * .72 + m * .34);
 }
 `;
+
+export function paintGrass(renderer) {
+  const target = new THREE.WebGLRenderTarget(AREA.w * 4, AREA.d * 4, { depthBuffer: false });
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+    uniforms: world, depthTest: false,
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
+    fragmentShader: /* glsl */`
+varying vec2 vUv; uniform vec4 uArea;
+${NOISE}${MEADOW}
+void main() {
+  vec2 root = uArea.xy + vUv * uArea.zw;
+  gl_FragColor = vec4(sqrt(meadow(root)), vnoise(root * .11 + 20.));
+}`
+  }));
+  const before = renderer.getRenderTarget();
+  renderer.setRenderTarget(target);
+  renderer.render(quad, new THREE.Camera());
+  renderer.setRenderTarget(before);
+  quad.geometry.dispose();
+  quad.material.dispose();
+  return target;
+}

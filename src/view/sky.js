@@ -87,9 +87,7 @@ function paintClouds(renderer, mood, phone) {
   return target;
 }
 
-export function makeSky(renderer, mood) {
-  const canvas = renderer.domElement;
-  const phone = matchMedia('(pointer: coarse)').matches && Math.min(canvas.clientWidth || innerWidth, canvas.clientHeight || innerHeight) < 700;
+export function makeSky(renderer, mood, phone) {
   const clouds = paintClouds(renderer, mood, phone);
   const dome = new THREE.Mesh(new THREE.SphereGeometry(600, 48, 24), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false,

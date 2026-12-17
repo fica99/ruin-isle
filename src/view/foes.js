@@ -190,6 +190,7 @@ function makeTusker(parts) {
   const group = new THREE.Group();
   group.add(r.root);
   r.root.scale.setScalar(1.12);
+  const legs = [r.fl, r.fr, r.bl, r.br], leg = [0, 0, 0, 0];
   let stride = 0, low = 0, tilt = 0, shakeHead = 0;
   return {
     group, materials: [skin], uniforms,
@@ -197,9 +198,10 @@ function makeTusker(parts) {
       const pace = Math.hypot(e.x - e.px, e.z - e.pz) * 60, k = e.stateTicks ? Math.min(1, t / e.stateTicks) : 0, time = shared.uTime.value;
       stride += dt * (e.state === 'strike' ? 26 : pace * 3.4);
       const swing = e.state === 'strike' ? .95 : Math.min(.6, pace * .25);
-      let leg = [Math.sin(stride), -Math.sin(stride), -Math.sin(stride), Math.sin(stride)].map(v => v * swing);
+      leg[0] = leg[3] = Math.sin(stride) * swing;
+      leg[1] = leg[2] = -leg[0];
       let down = 0, nose = 0, roll = 0;
-      if (e.state === 'tell') { down = -.13; nose = .42 * out(Math.min(1, k * 2)); leg = [Math.sin(t * .42) * .9 * (k > .15 ? 1 : 0), 0, .35, .35]; tilt = ease(tilt, .10 - k * .16, 10, dt); }
+      if (e.state === 'tell') { down = -.13; nose = .42 * out(Math.min(1, k * 2)); leg[0] = Math.sin(t * .42) * .9 * (k > .15 ? 1 : 0); leg[1] = 0; leg[2] = leg[3] = .35; tilt = ease(tilt, .10 - k * .16, 10, dt); }
       else if (e.state === 'strike') { nose = .34; down = Math.abs(Math.sin(stride)) * .12; tilt = ease(tilt, .06, 10, dt); }
       else if (e.state === 'dizzy') { roll = Math.sin(time * 5) * .12; nose = .25 + Math.sin(time * 6.5) * .16; down = -.10; tilt = ease(tilt, 0, 6, dt); }
       else if (e.state === 'spawn') down = -(1 - out(k)) * 1.6;
@@ -210,7 +212,7 @@ function makeTusker(parts) {
       r.body.position.y = r.body.userData.home.y + low + Math.sin(time * 2.6) * .015;
       r.body.rotation.set(tilt, 0, roll);
       r.head.rotation.set(shakeHead, e.state === 'dizzy' ? Math.sin(time * 4.4) * .35 : 0, 0);
-      [r.fl, r.fr, r.bl, r.br].forEach((l, i) => { l.rotation.x = ease(l.rotation.x, leg[i], 22, dt); });
+      for (let i = 0; i < legs.length; i++) legs[i].rotation.x = ease(legs[i].rotation.x, leg[i], 22, dt);
       heat.value = ease(heat.value, e.state === 'tell' ? .5 + k * 1.2 : e.state === 'strike' ? 1.7 : .3, 10, dt);
     }
   };
@@ -333,12 +335,8 @@ export async function makeFoes({ kinds, parts, files, clips, ground, depth = new
       for (const e of run.enemies) {
         let f = live.get(e.id);
         if (!f) {
-          const pool = spare[e.type] ??= [];
-          f = pool.pop();
-          if (!f) {
-            console.warn(`Foe pool ran out of ${e.type}`);
-            f = makeBody(e.type);
-          }
+          f = spare[e.type].pop();
+          if (!f) throw new Error(`Foe pool ran out of ${e.type}`);
           f.group.visible = true;
           live.set(e.id, f);
           f.yaw = Math.atan2(e.fx, e.fz);

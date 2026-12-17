@@ -4,6 +4,7 @@ import { FLOOR, PLACES, COLLIDERS, height, clamp, smoothstep } from './land.js';
 import { stone, toon } from '../../light.js';
 
 const ease = (value, goal, rate, dt) => value + (goal - value) * (1 - Math.exp(-rate * dt));
+const GATES = ['front', 'court', 'far'], MIRRORS = ['A', 'B'];
 export const BEAM_Y = FLOOR + 1.15;
 
 export function makeRuins(parts) {
@@ -117,7 +118,7 @@ outgoingLight = skyColor(normalize(bounce + vec3(0., .25, 0.))) * .85 + vec3(.10
       glow.gate.value = ease(glow.gate.value, run.stepName === 'court' || run.stepName === 'warden' ? .8 : 0, 3, dt);
       glow.court.value = ease(glow.court.value, run.stepName === 'end' ? .55 : run.story.chests.big !== 'hidden' ? .30 : run.stepName === 'court' ? .14 : .03, 1.6, dt);
       glow.far.value = ease(glow.far.value, run.stepName === 'end' ? 1.2 : .04, 2, dt);
-      for (const name of ['front', 'court', 'far']) {
+      for (const name of GATES) {
         const state = run.gates[name], t = run.gateTick[name] / 60;
         // 1 = standing, 0 = sunk into the ground.
         let up = state === 'shut' ? 1 : 0;
@@ -132,7 +133,7 @@ outgoingLight = skyColor(normalize(bounce + vec3(0., .25, 0.))) * .85 + vec3(.10
       }
       crystal.rotation.y = time * .5;
       crystal.position.y = BEAM_Y + Math.sin(time * 1.3) * .04;
-      for (const name of ['A', 'B']) {
+      for (const name of MIRRORS) {
         const mirror = mirrors[name], goal = run.story.mirrors[name] * Math.PI / 4;
         if (mirror.angle === null) mirror.angle = goal;
         let d = (goal - mirror.angle) % (Math.PI * 2);
@@ -149,12 +150,16 @@ outgoingLight = skyColor(normalize(bounce + vec3(0., .25, 0.))) * .85 + vec3(.10
       small.open = ease(small.open, run.story.chests.small === 'open' ? 1 : 0, 6, dt);
       big.open = ease(big.open, run.story.chests.big === 'open' || run.story.chests.big === 'gone' ? 1 : 0, 6, dt);
       big.rise = ease(big.rise, run.story.chests.big === 'hidden' || run.story.chests.big === 'gone' ? 0 : 1, 4, dt);
-      for (const c of [small, big]) c.hinge.rotation.x = -c.open * 1.95;
+      small.hinge.rotation.x = -small.open * 1.95;
+      big.hinge.rotation.x = -big.open * 1.95;
       big.base.position.y = FLOOR - (1 - big.rise) * 1.7;
       big.base.visible = big.rise > .01;
       glow.chest.value = .45 + small.open * .8;
       glow.big.value = .6 + big.open * .6;
-      lamps.forEach(({ strength }, i) => { strength.value = ease(strength.value, run.stepName === 'end' && i === 0 ? 1 : .0, .9, dt); });
+      for (let i = 0; i < lamps.length; i++) {
+        const { strength } = lamps[i];
+        strength.value = ease(strength.value, run.stepName === 'end' && i === 0 ? 1 : 0, .9, dt);
+      }
     },
     fade(camera, hero, dt) {
       const between = camera.z > -11.2 && hero.z < -11.2 && Math.abs(hero.x) < 6;
