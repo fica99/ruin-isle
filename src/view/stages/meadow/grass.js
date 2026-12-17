@@ -10,8 +10,8 @@ const CUT = 4;                                            // cut marks per metre
 const NEAR = 10, FAR = 26, MIN_DETAIL = .65;
 const keepAt = d => (1 - .94 * smoothstep(5, 46, d)) * (1 - .5 * smoothstep(46, 90, d));
 const squareDistance = (eye, x, z, half) => Math.hypot(Math.max(0, Math.abs(eye.x - x) - half), Math.max(0, Math.abs(eye.z - z) - half));
-export function makeRandom() {
-  let seed = 1;
+/** Every kind of plant has its own luck: a change of the coast does not move the trees. */
+export function makeRandom(seed) {
   return () => { seed = Math.imul(seed ^ seed >>> 15, seed | 1) + 0x6d2b79f5 | 0; return ((seed ^ seed >>> 14) >>> 0) / 4294967296; };
 }
 

@@ -37,7 +37,7 @@ function picture(name, ticks, at, to, lens = 48) {
 
 export async function build(kit, { ruins: file }, breathe) {
   const { shared, renderer, toon, effects } = kit;
-  const group = new THREE.Group(), random = makeRandom(), landscape = await makeWorldTexture(breathe);
+  const group = new THREE.Group(), landscape = await makeWorldTexture(breathe);
   const { texture, heights, grassAt } = landscape;
   shared.uWorld.value = texture;
   shared.uArea.value.set(AREA.x0, AREA.z0, AREA.w, AREA.d);
@@ -45,9 +45,9 @@ export async function build(kit, { ruins: file }, breathe) {
   file.scene.traverse(o => { if (o.isMesh) stones[o.name] = o; });
   const tone = paintGrass(renderer);
   await breathe();
-  const ruins = makeRuins(stones), grass = await makeGrass(landscape, tone.texture, random, breathe, kit.phone);
+  const ruins = makeRuins(stones), grass = await makeGrass(landscape, tone.texture, makeRandom(1), breathe, kit.phone);
   const floor = await makeGround(heights, grass.uCut, breathe, kit.phone);
-  const flowers = await makeFlowers(grassAt, grass.uCut, random, breathe), trees = await makeTrees(random, breathe);
+  const flowers = await makeFlowers(grassAt, grass.uCut, makeRandom(1946315554), breathe), trees = await makeTrees(makeRandom(1595498329), breathe);
   const islands = await makeFarIslands(toon, breathe, kit.phone), sea = makeSea(), sky = makeSky(renderer, mood, kit.phone);
   const light = makeMeadowEffects(kit, ruins), statue = makeStatue(stones);
   statue.group.position.set(PLACES.statue.x, FLOOR, PLACES.statue.z);
