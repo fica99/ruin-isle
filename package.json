@@ -3,8 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test",
+    "test": "node --test \"test/**/*.test.js\"",
     "build": "node build.mjs",
+    "demos": "node demos/publish.mjs",
     "serve": "node serve.mjs"
   },
   "dependencies": {

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#F7C9A4">
+  <title>Хвост вокруг планеты</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='14' cy='18' r='12' fill='%2314737D'/%3E%3Cpath d='M3 20c5 3 15 2 22-5' fill='none' stroke='%2343B0A4' stroke-width='2'/%3E%3Ccircle cx='24' cy='7' r='5' fill='%23FF6A45'/%3E%3C/svg%3E">
+  <link rel="preload" href="./unbounded-cyrillic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./main.js"></script>
+</head>
+<body>
+  <main id="game" data-state="ready" hidden>
+    <canvas id="world" tabindex="-1" aria-label="Игровое поле"></canvas>
+    <section id="ready" class="copy">
+      <h1>Хвост вокруг планеты</h1>
+      <p>Собирай друзей и не врезайся в свой хвост.</p>
+      <button id="play" class="action" type="button">Играть</button>
+    </section>
+    <div id="hud" hidden>
+      <p id="score" aria-label="Счёт">0</p>
+      <button id="sound" type="button" aria-label="Звук" aria-pressed="true">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 9h4l5-4v14l-5-4H3z"/>
+          <path class="sound-on" d="M15 9a4.5 4.5 0 0 1 0 6m3-9a8.5 8.5 0 0 1 0 12"/>
+          <path class="sound-off" d="m16 10 5 5m0-5-5 5"/>
+        </svg>
+      </button>
+    </div>
+    <p id="controls" class="hint">
+      <span class="keys"><kbd>←</kbd><kbd>→</kbd> или A и D — поворот</span>
+      <span class="touch">Держи палец слева или справа — поворот</span>
+    </p>
+    <section id="result" hidden>
+      <div class="copy">
+        <h2>Ой, хвост!</h2>
+        <p id="total"></p>
+        <p id="record"></p>
+        <p id="run"></p>
+      </div>
+      <div class="retry">
+        <button id="again" class="action" type="button">Ещё раз</button>
+        <p class="hint">
+          <span class="keys">или любая клавиша поворота</span>
+          <span class="touch">или коснись экрана</span>
+        </p>
+      </div>
+    </section>
+    <p id="say" class="visually-hidden" aria-live="polite" aria-atomic="true"></p>
+  </main>
+  <p id="no-webgl" class="unavailable" hidden>Для игры нужен браузер с WebGL.</p>
+</body>
+</html>
