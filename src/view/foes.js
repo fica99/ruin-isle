@@ -291,7 +291,7 @@ export function makeWarden(parts) {
 export async function makeFoes({ kinds, parts, files, clips, ground }, breathe) {
   const group = new THREE.Group(), live = new Map(), spare = {};
   let source;
-  if (kinds.raider) {
+  if (kinds.raider || kinds.shade || kinds.shadow) {
     const raider = files.raider, geometries = new Set();
     let map;
     raider.scene.traverse(o => {
@@ -302,7 +302,10 @@ export async function makeFoes({ kinds, parts, files, clips, ground }, breathe) 
   }
   const meshes = { ...parts };
   for (const file of Object.values(files)) file.scene.traverse(o => { if (o.isMesh) meshes[o.name] ??= o; });
-  const make = { blob: makeBlob, raider: () => makeRaider(source, meshes), tusker: () => makeTusker(meshes), warden: () => makeWarden(meshes) };
+  const make = { blob: makeBlob, raider: () => makeRaider(source, meshes), tusker: () => makeTusker(meshes), warden: () => makeWarden(meshes),
+    // Blockout stand-ins of the temple until their own bodies come.
+    shade: () => makeRaider(source, meshes),
+    shadow: () => { const f = makeRaider(source, meshes); f.group.children[0].scale.setScalar(3.2); return f; } };
   function makeBody(type) {
     const f = make[type]();
     f.type = type;

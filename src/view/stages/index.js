@@ -11,5 +11,6 @@
 //   and if it needs them: fade (eye, hero, dt), lift (x, z) and markDepth (x, z) for warnings, reach of the shadow,
 //   lampAt, which only the ending of the meadow in main.js asks for
 import * as meadow from './meadow/index.js';
+import * as temple from './temple/index.js';
 
-export const STAGES = { meadow };
+export const STAGES = { meadow, temple };
