@@ -9,8 +9,10 @@ const EPS = 1e-5;
 const PLACE_GRACE = 2;
 // Two separation passes can each push a movable enemy by .06 per tick.
 const SEPARATION = .12;
+// A walker presses into a body that stands still, for its tell, by about one stride; both may then hold still
+// for a whole tell. A few centimetres of overlap cannot be seen; more than this can.
+const CROWD = .1;
 const directions = Array.from({ length: 16 }, (_, i) => ({ x: Math.cos(i * Math.PI / 8), z: Math.sin(i * Math.PI / 8) }));
-const fixed = enemy => ['tell', 'strike', 'sleep', 'spawn'].includes(enemy.state);
 const shape = ['kind', 'x', 'z', 'fx', 'fz', 'r', 'half', 'length', 'width', 'travel', 'low', 'forced', 'index', 'total', 'due', 'cast', 'enemyId'];
 const changing = ['tick', 'stepTick', 'nextId', 'downTick', 'freeze', 'pace', 'hero', 'enemies', 'marks', 'projectiles', 'solids', 'story', 'stats', 'lastImpact', 'gateTick'];
 
@@ -42,7 +44,9 @@ function jumpHeight(jump, age) {
 function escape(run, marks) {
   const { hero, tuning, gates, solids, tick } = run;
   const ground = groundOf(run), radius = tuning.hero.radius;
-  if (marks.some(mark => mark.due - tick < REACTION && touches(mark, hero, radius))) return false;
+  // A blow that lands before the hero could react to this warning was judged at its own tell.
+  marks = marks.filter(mark => mark.due - tick >= REACTION);
+  if (!marks.length) return true;
   const last = Math.max(...marks.map(mark => mark.due - tick));
   const firstLow = Math.min(...marks.filter(mark => mark.low).map(mark => mark.due - tick));
   const approaches = [{ dash: 0, jump: 0 }];
@@ -323,10 +327,7 @@ export function createInspector(run) {
       for (let j = i + 1; j < bodies.length; j++) {
         const other = bodies[j], overlap = e.radius + other.radius - distance(e, other);
         const grace = Math.ceil((e.radius + other.radius) / SEPARATION) + PLACE_GRACE;
-        // If only one disc is fixed, two half pushes still leave a quarter of one stride.
-        const mobile = fixed(e) ? other : e;
-        const residue = fixed(e) === fixed(other) ? 0 : tuning[mobile.type].speed / 60 / 4;
-        persistent(`${e.id}:${other.id}`, overlap - residue, Infinity, e.id, `Overlaps enemy ${other.id}`, grace);
+        persistent(`${e.id}:${other.id}`, overlap - CROWD, Infinity, e.id, `Overlaps enemy ${other.id}`, grace);
       }
       const overlap = heroSolid && hero.state !== 'dash' ? e.radius + tuning.hero.radius - distance(e, hero) : 0;
       persistent(`hero:${e.id}`, overlap, Infinity, e.id, 'Overlaps hero', PLACE_GRACE);
