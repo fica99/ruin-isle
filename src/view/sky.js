@@ -119,7 +119,7 @@ void main() {
 }
 
 // Rock islands round the horizon and the hill that carries the temple. Height is a function, so every one has its own outline.
-export async function makeIsland(breathe, cx, cz, rx, rz, tall, seed, flat = .35, detail = 72) {
+export async function makeIsland(breathe, cx, cz, rx, rz, tall, seed, flat = .35, detail = 72, trim = false) {
   const geometry = new THREE.PlaneGeometry(2.5, 2.5, detail, detail).rotateX(-Math.PI / 2);
   const p = geometry.attributes.position;
   for (let i = 0; i < p.count; i++) {
@@ -132,5 +132,14 @@ export async function makeIsland(breathe, cx, cz, rx, rz, tall, seed, flat = .35
     p.setXYZ(i, cx + x * rx, y, cz + z * rz);
   }
   geometry.computeVertexNormals();
+  if (trim) {
+    // The opaque sea covers fully submerged faces.
+    const indices = geometry.index.array, above = [];
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = indices[i], b = indices[i + 1], c = indices[i + 2];
+      if (Math.max(p.getY(a), p.getY(b), p.getY(c)) >= -.05) above.push(a, b, c);
+    }
+    geometry.setIndex(above);
+  }
   return geometry;
 }

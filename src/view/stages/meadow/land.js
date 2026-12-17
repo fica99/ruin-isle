@@ -32,6 +32,8 @@ export async function makeWorldTexture(breathe) {
       data[k + 3] = half(shore);
     }
   }
+  const cover = new Float32Array(w * h);
+  for (let i = 0; i < cover.length; i++) cover[i] = THREE.DataUtils.fromHalfFloat(data[i * 4 + 1]);
   const texture = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.HalfFloatType);
   texture.minFilter = texture.magFilter = THREE.LinearFilter;
   texture.needsUpdate = true;
@@ -39,7 +41,15 @@ export async function makeWorldTexture(breathe) {
     texture, heights,
     grassAt(x, z) {
       const i = Math.floor((x - AREA.x0) / STEP), j = Math.floor((z - AREA.z0) / STEP);
-      return i < 0 || j < 0 || i >= w || j >= h ? 0 : THREE.DataUtils.fromHalfFloat(data[(j * w + i) * 4 + 1]);
+      return i < 0 || j < 0 || i >= w || j >= h ? 0 : cover[j * w + i];
+    },
+    grassCover(x, z) {
+      const u = clamp((x - AREA.x0) / STEP - .5, 0, w - 1), v = clamp((z - AREA.z0) / STEP - .5, 0, h - 1);
+      const i = Math.floor(u), j = Math.floor(v), k = j * w, next = Math.min(j + 1, h - 1) * w;
+      const right = Math.min(i + 1, w - 1);
+      return THREE.MathUtils.lerp(
+        THREE.MathUtils.lerp(cover[k + i], cover[k + right], u - i),
+        THREE.MathUtils.lerp(cover[next + i], cover[next + right], u - i), v - j);
     },
     grows(x, z, size) {
       const i = (x - AREA.x0) / STEP, j = (z - AREA.z0) / STEP, n = size / STEP;

@@ -1,11 +1,40 @@
 // The stones that Blender built: where they stand, how doors, mirrors and chests move, and the light that runs through them.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FLOOR, PLACES, COLLIDERS, height, clamp, smoothstep } from './land.js';
 import { stone, toon } from '../../light.js';
 
 const ease = (value, goal, rate, dt) => value + (goal - value) * (1 - Math.exp(-rate * dt));
 const GATES = ['front', 'court', 'far'], MIRRORS = ['A', 'B'];
 export const BEAM_Y = FLOOR + 1.15;
+
+export function mergeStoneMeshes(meshes, parent) {
+  parent.updateWorldMatrix(true, true);
+  const inverse = parent.matrixWorld.clone().invert();
+  const matrix = new THREE.Matrix4(), normalMatrix = new THREE.Matrix3(), v = new THREE.Vector3();
+  const pieces = meshes.map(mesh => {
+    matrix.multiplyMatrices(inverse, mesh.matrixWorld);
+    normalMatrix.getNormalMatrix(matrix);
+    const source = mesh.geometry, geometry = new THREE.BufferGeometry();
+    const { position, normal, color } = source.attributes;
+    const positions = new Float32Array(position.count * 3), normals = new Float32Array(normal.count * 3);
+    // Decode GLB positions before applying their scale and sharing a space.
+    for (let i = 0; i < position.count; i++) {
+      v.fromBufferAttribute(position, i).applyMatrix4(matrix).toArray(positions, i * 3);
+      v.fromBufferAttribute(normal, i).applyNormalMatrix(normalMatrix).toArray(normals, i * 3);
+    }
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    geometry.setAttribute('color', color);
+    geometry.setIndex(source.index);
+    return geometry;
+  });
+  const merged = new THREE.Mesh(mergeGeometries(pieces), meshes[0].material);
+  merged.castShadow = meshes[0].castShadow;
+  merged.receiveShadow = meshes[0].receiveShadow;
+  for (const mesh of meshes) mesh.removeFromParent();
+  parent.add(merged);
+}
 
 export function makeRuins(parts) {
   const group = new THREE.Group();
@@ -78,12 +107,18 @@ outgoingLight = skyColor(normalize(bounce + vec3(0., .25, 0.))) * .85 + vec3(.10
 
   // Stones of the meadow.
   let b = 0, m = 0;
+  const menhirs = [], boulders = [], sign = stone({ carve: glow.sign }), rock = stone({ moss: .75 });
   for (const c of COLLIDERS) {
     const kind = c.name === 'boulder' ? `boulder${b++ % 2}` : c.name === 'menhir' ? `menhir${m++ % 2}` : null;
     if (!kind) continue;
-    const holder = put(kind, c, height(c.x, c.z), c.name === 'menhir' ? stone({ carve: glow.sign }) : stone({ moss: .75 }));
+    const holder = put(kind, c, height(c.x, c.z), c.name === 'menhir' ? sign : rock);
     holder.rotation.y = c.name === 'menhir' ? -.5 + m * .5 : c.x * 1.7;
     holder.scale.setScalar(c.r / (c.name === 'menhir' ? .85 : 1.35));
+    (c.name === 'menhir' ? menhirs : boulders).push(holder);
+  }
+  for (const holders of [menhirs, boulders]) {
+    mergeStoneMeshes(holders.map(h => h.children[0]), group);
+    for (const holder of holders) holder.removeFromParent();
   }
 
   // The temple far away. Its own material: it must read as a shape in the air, its lights burn through.

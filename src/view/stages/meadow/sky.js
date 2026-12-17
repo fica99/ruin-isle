@@ -1,13 +1,14 @@
 // The sea around the island and the rocks that break its horizon.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { AIR, WORLD, NOISE, shared, world } from '../../light.js';
 import { air } from '../../mood.js';
 import { PLACES, MEADOW } from './land.js';
 import { makeIsland } from '../../sky.js';
 
 export function makeSea() {
-  const geometry = new THREE.RingGeometry(1, 900, 96, 40).rotateX(-Math.PI / 2);
-  // Rings closer together near the island.
+  const geometry = new THREE.RingGeometry(1, 900, 96, 1).rotateX(-Math.PI / 2);
+  // Keep the inner rim at the centre of the island.
   const p = geometry.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const r = Math.hypot(p.getX(i), p.getZ(i)), k = (r / 900) ** 1.6 * 900 / r;
@@ -64,12 +65,15 @@ float seam = vnoise(vec2(vAt.x * .08 + vAt.z * .08, vAt.y * .9));
 vec3 rock = mix(vec3(.30, .25, .27), vec3(.60, .47, .36), seam * .7 + vnoise(vAt.xz * .3) * .3);
 diffuseColor.rgb = mix(rock, meadow(vAt.xz * .6) * 1.05, flat_ * smoothstep(1.5, 4., vAt.y));
 `;
-export async function makeFarIslands(toon, breathe) {
+export async function makeFarIslands(toon, breathe, phone) {
   const group = new THREE.Group(), { temple } = PLACES;
+  const rocks = [];
   const material = toon({ key: 'far', head: MEADOW, albedo: ROCK });
-  const add = async (...args) => {
-    const mesh = new THREE.Mesh(await makeIsland(breathe, ...args), material);
-    group.add(mesh);
+  const add = async (x, z, rx, rz, tall, seed, flat = .35, detail = 72) => {
+    const grid = phone ? Math.round(detail * .65) : detail;
+    const geometry = await makeIsland(breathe, x, z, rx, rz, tall, seed, flat, grid, phone);
+    if (phone && seed !== 4) rocks.push(geometry);
+    else group.add(new THREE.Mesh(geometry, material));
   };
   await add(temple.x, temple.z - 4, 58, 54, temple.y + 1.5, 4, .42, 110);
   await add(-150, -150, 60, 42, 30, 9);
@@ -81,5 +85,6 @@ export async function makeFarIslands(toon, breathe) {
   await add(52, -92, 11, 9, 17, 57, .5, 40);
   await add(58, -22, 6, 7, 9, 63, .5, 40);
   await add(-62, 10, 8, 7, 12, 71, .5, 40);
+  if (rocks.length) group.add(new THREE.Mesh(mergeGeometries(rocks), material));
   return group;
 }

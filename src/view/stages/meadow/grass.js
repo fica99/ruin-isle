@@ -1,21 +1,24 @@
-// The ground and everything that grows on it. Blades are real geometry: one shared patch, drawn once per visible 8 m square.
+// The ground and everything that grows on it. Blades are real geometry, batched by shape.
 import * as THREE from 'three';
 import { AIR, WORLD, NOISE, shared, world, toon } from '../../light.js';
 import { air } from '../../mood.js';
 import { AREA, STEP, GUST, MEADOW, COLLIDERS, height, land, walk, clamp, smoothstep } from './land.js';
 
 const CHUNK = 8, MOST = 13000;                              // blades in one square right under your feet
+const BLOCK = 32, TABLE_W = 1024;
 const CUT = 4;                                            // cut marks per metre
 const NEAR = 10, FAR = 26, MIN_DETAIL = .65;
 const keepAt = d => (1 - .94 * smoothstep(5, 46, d)) * (1 - .5 * smoothstep(46, 90, d));
+const squareDistance = (eye, x, z, half) => Math.hypot(Math.max(0, Math.abs(eye.x - x) - half), Math.max(0, Math.abs(eye.z - z) - half));
 export function makeRandom() {
   let seed = 1;
   return () => { seed = Math.imul(seed ^ seed >>> 15, seed | 1) + 0x6d2b79f5 | 0; return ((seed ^ seed >>> 14) >>> 0) / 4294967296; };
 }
 
-export async function makeGround(heights, uCut, breathe) {
+export async function makeGround(heights, uCut, breathe, phone) {
   const step = STEP, nx = AREA.w / step, nz = AREA.d / step;
-  const positions = [], index = [], row = nx + 1;
+  const positions = [], index = [], row = nx + 1, tile = 22 / step;
+  const columns = Array.from({ length: nx / tile }, () => Array.from({ length: nz / tile }, () => []));
   for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
     const x = AREA.x0 + i * step, z = AREA.z0 + j * step;
     positions.push(x, heights[j * row + i], z);
@@ -25,6 +28,11 @@ export async function makeGround(heights, uCut, breathe) {
     for (let i = 0; i < nx; i++) {
       const a = j * row + i;
       if (Math.max(positions[a * 3 + 1], positions[(a + row + 1) * 3 + 1]) < -2.6) continue;    // deep sea floor is never seen
+      const part = columns[Math.floor(i / tile)][Math.floor(j / tile)];
+      // Keep the original normals where the opaque sea meets the shore.
+      if (!phone || Math.max(heights[a], heights[a + row], heights[a + 1], heights[a + row + 1]) >= -.05) {
+        part.push(a, a + row, a + 1, a + 1, a + row, a + row + 1);
+      }
       index.push(a, a + row, a + 1, a + 1, a + row, a + row + 1);
     }
   }
@@ -32,7 +40,7 @@ export async function makeGround(heights, uCut, breathe) {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setIndex(index);
   geometry.computeVertexNormals();
-  const ground = new THREE.Mesh(geometry, toon({
+  const material = toon({
     key: 'ground', head: 'uniform sampler2D uCut;\n' + MEADOW, uniforms: { uCut },
     albedo: /* glsl */`
 vec4 w = world(vAt.xz);
@@ -60,14 +68,48 @@ c *= mix(.55, 1., smoothstep(-.1, .28, vAt.y));              // wet rim
 diffuseColor.rgb = c;
 ao = mix(1., .78, cover * (1. - trimmed) * (1. - smoothstep(10., 40., far)));
 `
-  }));
-  ground.receiveShadow = true;
-  return ground;
+  });
+  const group = new THREE.Group(), point = new THREE.Vector3(), strips = [];
+  // The full grid supplies seamless normals; each strip draws only its visible span.
+  for (const column of columns) {
+    const part = new THREE.BufferGeometry(), indices = [], tiles = [], stripBounds = new THREE.Box3();
+    for (const cells of column) {
+      if (!cells.length) continue;
+      const bounds = new THREE.Box3();
+      for (const i of cells) bounds.expandByPoint(point.fromBufferAttribute(geometry.attributes.position, i));
+      stripBounds.union(bounds);
+      tiles.push({ bounds, start: indices.length });
+      indices.push(...cells);
+      tiles.at(-1).end = indices.length;
+      await breathe();
+    }
+    part.setAttribute('position', geometry.attributes.position);
+    part.setAttribute('normal', geometry.attributes.normal);
+    part.setIndex(indices);
+    part.boundingSphere = stripBounds.getBoundingSphere(new THREE.Sphere());
+    const mesh = new THREE.Mesh(part, material);
+    mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    group.add(mesh);
+    strips.push({ mesh, tiles });
+  }
+  return {
+    group,
+    update(frustum) {
+      for (const { mesh, tiles } of strips) {
+        let lo = 0, hi = tiles.length - 1;
+        while (hi >= lo && !frustum.intersectsBox(tiles[lo].bounds)) lo++;
+        while (hi > lo && !frustum.intersectsBox(tiles[hi].bounds)) hi--;
+        mesh.visible = hi >= lo;
+        if (mesh.visible) mesh.geometry.setDrawRange(tiles[lo].start, tiles[hi].end - tiles[lo].start);
+      }
+    }
+  };
 }
 
 // ---------------------------------------------------------------- blades
-async function patches(random, breathe) {
-  const blades = new Uint16Array(MOST * 6), short = v => Math.round(v * 65535);
+async function bladeSeeds(random, breathe) {
+  const blades = new Uint16Array(MOST * 8), short = v => Math.round(v * 65535);
   // Blades stand in loose tufts; the order is random, so any first part of the list is an even, thinner field.
   const tufts = Array.from({ length: 620 }, () => [random() * CHUNK, random() * CHUNK, random() * 6.283, .7 + random() * .6]);
   for (let i = 0; i < MOST; i++) {
@@ -78,63 +120,85 @@ async function patches(random, breathe) {
     const z = loose ? random() * CHUNK : (t[1] + Math.sin(a) * r + CHUNK) % CHUNK;
     const turn = loose ? random() * 6.283 : a + (random() - .5) * 1.4;
     const tall = (loose ? .62 : t[3] * (1.08 - r)) * (.78 + random() * .44);
-    blades.set([short(x / CHUNK), short(z / CHUNK), short((turn + 1) / 8), short(tall / 2), i, short(random())], i * 6);
+    blades.set([short(x / CHUNK), short(z / CHUNK), short((turn + 1) / 8), short(tall / 2), short(random())], i * 8);
   }
-  // Store all three patches in the same buffers so a square only changes its draw range.
-  const shapes = [[0, 36, 70], [0, 55], [0]], limits = [0, NEAR, FAR];
-  let vertices = 0, indices = 0;
-  const ranges = shapes.map((rows, i) => {
-    const count = Math.ceil(MOST * keepAt(limits[i] * MIN_DETAIL)), corners = rows.length * 2 + 1, each = (corners - 2) * 3;
-    const range = { start: indices, first: vertices, corners, each, count };
-    vertices += corners * count; indices += each * count;
-    return range;
-  });
-  const position = new Int8Array(vertices * 2), at = new Uint16Array(vertices * 4), more = new Uint16Array(vertices * 2);
-  const index = new Uint32Array(indices);
-  for (let detail = 0; detail < shapes.length; detail++) {
-    const { start, first, corners, each, count } = ranges[detail], rows = shapes[detail];
-    const side = [], faces = [];
-    for (const t of rows) side.push(-1, t, 1, t);
-    side.push(0, 100);
-    for (let k = 0; k < corners - 2; k++) faces.push(k + k % 2, k + 1 - k % 2, k + 2);
-    for (let i = 0; i < count; i++) {
-      if (i % 256 === 0) await breathe();
-      const v = first + i * corners, b = i * 6;
-      position.set(side, v * 2);
-      for (let j = v; j < v + corners; j++) {
-        for (let k = 0; k < 4; k++) at[j * 4 + k] = blades[b + k];
-        more[j * 2] = blades[b + 4]; more[j * 2 + 1] = blades[b + 5];
-      }
-      for (let k = 0; k < each; k++) index[start + i * each + k] = v + faces[k];
+  return blades;
+}
+
+function table(data, format, stride) {
+  const rows = Math.ceil(data.length / (TABLE_W * stride));
+  const pixels = new Uint16Array(TABLE_W * rows * stride);
+  pixels.set(data);
+  const texture = new THREE.DataTexture(pixels, TABLE_W, rows, format, THREE.UnsignedShortType);
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function bladeBatch(rows, capacity, block, material) {
+  const geometry = new THREE.InstancedBufferGeometry();
+  const positions = [], indices = [], side = [];
+  for (const t of rows) side.push(-1, t, 1, t);
+  side.push(0, 100);
+  const corners = side.length / 2;
+  for (let i = 0; i < block; i++) {
+    positions.push(...side);
+    for (let k = 0; k < corners - 2; k++) {
+      const v = i * corners + k;
+      indices.push(v + k % 2, v + 1 - k % 2, v + 2);
     }
   }
-  return {
-    position: new THREE.BufferAttribute(position, 2), index: new THREE.BufferAttribute(index, 1),
-    at: new THREE.BufferAttribute(at, 4, true), more: new THREE.BufferAttribute(more, 2, true), ranges
-  };
+  geometry.setAttribute('position', new THREE.Int8BufferAttribute(positions, 2));
+  geometry.setIndex(indices);
+  const instances = new THREE.InstancedInterleavedBuffer(new Float32Array(capacity * 8), 8).setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute('aPatch', new THREE.InterleavedBufferAttribute(instances, 4, 0));
+  geometry.setAttribute('aSpan', new THREE.InterleavedBufferAttribute(instances, 4, 4));
+  geometry.instanceCount = 0;
+  // Sorting needs world bounds because the vertex buffer only holds blade corners.
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 4, AREA.z0 + AREA.d / 2), Math.hypot(AREA.w / 2, AREA.d / 2) + 4);
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  return { geometry, mesh, instances, count: 0 };
+}
+
+function bladeCount(list, first, end, limit) {
+  let lo = first, hi = end;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (list[mid] < limit) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - first;
 }
 
 const BLADE_VERTEX = /* glsl */`
 #include <common>
 #include <shadowmap_pars_vertex>
-attribute vec4 aAt; attribute vec2 aMore;
-uniform vec4 uPatch; uniform float uTime; uniform float uDensity; uniform vec4 uPush[6]; uniform sampler2D uCut; uniform vec4 uSwipe; uniform float uPixel;
-uniform sampler2D uTone; uniform float uBendToLOD;
+attribute vec4 aPatch, aSpan;
+uniform highp usampler2D uSeeds, uBlades;
+ivec2 bladeUv(int i) { return ivec2(i % ${TABLE_W}, i / ${TABLE_W}); }
+uniform float uTime; uniform float uDensity; uniform vec4 uPush[6]; uniform sampler2D uCut; uniform vec4 uSwipe; uniform float uPixel;
+uniform sampler2D uTone;
 varying vec3 vColor; varying vec3 vAt; varying vec3 vNormalW; varying float vT; varying float vShine; varying float vDeep;
 uniform vec3 uSun;
 ${NOISE}${WORLD}${GUST}
 void main() {
+  int blade = gl_VertexID / max(1, int(aSpan.w));
+  if (blade >= int(aSpan.y)) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  int seed = int(texelFetch(uBlades, bladeUv(int(aSpan.x) + blade), 0).r);
+  vec4 aAt = vec4(texelFetch(uSeeds, bladeUv(seed * 2), 0)) / 65535.;
+  vec2 aMore = vec2(float(seed), float(texelFetch(uSeeds, bladeUv(seed * 2 + 1), 0).r)) / 65535.;
   vec2 local = aAt.xy * 8. - 4.;
-  local = uPatch.z * local.x * vec2(1., 0.) + uPatch.w * local.x * vec2(0., 1.) + uPatch.z * local.y * vec2(0., 1.) - uPatch.w * local.y * vec2(1., 0.);
-  vec2 root = uPatch.xy + local;
+  local = aPatch.z * local.x * vec2(1., 0.) + aPatch.w * local.x * vec2(0., 1.) + aPatch.z * local.y * vec2(0., 1.) - aPatch.w * local.y * vec2(1., 0.);
+  vec2 root = aPatch.xy + local;
   vec4 w = world(root);
   vec2 uv = worldUv(root);
-  float trimmed = texture2D(uCut, uv).r;
   float far = length(root - cameraPosition.xz);
   // Fewer, wider blades with distance: each one shrinks away smoothly, nothing pops.
   float keep = uDensity * mix(1., .060, smoothstep(5., 46., far)) * mix(1., .5, smoothstep(46., 90., far));
   float alive = (1. - smoothstep(keep * .82, keep, aMore.x * (65535. / ${MOST}.))) * step(aMore.y * .85 + .04, w.g);
   if (alive < .004) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  float trimmed = texture2D(uCut, uv).r;
   vec4 tone = texture2D(uTone, uv);
   float tall = aAt.w * 2. * (.62 + .62 * tone.a) * mix(.45, 1., smoothstep(.15, 1., w.g)) * alive;
   tall *= mix(1., .16 + aMore.y * .10, trimmed);
@@ -142,9 +206,9 @@ void main() {
   wide = max(wide, far * uPixel * .62 * alive);
   // Fold extra rows onto their neighbours before switching index ranges.
   float row = position.y, t = row * .01, side = position.x;
-  if (row == 36.) t = mix(.36, 0., uBendToLOD);
-  if (row == 70.) t = mix(.70, .55, uBendToLOD);
-  if (row == 55.) { t = mix(.55, 1., uBendToLOD); side *= 1. - uBendToLOD; }
+  if (row == 36.) t = mix(.36, 0., aSpan.z);
+  if (row == 70.) t = mix(.70, .55, aSpan.z);
+  if (row == 55.) { t = mix(.55, 1., aSpan.z); side *= 1. - aSpan.z; }
   // Turn the flat side a little towards the eye so that a blade is never a line.
   float turn = aAt.z * 8. - 1.;
   vec2 face = vec2(cos(turn), sin(turn)), eye = normalize(cameraPosition.xz - root);
@@ -209,9 +273,10 @@ void main() {
   gl_FragColor = vec4(air(c, vAt), 1.);
 }`;
 
-export async function makeGrass(landscape, tone, random, breathe) {
-  const group = new THREE.Group(), parts = await patches(random, breathe), chunks = [];
+export async function makeGrass(landscape, tone, random, breathe, phone) {
+  const group = new THREE.Group(), seeds = await bladeSeeds(random, breathe), chunks = [], ids = [];
   group.name = 'grass';
+  const block = phone ? BLOCK / 2 : BLOCK, half = phone ? 2 : 4;
   const cut = new Uint8Array(AREA.w * CUT * AREA.d * CUT);
   const cutTexture = new THREE.DataTexture(cut, AREA.w * CUT, AREA.d * CUT, THREE.RedFormat);
   cutTexture.minFilter = cutTexture.magFilter = THREE.LinearFilter;
@@ -223,7 +288,6 @@ export async function makeGrass(landscape, tone, random, breathe) {
     uPush: { value: Array.from({ length: 6 }, () => new THREE.Vector4(0, 0, .01, 0)) }, uSwipe: { value: new THREE.Vector4(0, 0, 1, 0) }
   };
   const base = new THREE.ShaderMaterial({ vertexShader: BLADE_VERTEX, fragmentShader: BLADE_FRAGMENT, side: THREE.DoubleSide, lights: true, uniforms });
-  const patch = uniforms.uPatch = { value: new THREE.Vector4() }, bend = uniforms.uBendToLOD = { value: 0 };
   for (let cz = AREA.z0 + CHUNK / 2; cz < AREA.z0 + AREA.d; cz += CHUNK) for (let cx = AREA.x0 + CHUNK / 2; cx < AREA.x0 + AREA.w; cx += CHUNK) {
     await breathe();
     let grows = false, low = 99, high = -99;
@@ -236,20 +300,37 @@ export async function makeGrass(landscape, tone, random, breathe) {
     if (!grows) continue;
     const quarter = Math.floor(random() * 4) * Math.PI / 2;
     if (!landscape.grows(cx - 4, cz - 4, CHUNK)) continue;
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', parts.position);
-    geometry.setAttribute('aAt', parts.at);
-    geometry.setAttribute('aMore', parts.more);
-    geometry.setIndex(parts.index);
-    geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, (low + high) / 2 + .4, cz), 6.4 + (high - low) / 2);
-    const mesh = new THREE.Mesh(geometry, base);
-    const turn = new THREE.Vector4(cx, cz, Math.round(Math.cos(quarter)), Math.round(Math.sin(quarter)));
-    const chunk = { geometry, x: cx, z: cz, morph: 0 };
-    mesh.onBeforeRender = () => { patch.value = turn; bend.value = chunk.morph; base.uniformsNeedUpdate = true; };
-    mesh.receiveShadow = true;
-    chunks.push(chunk);
-    group.add(mesh);
+    const c = Math.round(Math.cos(quarter)), s = Math.round(Math.sin(quarter));
+    const lists = Array.from({ length: phone ? 4 : 1 }, () => []);
+    for (let i = 0; i < MOST; i++) {
+      const k = i * 8, x = seeds[k] / 65535 * CHUNK - 4, z = seeds[k + 1] / 65535 * CHUNK - 4;
+      const dx = c * x - s * z, dz = s * x + c * z;
+      const cover = landscape.grassCover(cx + dx, cz + dz);
+      // Give the GPU filter room to round at the edge of the mask.
+      if (cover + .002 >= seeds[k + 4] / 65535 * .85 + .04) {
+        const quadrant = phone ? Number(dx >= 0) + Number(dz >= 0) * 2 : 0;
+        lists[quadrant].push(i);
+      }
+    }
+    const sphere = new THREE.Sphere(new THREE.Vector3(cx, (low + high) / 2 + .4, cz), 6.4 + (high - low) / 2);
+    const patches = [];
+    for (let i = 0; i < lists.length; i++) {
+      if (!lists[i].length) continue;
+      const x = cx + (phone ? (i % 2 ? 2 : -2) : 0), z = cz + (phone ? (i < 2 ? -2 : 2) : 0);
+      const first = ids.length;
+      ids.push(...lists[i]);
+      const bounds = phone ? new THREE.Box3(new THREE.Vector3(x - 3.5, low - .6, z - 3.5), new THREE.Vector3(x + 3.5, high + 2.4, z + 3.5)) : null;
+      patches.push({ x, z, bounds, first, end: ids.length });
+    }
+    if (patches.length) chunks.push({ sphere, c, s, patches });
   }
+  const list = new Uint16Array(ids);
+  uniforms.uSeeds = { value: table(seeds, THREE.RGBAIntegerFormat, 4) };
+  uniforms.uBlades = { value: table(list, THREE.RedIntegerFormat, 1) };
+  const capacity = chunks.flatMap(chunk => chunk.patches).reduce((sum, { first, end }) => sum + Math.ceil((end - first) / block), 0);
+  const shapes = [[0, 36, 70], [0, 55], [0]];
+  const batches = shapes.map(rows => bladeBatch(rows, capacity, block, base));
+  for (const batch of batches) group.add(batch.mesh);
   let changed = false;
   return {
     group, uniforms, uCut,
@@ -269,7 +350,7 @@ export async function makeGrass(landscape, tone, random, breathe) {
       return spots;
     },
     regrow() { cut.fill(0); changed = true; },
-    update(camera, tier, tall) {
+    update(camera, tier, tall, frustum) {
       if (changed) { cutTexture.needsUpdate = true; changed = false; }
       const density = tier.grass, slope = 2 * Math.tan(camera.fov * Math.PI / 360);
       uniforms.uDensity.value = density;
@@ -277,14 +358,35 @@ export async function makeGrass(landscape, tone, random, breathe) {
       const detail = clamp(Math.sqrt(density / .74 * .00115 * tier.h / slope), MIN_DETAIL, 1.25);
       // Dense tiers keep the extra bend farther out, where more blades overlap.
       const fine = clamp((density - .5) / .24, 0, 1);
-      const mid = (NEAR + fine * 13) * detail, far = (FAR + fine * 20) * detail, eye = camera.position;
-      for (const chunk of chunks) {
-        const { x, z, geometry } = chunk;
-        const near = Math.hypot(Math.max(0, Math.abs(eye.x - x) - 4), Math.max(0, Math.abs(eye.z - z) - 4));
-        // The same curve as in the shader, so no blade is left out that should still show.
-        const { start, each } = parts.ranges[near < mid ? 0 : near < far ? 1 : 2];
-        chunk.morph = near < mid ? smoothstep(mid - 3, mid, near) : smoothstep(far - 5, far, near);
-        geometry.setDrawRange(start, Math.ceil(MOST * density * keepAt(near)) * each);
+      const mid = (tier.phone ? 4 : NEAR + fine * 13) * detail;
+      const far = (tier.phone ? 10 : FAR + fine * 20) * detail, eye = camera.position;
+      for (const batch of batches) batch.count = 0;
+      for (const { sphere, c, s, patches } of chunks) {
+        if (!frustum.intersectsSphere(sphere)) continue;
+        const { x, z } = sphere.center;
+        const near = squareDistance(eye, x, z, 4);
+        const shape = near < mid ? 0 : near < far ? 1 : 2, batch = batches[shape];
+        const bend = shape === 0 ? smoothstep(mid - 3, mid, near) : smoothstep(far - 5, far, near);
+        const array = batch.instances.array, corners = shapes[shape].length * 2 + 1;
+        for (const patch of patches) {
+          if (patch.bounds && !frustum.intersectsBox(patch.bounds)) continue;
+          const distance = phone ? squareDistance(eye, patch.x, patch.z, half) : near;
+          const count = bladeCount(list, patch.first, patch.end, Math.ceil(MOST * density * keepAt(distance)));
+          for (let i = 0; i < count; i += block) {
+            const k = batch.count++ * 8;
+            array[k] = x; array[k + 1] = z; array[k + 2] = c; array[k + 3] = s;
+            array[k + 4] = patch.first + i; array[k + 5] = Math.min(block, count - i);
+            array[k + 6] = bend; array[k + 7] = corners;
+          }
+        }
+      }
+      for (const { geometry, instances, mesh, count } of batches) {
+        mesh.visible = count > 0;
+        geometry.instanceCount = count;
+        instances.clearUpdateRanges();
+        if (!count) continue;
+        instances.addUpdateRange(0, count * 8);
+        instances.needsUpdate = true;
       }
     }
   };

@@ -4,7 +4,7 @@ import { makeWarden } from '../../foes.js';
 import { makeSky } from '../../sky.js';
 import { AREA, FLOOR, PLACES, ground, makeWorldTexture, paintGrass } from './land.js';
 import { makeFlowers, makeGrass, makeGround, makeRandom, makeTrees } from './grass.js';
-import { makeRuins } from './ruins.js';
+import { makeRuins, mergeStoneMeshes } from './ruins.js';
 import { makeFarIslands, makeSea } from './sky.js';
 import { makeMeadowEffects } from './effects.js';
 import { camera } from './camera.js';
@@ -14,6 +14,20 @@ export const files = ['ruins', 'raider'];
 // The pause between waves outlasts the corpses, and the court clears the field.
 export const foes = { blob: 3, raider: 1, tusker: 1, warden: 1 };
 const warden = enemy => enemy.type === 'warden';
+
+function makeStatue(stones) {
+  const statue = makeWarden(stones);
+  const asleep = { state: 'wake', stateTick: 0, stateTicks: 1e9, x: 0, z: 0, px: 0, pz: 0 };
+  statue.update(asleep, 0, 0);
+  const chest = statue.group.getObjectByName('w_chest').parent, hips = chest.parent;
+  const upper = [], lower = [], skin = statue.materials[0];
+  hips.traverse(mesh => { if (mesh.material === skin) lower.push(mesh); });
+  chest.traverse(mesh => { if (mesh.material === skin) upper.push(mesh); });
+  // The sleeping pose only moves its hips and chest; keep both joints.
+  mergeStoneMeshes(lower.filter(mesh => !upper.includes(mesh)), hips);
+  mergeStoneMeshes(upper, chest);
+  return { group: statue.group, update: dt => statue.update(asleep, dt, 0) };
+}
 
 function picture(name, ticks, at, to, lens = 48) {
   const run = createRun({ seed: 7, step: name });
@@ -31,19 +45,19 @@ export async function build(kit, { ruins: file }, breathe) {
   file.scene.traverse(o => { if (o.isMesh) stones[o.name] = o; });
   const tone = paintGrass(renderer);
   await breathe();
-  const ruins = makeRuins(stones), grass = await makeGrass(landscape, tone.texture, random, breathe);
-  const floor = await makeGround(heights, grass.uCut, breathe);
+  const ruins = makeRuins(stones), grass = await makeGrass(landscape, tone.texture, random, breathe, kit.phone);
+  const floor = await makeGround(heights, grass.uCut, breathe, kit.phone);
   const flowers = await makeFlowers(grassAt, grass.uCut, random, breathe), trees = await makeTrees(random, breathe);
-  const islands = await makeFarIslands(toon, breathe), sea = makeSea(), sky = makeSky(renderer, mood, kit.phone);
-  const light = makeMeadowEffects(kit, ruins), statue = makeWarden(stones);
+  const islands = await makeFarIslands(toon, breathe, kit.phone), sea = makeSea(), sky = makeSky(renderer, mood, kit.phone);
+  const light = makeMeadowEffects(kit, ruins), statue = makeStatue(stones);
   statue.group.position.set(PLACES.statue.x, FLOOR, PLACES.statue.z);
-  const asleep = { state: 'wake', stateTick: 0, stateTicks: 1e9, x: 0, z: 0, px: 0, pz: 0 };
-  group.add(floor, grass.group, flowers, trees, ruins.group, statue.group, sky.dome, sea, islands, light.group);
+  group.add(floor.group, grass.group, flowers, trees, ruins.group, statue.group, sky.dome, sea, islands, light.group);
   group.updateMatrixWorld(true);
-  for (const root of [floor, grass.group, flowers, trees, sky.dome, sea, islands]) {
-    root.traverse(o => { o.matrixAutoUpdate = false; });
+  for (const root of [floor.group, grass.group, flowers, trees, sky.dome, sea, islands]) {
+    root.traverse(o => { o.matrixAutoUpdate = o.matrixWorldAutoUpdate = false; });
   }
 
+  const frustum = new THREE.Frustum(), project = new THREE.Matrix4();
   const push = grass.uniforms.uPush.value, sweep = grass.uniforms.uSwipe.value;
   let swipe = 0;
   const views = [
@@ -69,7 +83,7 @@ export async function build(kit, { ruins: file }, breathe) {
       const { time, dt, calm, camera, hero, tall } = frame;
       ruins.update(run, time, dt, calm);
       statue.group.visible = run.stepName !== 'end' && run.stepName !== 'warden' && !run.enemies.some(warden);
-      if (statue.group.visible) statue.update(asleep, dt, 0);
+      if (statue.group.visible) statue.update(dt);
       light.update(run, frame);
 
       // The hero and the nearest few bend the grass.
@@ -83,7 +97,10 @@ export async function build(kit, { ruins: file }, breathe) {
       swipe = Math.max(0, swipe - dt * 3.4);
       sweep.z = 1.4 + (1 - swipe) * 2.2;
       sweep.w = (Math.sign(sweep.w) || 1) * Math.max(swipe * swipe * 1.5, 1e-4);
-      grass.update(camera, frame.tier, tall);
+      project.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      frustum.setFromProjectionMatrix(project);
+      floor.update(frustum);
+      grass.update(camera, frame.tier, tall, frustum);
     }
   };
 }
