@@ -104,6 +104,11 @@ export async function build(kit, { temple: file }, breathe) {
   const smokeAt = flames.length;
   for (let i = 0; i < 4; i++) flames.push({ x: GATES.smoke.x + (i % 2) * .3, y: land.height(GATES.smoke.x, GATES.smoke.z) - .6, z: GATES.smoke.z - 2.7 + i * 1.8, size: 3.2, kind: 2, life: 0 });
   const fires = makeFires(flames), first = placed.braziers.length, island = ISLAND.length;
+  // Under the hole a deep dark, so the gap reads as a drop and not as a seam in the floor.
+  const void_ = new THREE.Mesh(new THREE.PlaneGeometry(9.4, 3.2), toon({ key: 'temple-void', color: 0x010103, after: 'outgoingLight = vec3(.004, .004, .008);' }));
+  void_.rotation.x = -Math.PI / 2;
+  void_.position.set(0, 26 - 3.2, (STAIRS.lip + STAIRS.north) / 2);
+  group.add(void_);
   // The court gate: a carved slab that sinks into the floor when the fight is won.
   const { court } = GATES, slab = new THREE.Mesh(shape('k_flag1'), rock);
   slab.scale.set(court.hx * 2, court.tall / .3, court.hz * 2);

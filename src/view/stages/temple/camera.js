@@ -4,6 +4,9 @@ import { smoothstep } from '../../../geometry.js';
 const RAD = Math.PI / 180, FLAT = 17 * RAD, CLIMB = 4 * RAD;
 // On the stairs the eye looks up them, to where the temple is; on the flat it looks down at the fight.
 const stairs = z => smoothstep(-6, -14, z) * smoothstep(-128, -120, z);
+// Coming up to the hole the eye rises a little, so the broken edge and the drop show before the jump.
+const HOLE = 30 * Math.PI / 180;
+const nearHole = z => smoothstep(-78, -88, z) * smoothstep(-101, -97.5, z);
 
 const frame = { wide: 0, foe: null };
 const fighting = run => run.stepName === 'fight' || run.stepName === 'shadow';
@@ -11,7 +14,7 @@ const fighting = run => run.stepName === 'fight' || run.stepName === 'shadow';
 export const camera = {
   pitch: FLAT, length: 7.8, lens: 48, portrait: { length: 10.5, lens: 56 },
   frame(run) {
-    this.pitch = FLAT + (CLIMB - FLAT) * stairs(run.hero.z);
+    this.pitch = FLAT + (CLIMB - FLAT) * stairs(run.hero.z) + (HOLE - CLIMB) * nearHole(run.hero.z);
     frame.wide = fighting(run) ? 1 : 0;
     frame.foe = run.stepName === 'shadow' ? run.enemies.find(e => e.type === 'shadow') ?? null : null;
     return frame;

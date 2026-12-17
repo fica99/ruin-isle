@@ -80,11 +80,11 @@ for ring, (r0, r1, n) in enumerate(((3.3, 5.6, 14), (5.6, 7.9, 22), (7.9, 10.0, 
 s.drum(cx, cy - .26, cz, 3.3, .16, sides=40, bevel=.04, rough=0, tint=.15)
 s.sun((cx, cy - .1, cz), (0, 1, 0), 3.0, depth=.06, up=(0, 0, -1))
 # A low rim round it with gaps where the stairs and the terrace come in.
-for k in range(40):
-    a = math.tau * (k + .5) / 40
+for k in range(46):
+    a = math.tau * (k + .5) / 46
     if abs(math.sin(a)) < .25 and math.cos(a) > 0 or abs(math.cos(a)) < .3 and math.sin(a) > 0:
         continue
-    s.block(cx + math.sin(a) * 10.35, cy - .05, cz + math.cos(a) * 10.35, 1.5, .5 + R.random() * .3, .7, yaw=a, bevel=.08, rough=.05)
+    s.block(cx + math.sin(a) * 10.4, cy - .05, cz + math.cos(a) * 10.4, 1.55, .55 + R.random() * .3, .8, yaw=a, bevel=.08, rough=.05)
 s.done()
 
 # ---------------------------------------------------------------- the door court and the threshold
@@ -100,6 +100,13 @@ for ring, (r0, r1, n) in enumerate(((0, 4, 1), (4, 8, 20), (8, 12, 34))):
         a, r = (a0 + a1) / 2, (r0 + r1) / 2
         s.block(dx + math.sin(a) * r, dy - .1, dz + math.cos(a) * r, r * (a1 - a0) - .06, .12, r1 - r0 - .06, yaw=a, bevel=.04, rough=.02)
 s.ring((dx, dy + .01, dz), (0, 1, 0), 3.4, 3.8, .04, glow=0, tint=.9)
+# A rim round it, open to the terrace in the west and to the threshold in the north; lower and broken over the sea.
+for k in range(54):
+    a = math.tau * (k + .5) / 54
+    if math.sin(a) < -.8 or (math.cos(a) < -.94):
+        continue
+    sea = max(0, math.sin(a)) * max(0, math.cos(a)) * 2
+    s.block(dx + math.sin(a) * 12.4, dy - .05, dz + math.cos(a) * 12.4, 1.55, .75 - .3 * sea + R.random() * .25, .8, yaw=a, bevel=.08, rough=.06)
 for i in range(5):
     s.block(dx, dy - .1, -149.4 - i * .78, 5, .12, .74, bevel=.04, rough=.02, tint=.6)
 s.done()
@@ -151,6 +158,12 @@ for edge_z, facing in ((-97, -1), (-99.2, 1)):
         x = -4.2 + (k + .5) * 8.4 / 9
         bite = R.uniform(.05, .45)
         s.block(x, 26 - .8, edge_z + facing * (bite / 2 - .5), 8.4 / 9 - .05, .8, 1.0 - bite, bevel=.06, rough=.08, tint=.3)
+        # Broken stones hang into the gap from each lip: the edge reads as torn, not as a seam.
+        s.block(x + R.uniform(-.1, .1), 26 - 1.9, edge_z - facing * R.uniform(.15, .45), 8.4 / 9 * R.uniform(.5, .9), R.uniform(.6, 1.1), R.uniform(.3, .6),
+                tilt=facing * R.uniform(.25, .7), roll=R.uniform(-.3, .3), bevel=.05, rough=.1, tint=.15)
+    for side in (-1, 1):       # rubble heaped at both ends of each lip, where nobody walks
+        for i in range(3):
+            s.rock(side * R.uniform(3.6, 4.4), 26 + .1, edge_z + facing * R.uniform(.2, .8), R.uniform(.25, .45), R.uniform(.2, .35), R.uniform(.25, .4), detail=1, rough=.3)
 s.done()
 
 material = bpy.data.materials.new('stone')

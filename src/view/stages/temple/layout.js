@@ -38,20 +38,24 @@ export function treads() {
 export function layout() {
   const r = random(1947), steps = [], crumbling = [], flags = [], walls = [], copes = [], rocks = [], braziers = [], posts = [];
   const pick = n => Math.floor(r() * n);
-  for (const t of treads()) {
-    const n = Math.round(t.half * 2 / STONE), w = t.half * 2 / n;
-    for (let k = 0; k < n; k++) {
-      const s = stone(`k_step${pick(3)}`, -t.half + w * (k + .5) + (r() - .5) * .03, t.y - r() * .015, t.z + (r() - .5) * .02,
-        w / STONE * (.985 + r() * .01), 1, t.depth / .5 * 1.01, (r() - .5) * .02);
+  treads().forEach((t, row) => {
+    // Joints break from one step to the next, as a mason lays them: every other row starts with a half stone.
+    const n = Math.round(t.half * 2 / STONE), w = t.half * 2 / n, cuts = [-t.half];
+    for (let k = 1; k < n + row % 2; k++) cuts.push(-t.half + w * (k - (row % 2) * .5));
+    cuts.push(t.half);
+    for (let k = 0; k < cuts.length - 1; k++) {
+      const a = cuts[k], b = cuts[k + 1];
+      const s = stone(`k_step${pick(3)}`, (a + b) / 2 + (r() - .5) * .03, t.y - r() * .015, t.z + (r() - .5) * .02,
+        (b - a) / STONE * (1 + r() * .01), 1, t.depth / .5 * 1.01, (r() - .5) * .02);
       if (t.crumbles) crumbling.push({ ...s, metre: Math.min(Math.floor(STAIRS.south - t.z), STAIRS.south - STAIRS.lip - 1) });
       else steps.push(s);
     }
-  }
+  });
   for (const [x0, x1, z0, z1] of FLOORS) {
     const nx = Math.round(x1 - x0), nz = Math.round(z1 - z0), w = (x1 - x0) / nx, d = (z1 - z0) / nz;
     for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) {
       const x = x0 + w * (i + .5), z = z0 + d * (k + .5);
-      flags.push(stone(`k_flag${pick(3)}`, x, ground.height(x, z) - r() * .02, z, w * .985, 1, d * .985, (r() - .5) * .03));
+      flags.push(stone(`k_flag${pick(3)}`, x, ground.height(x, z) - r() * .02, z, w * 1.005, 1, d * 1.005, (r() - .5) * .02));
     }
   }
   // Cheeks along both sides of each flight and landing: two courses that follow the slope, a coping on top.
@@ -64,7 +68,7 @@ export function layout() {
         const along = length / n / .9 * 1.02;
         walls.push(stone(`k_wall${pick(3)}`, x + (r() - .5) * .05, y - 1.15, z, .8 + r() * .05, 1, along, (r() - .5) * .03));
         walls.push(stone(`k_wall${pick(3)}`, x + (r() - .5) * .05, y - .55, z, .8 + r() * .05, .95 + r() * .1, along, (r() - .5) * .03));
-        copes.push(stone('k_cope', x, y + .05, z, .82, 1, along * .9 / 1.1, 0, tilt));
+        copes.push(stone('k_cope', x, y + .12, z, .82, 1, along * .9 / 1.1, 0, tilt));
       }
     }
   }
@@ -95,7 +99,7 @@ export function layout() {
     cliff(SPOTS.doorCourt.x + Math.sin(a) * 12.5, SPOTS.doorCourt.z + Math.cos(a) * 12.5, 33.5, [Math.sin(a), Math.cos(a)]);
   }
   for (let x = 12; x < 41; x += 5) cliff(x, -131, ground.height(x, -135), [0, 1]);
-  for (let x = 12; x < 41; x += 6) rocks.push(stone(`k_rock${pick(3)}`, x, 31 + r() * 2, -142 - r() * 3, 6, 4 + r() * 3, 5, r() * 6.3));
+  for (let x = 12; x < 41; x += 5) rocks.push(stone(`k_rock${pick(3)}`, x, 34 + r() * 2, -142.5 - r() * 2, 5, 5 + r() * 3, 4.5, r() * 6.3));
   // Braziers on the landings and round the courts.
   // They stand on the cheeks and rims, never where the level lets you walk.
   const rim = (c, radius, a) => [c.x + Math.sin(a) * radius, c.z + Math.cos(a) * radius];

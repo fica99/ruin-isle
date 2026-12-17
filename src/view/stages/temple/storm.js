@@ -72,7 +72,7 @@ export function makeStorm(cue) {
       if (next <= 0) {
         // Never faster than three a second; with reduced motion softer and single.
         flash = 0;
-        strength = calm ? .35 : .7 + Math.random() * .5;
+        strength = calm ? .2 : .35 + Math.random() * .3;
         next = 4.5 + Math.random() * 7 + (Math.random() < .2 ? .45 : 0);
         const a = Math.PI * (.15 + Math.random() * .9), far = 260 + Math.random() * 200;
         bolt.position.set(camera.position.x + Math.cos(a) * far, 160, camera.position.z + Math.sin(a) * far);
