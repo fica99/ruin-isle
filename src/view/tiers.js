@@ -38,11 +38,13 @@ export async function chooseTier(tiers, mode, slot, measure) {
 
 export async function batchCost(drawBatch) {
   const costs = [];
-  for (let i = 0; i < 5; i++) {
+  // A batch measured while the page was hidden says nothing (Infinity): it is asked again.
+  for (let tries = 0; costs.length < 5 && tries < 12; tries++) {
     const cost = await drawBatch();
+    if (cost === Infinity) continue;
     const agrees = costs.some(ms => Math.max(cost, ms) <= 1.1 * Math.min(cost, ms));
     costs.push(cost);
     if (agrees) break;
   }
-  return Math.min(...costs);
+  return costs.length ? Math.min(...costs) : Infinity;
 }

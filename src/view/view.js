@@ -8,6 +8,7 @@ import { makeHero } from './hero.js';
 import { makeFoes } from './foes.js';
 import { makeEffects } from './effects.js';
 import { makePost } from './post.js';
+import { createPace } from './pace.js';
 import { batchCost, chooseTier, pictureTiers } from './tiers.js';
 
 const COMMON = ['hero', 'kit'];
@@ -65,7 +66,7 @@ function makeBreathe(onWait) {
   };
 }
 
-export async function createView(canvas, rig, { pace, quality = null, picture = 'auto' }) {
+export async function createView(canvas, rig, { quality = null, picture = 'auto', pace = createPace({ sharp: quality !== null }) } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', depth: false, stencil: false });
   renderer.info.autoReset = false;
   renderer.shadowMap.enabled = true;
@@ -559,6 +560,7 @@ export async function createView(canvas, rig, { pace, quality = null, picture = 
     },
     /** The eye follows on every step of the clock, drawn or not: where you walk depends on where you look. */
     follow(run, mix, real, calm) {
+      if (!show) return;
       place(run, mix);
       rig.update(run, at.x, at.y, at.z, real, calm);
     },

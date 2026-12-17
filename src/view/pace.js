@@ -1,4 +1,6 @@
-const rates = [30, 48, 50, 60, 75, 90, 120, 144, 165, 240];
+const rates = [30, 48, 50, 60, 72, 75, 85, 90, 100, 120, 144, 165, 180, 200, 240, 360];
+// A screen's rate is one of these. A rate guessed from a lag or a probe is believed only when it is one of them.
+const known = step => rates.some(hz => Math.abs(hz - 1000 / step) < hz * .045);
 const floor = 55;
 
 function refreshPeriod(step, tolerance = .045) {
@@ -95,7 +97,7 @@ export function createPace({ sharp = false } = {}) {
     if (probe) {
       if (--probe) return true;
       const clear = steady(3);
-      if (clear > period + Math.max(period * .1, 5 / 3)) setPeriod(clear);
+      if (clear > period * 1.07 && known(clear)) setPeriod(clear);
       lastDraw = null;
       slots = missRun = stepCount = 0;
       return false;
@@ -104,11 +106,11 @@ export function createPace({ sharp = false } = {}) {
     const drift = Math.max(period * .08, 5 / 10);
     const longer = estimate > period + drift && steady(10, period);
     // A browser that catches up after a lag gives a few short steps too: believe a run of clearly short ones, or a long sample.
-    const shorter = steady(10, 0, period * .8) || (sampled(32) < period * .9 && sampled(32));
+    const shorter = steady(10, 0, period * .8) || (sampled(32) < period * .9 && known(sampled(32)) && sampled(32));
     if (shorter || (!drawing && longer)) {
       setPeriod(shorter || longer);
     } else if (drawing && clock >= nextProbe &&
-        (longer || steady(4, period * 1.12) > period + Math.max(period * .25, 5 / 4))) {
+        (longer || steady(4, period * 1.08) > period * 1.12)) {
       // Leave three complete callback intervals free of draw work.
       probe = 3;
       nextProbe = clock + probeWait;
@@ -173,7 +175,7 @@ export function createPace({ sharp = false } = {}) {
     // One long step is a lost slot. A small lag is paid back below; only a whole slot of it is passed on, or held back, at once.
     const elapsed = debt + step, gap = step > period + Math.max(period * .6, Math.min(5, period * .8));
     const passed = gap ? Math.max(1, Math.round(elapsed / period)) : elapsed > period * 2.5 ? 2 : elapsed < period * -.5 ? 0 : 1;
-    slots += gap ? Math.round(step / period) : passed;
+    slots += gap ? Math.round(step / period) : Math.max(1, passed);     // a held-back slot still lets the picture come
     const snapped = passed * period;
     if (step >= 100) {
       debt = 0;
@@ -206,7 +208,7 @@ export function createPace({ sharp = false } = {}) {
     drawn++;
     if (lastDraw !== null) {
       distances[sampleCount++ % distances.length] = now - lastDraw;
-      const gap = now - lastDraw, over = gap - every * period, lost = over > Math.max(period * .6, 5) ? Math.max(1, Math.round(over / period)) : 0;
+      const gap = now - lastDraw, over = gap - every * period, lost = over > period * 1.5 ? Math.round(over / period) : 0;     // smaller ones may be caught up: the lag decides
       missed += lost;
       lag = Math.max(0, lag + over - lost * period);
       if (lag > period + Math.max(period * .5, 5)) { lag -= period; missed++; }

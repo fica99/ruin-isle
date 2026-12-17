@@ -358,12 +358,12 @@ export function advance(ms, draw = true) {
   }
   const mix = run.freeze || !playing || run.status === 'won' ? 1 : pile / DT;
   if (state === 'ready') { titleShot(); rig.shot.at.x += Math.sin(now * .00011) * .7 * (calm ? 0 : 1); rig.shot.at.y += Math.sin(now * .00017) * .22 * (calm ? 0 : 1); }
-  view.follow(run, mix, real, calm);
+  // The eye rests with the picture: what it does while nothing is drawn, the hand would not see.
+  if (draw && resized) { view.resize(); resized = false; changed = true; }
+  if (wantsPicture()) view.follow(run, mix, real, calm);
   if (state === 'playing') { hud(real); sound.air(now / 1000, run.hero.air || run.status === 'down' ? 0 : Math.hypot(run.hero.vx, run.hero.vz), run.hero.z > 3, false); }
   if (draw || wantsPicture()) { pictureDt += dt; pictureReal += real; }
   if (!draw) return;
-  // Resize here so a skipped draw leaves the last picture on the canvas.
-  if (resized) view.resize();
   view.render(run, mix, pictureDt, pictureReal, calm);
   pictureDt = pictureReal = 0;
   changed = resized = false;
@@ -400,8 +400,14 @@ function contextLost() {
   ui.loading.hidden = false;
   ui.loading.classList.remove('progress');
   ui.loading.textContent = 'One moment.';
-  // Lost again right after a reload: another one would not help.
-  if (performance.now() < 10000 && performance.getEntriesByType('navigation')[0]?.type === 'reload') return loadingError();
+  // Lost again soon after our own reload: another one would not help. Without storage a reload of the page stands for ours.
+  const key = 'ruin-isle.context-lost', now = Date.now();
+  try {
+    if (now - Number(sessionStorage.getItem(key)) < 10000) return loadingError();
+    sessionStorage.setItem(key, String(now));
+  } catch {
+    if (performance.now() < 10000 && performance.getEntriesByType('navigation')[0]?.type === 'reload') return loadingError();
+  }
   setTimeout(() => location.reload(), 100);
 }
 
