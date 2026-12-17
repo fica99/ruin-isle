@@ -1,0 +1,28 @@
+VERDICT: sound with refinements
+
+1. **[must] Split startup assets and define the shore handoff.** `src/view/view.js:28–49` loads all three GLBs and takes the hero’s blade from `ruins.glb`. Those files total 2.83 MB. Adding the proposed 1.3 MB temple reaches 4.13 MB before JS or the poster, exceeding `contract.md:96`. Extract the shared blade, list temple dependencies explicitly, and defer meadow parsing, uploads, and warm-up to a measured transition. Early Skip can beat that work. Hold the transition until the meadow’s first frame is ready, with progress and Retry if loading fails.
+
+2. **[must] Let sim define what Continue restores.** `shell.md:9` saves on step changes. In `src/sim.js:105–131,137–150,170–184`, card picks happen within steps. Reloading there can lose a pick or reset solved mirrors. The current constructor also auto-deals cards (`src/sim.js:66–80`). Have sim emit a validated checkpoint at step entry and after committed rewards, with explicit encounter reset rules. Continue starts at the cove before any checkpoint and restores it afterward. Confirmed New Game clears meadow progress and replays the prologue as required by `docs/prologue.md:43–45`.
+
+3. **[must] Give interruption recovery one owner.** `stage.md:19` leaves reload to both stage and shell. View should report context loss, then shell should stop input and rendering and own one bounded recovery attempt. Use meadow checkpoints for recovery. An interrupted prologue restarts after ordinary close. Save at checkpoints because discard fires no callback. For lock-screen or call interruptions, reset the frame accumulator and held input, and let sound own resume. Replace “Press any key” with a tap or key prompt driven by actual audio lock state. [Page lifecycle](https://developer.chrome.com/docs/web-platform/page-lifecycle-api) · [WebKit activation](https://webkit.org/blog/13862/the-user-activation-api/) · [iOS audio interruption](https://developer.mozilla.org/en-US/docs/Web/API/BaseAudioContext/state)
+
+4. **[must] Route Skip and Settings through the existing input owner.** `src/input.js:20–30,126–150` captures keys globally, omits pad Y, and routes confirm alongside gameplay actions. `src/main.js:276–282` also traps Tab. Give input a cancellable one-second hold action that consumes its press and release. Preserve native keyboard behavior for labeled sliders and provide a normal Skip button in Pause. Scope gesture suppression to gameplay so Settings can scroll in landscape (`public/style.css:20–26,104`). [Touch-action behavior](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/touch-action)
+
+5. **[must] Keep shot implementation in view and specify its clock.** `shell.md:8,12` removes main’s shot callbacks and requires a loose cloak, but `src/view/hero.js:244–264` pins it to the shoulders and `contract.md:83–85` supplies no shell beat or elapsed time. Pass view a beat and elapsed foreground time. Use one authored cloak prop for foam, pickup, and wipe, then reveal the existing worn cape. Return `run.pace` to 1 before the fall. At .35, 600 ticks take 28.6 seconds versus the planned 10-second fall, followed by roughly 20 seconds on shore (`docs/prologue.md:32–36`).
+
+6. **[must] Separate display cadence from simulation time.** `stage.md:12–15` snaps game time and doubles the render divisor for fallback. That second rule yields 36 fps at 144 Hz and 40 at 240 Hz. Accumulate measured foreground time for fixed 60 Hz ticks, sample input every callback, and use independent integer render divisors nearest the targets. Explicitly handle 90 Hz, where the available steady rates are 90 and 45, and 30 Hz power-saving mode. [Animation frame timing](https://developer.mozilla.org/en-US/docs/Web/API/Window/requestAnimationFrame)
+
+7. **[must] Cap allocated pixels and bytes.** The current .8 scale still draws 5.31 MP at 4K (`src/view/view.js:16–20,63–69`). At 3.7 MP, four-sample RGBA16F plus its resolve texture costs 148 MB on the fallback path, before depth or bloom (`src/view/post.js:8–10`). Apply the pixel cap before allocating, use zero MSAA on low tiers, and budget peak bytes with both stages resident. [Three.js r187 resolve implementation](https://github.com/mrdoob/three.js/blob/r187/src/renderers/webgl/WebGLTextures.js#L2339-L2403)
+
+8. **[should] Measure the required jump from the actual approach.** At 5.5 m/s for 40 ticks, reach is 3.67 m at speed. With the existing acceleration ramp, it is about 3.44 m from rest, whose 75% limit is 2.58 m against the 2.6 m gap (`src/tuning.js:2`, `src/sim.js:284–286`, `contract.md:62`). Test the intended takeoff with real collision and no dash. Shorten the gap if it fails the margin.
+
+9. **[must] Test observable behavior and frame pacing.** `check.py:250–259,445–447` assumes the old ready screen and launches Chrome. `src/view/view.js:108–109,133–135` retains only 240 samples. Assert first movement, reload/Continue, interrupted holds, and actual canvas loss. Record every draw interval across the handoff. A steady 25 fps passes the 50 ms ceiling, so also gate missed cadence. Smoke-test native Mac Safari and leave real iPhone performance unverified as agreed (`scope-record.md:7`). [Playwright browser coverage](https://playwright.dev/docs/browsers)
+
+Contract changes:
+
+- Define stage dependencies, byte accounting, readiness, and the early-skip transition.
+- Define sim checkpoint contents and commit events, plus Continue and New Game semantics.
+- Assign recovery to shell, context reporting to view, and audio resume to sound.
+- Specify hold routing, stage beat inputs, and fall timing.
+- Specify independent simulation and render clocks, cadence fallbacks, and peak GPU memory limits.
+- Define the required jump margin under real collision and input.

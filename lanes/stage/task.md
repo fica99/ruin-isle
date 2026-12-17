@@ -1,0 +1,29 @@
+Lane brief
+- run: `prologue`: build the prologue of docs/prologue.md cleanly, cross-platform, with a steady frame rate (the scope record has the person's words)
+- lane: stage; slice: places drawn as stages, moods, steady frames, loading; useful alone for today's game. One PR because it reviews and reverts as one thing.
+- base: main at 46a8a14e0f68308ccc6aca63727eccb762fcab1d; PR target: main now; restacked onto game/levels-and-jump when the driver says so
+- start: now
+- design: `designs/stage.md` in the run folder, with its section "Refinements after validation", which wins; `contract.md` there wins over every design. Read both in full first, then the neighbours' designs. Copy them into your own .local/orchestrate/stage/ before you work.
+- owned paths: src/view/** (hero, foes and effects only as far as splitting needs), src/camera.js, build.mjs, serve.mjs, tools/bench.py, tools for splitting the GLB, public/*.glb, test/pace.test.js; in src/main.js start-up and the frame function
+- other lanes:
+  - sim: src/geometry.js, src/levels/**, src/sim.js, src/enemies.js, src/cards.js, src/tuning.js, src/input.js, src/world.js and src/puzzle.js (both move away), test/sim*.test.js and new rule tests, docs/architecture.md, BRIEF.md; small named places in src/view/**, src/camera.js, src/sound.js, src/main.js, public/** as the design says
+  - temple: tools/temple.py, tools/characters.py, public/temple.glb, public/hero.glb, src/view/stages/temple/**, poses and looks in src/view/hero.js, foes.js, effects.js, test/temple-look.test.js, the part `temple` of check.py, CREDITS.md
+  - sound: src/sound.js (moves away), src/sound/**, test/sound.test.js, the sound lines of src/main.js
+  - shell: src/app/**, src/main.js, src/input.js (hold action), public/index.html, public/style.css, the poster, src/view/stages/meadow/shore.js, check.py, docs/**, README.md, BRIEF.md, test/flow.test.js, test/save.test.js
+- done proof: the design's "Verification"; Live Test tier: full exercise: everything that draws changes. Readiness floor on the final head: npm ci, npm test, npm run build, check.py, no console errors, frames looked at on desktop and phone size.
+- new tests: 6: the 5 of the design plus persistent small misses / a 60-30-60 rate change in one. More only with the driver's word.
+- standing rules:
+  - The person chose: scope is the prologue and the menu; the meadow stays as it is apart from the jump. Speed is measured on this PC and on the Mac only. Never touch the iPhone, not even by devicectl. A real iPhone stays unproven: say so wherever speed is reported.
+  - The Mac is reached by `ssh -o BatchMode=yes mac-agent` (zsh; `export PATH=/opt/homebrew/bin:$PATH`; node, uv, Playwright with Chrome and WebKit are there). Work only inside ~/src/ruin-isle-bench/stage; send the tree with `git archive HEAD | ssh ... tar x`. Headless only: never open a window, never use the person's Safari or Chrome profile, change no setting. `bench.py` in the run folder is the baseline script; baseline numbers are in the scope record.
+  - Only free things: no paid service, no API keys. Foreign files only CC0 (fonts and code: OFL, MIT), each written into CREDITS.md. Nothing recognisable from Zelda or another game.
+  - Quality bar: the level of award-winning studios, one clear art direction, no template look. Look at the rendered frames yourself at real sizes and improve before you show. Load the skills that fit (threejs, game-development, blender, web-motion, impeccable, web-design-guidelines, testing-qa) and open their guides; project docs win over them. Check current official docs before relying on a browser or three.js behaviour.
+  - The repository is public: no names, machine paths, addresses or private data in files, commits, PR texts or comments.
+  - Code in the style that is there: plain modules, short comments that say why, no new framework or dependency without the driver's word. Docs in simple Russian, game text and PR texts in plain English.
+  - Work only through pull requests; never push to main; never merge. PRs stay drafts; the driver marks them ready.
+  - Commit messages end with: Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com> ; PR bodies end with: 🤖 Generated with [Claude Code](https://claude.com/claude-code)
+  - The person reads your closing recap: write it in very simple Russian, a few short sentences. Messages to the driver: full detail, English.
+  - CPU and GPU are shared: one browser run at a time per lane; before a speed capture check that no other bench runs (look for bench.py / check.py processes) and wait for it, bounded.
+- counterpart: skill `codex`, model `gpt-6.2-sol`, effort `high`, sandbox `workspace-write`, `--network` only when a step needs it (run npm ci yourself before a handoff; Codex cannot write .git or .agents). Departure decided by the driver: visual tuning (shader numbers, colours, placement, poses, Blender script numbers, CSS) may be done by the lane itself in a look-and-fix loop, because it needs eyes on the picture; code of substance goes through the counterpart.
+- review engines: `codex`, model `gpt-6.2-sol`, effort `high`
+- runtime: T3 Code; branch: game/steady-stages; start ref: 46a8a14e0f68308ccc6aca63727eccb762fcab1d
+- rules: read the orchestrate skill's SKILL.md, "Running a lane" and phases 3 to 5, before anything else; then .agents/project-workflow.md, README.md, docs/decisions.md and the code from your own worktree
