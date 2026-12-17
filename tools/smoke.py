@@ -3,6 +3,7 @@ import argparse
 from contextlib import suppress
 import json
 import math
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -127,10 +128,9 @@ def speed(page, url):
     assert result, 'speed test ended without a result'
     report = page.locator('#speed-report')
     assert report.is_visible(), 'speed result is hidden'
-    if result['valid']:
-        assert result['parts'] and result['verdict'] and math.isfinite(result['fps']), result
-    else:
-        assert result['error'] and result['error'] in report.inner_text(), result
+    # An invalid result proves only the error screen: the measurement must really run here.
+    assert result['valid'], result
+    assert result['parts'] and result['verdict'] and math.isfinite(result['fps']), result
     # Exercise the sound handler even though the report covers the pause menu.
     page.locator('#sound').evaluate('button => button.click()')
     assert page.evaluate('() => localStorage.length === 0 && sessionStorage.length === 0'), 'speed page wrote storage'
@@ -148,6 +148,9 @@ def lab():
         assert not reply.get('new_errors'), reply
         return reply
 
+    if (ROOT / '.local' / 'play' / 'session.json').exists() and not os.environ.get('CI'):
+        # Starting would end the play session someone is using here.
+        return 'SKIPPED: a play.py session is running in this checkout'
     run(['node', 'build.mjs', '--lab'], 90)
     started = False
     try:
@@ -164,15 +167,15 @@ def lab():
         assert play('errors')['errors'] == []
     finally:
         if started:
-            assert play('stop')['message'] == 'Stopped.'
+            # Stop quietly: a failed stop must not hide the first error.
+            subprocess.run([sys.executable, 'tools/play.py', 'stop'], cwd=ROOT, capture_output=True, timeout=30)
 
 
 def run_lab(out):
     try:
-        lab()
-        print('chromium-lab: OK', flush=True)
+        print(f'chromium-lab: {lab() or "OK"}', flush=True)
         return 0
-    except (AssertionError, OSError, ValueError, subprocess.SubprocessError) as error:
+    except Exception as error:  # noqa: BLE001 - any failure of the case is reported, with its log
         out.mkdir(parents=True, exist_ok=True)
         (out / 'chromium-lab.log').write_text(str(error) + '\n', encoding='utf-8')
         print(f'chromium-lab: {error}', file=sys.stderr, flush=True)

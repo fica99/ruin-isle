@@ -56,7 +56,7 @@ export function createRecorder(start, { rolling = false } = {}) {
     const first = pieces[0], { start } = first;
     const runs = pieces.flatMap(p => p.runs);
     const orders = runs.map(({ token, count }) => count === 1 ? token : `${count}*${token}`).join(' ');
-    return { v: 1, level: start.level, seed: start.seed, start: copy(start), calls: calls - first.calls, orders,
+    return { v: 2, level: start.level, seed: start.seed, start: copy(start), calls: calls - first.calls, orders,
       end: fingerprint(run, trail), checks: checks.map(([at, end]) => [at - first.calls, end]),
       ...(first.calls ? { trace: first.trail } : {}) };
   }
@@ -123,7 +123,7 @@ function collect(run, orders, calls, expected, trail) {
 }
 
 export function replay(recording) {
-  if (recording?.v !== 1) throw new Error('Unsupported recording version');
+  if (recording?.v !== 2) throw new Error('Unsupported recording version');
   const { start, level, seed, orders, calls, end, checks = [], trace = INITIAL } = recording;
   if (typeof orders !== 'string' || !Number.isSafeInteger(calls) || calls < 0 || !validHash(end) ||
     typeof level !== 'string' || !Object.hasOwn(LEVELS, level) || start?.level !== level || start.seed !== seed ||

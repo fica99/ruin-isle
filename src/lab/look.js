@@ -115,6 +115,7 @@ export function describe(run, { yaw = 0, state = 'playing', screen = {} } = {}) 
   const marks = run.marks.filter(m => !m.done).flatMap(m => {
     const tusker = m.kind === 'line' && run.enemies.find(e => e.id === m.enemyId && e.type === 'tusker' && e.state === 'strike');
     // The part behind the tusker has already passed.
+    if (tusker?.castHit) return [];               // a charge hits once
     if (tusker) return [{ ...m, x: tusker.x, z: tusker.z, length: Math.max(0, m.length - tusker.chargeTravel), charging: true }];
     return m.due >= tick ? [m] : [];
   }).sort((a, b) => a.due - b.due || a.id - b.id);

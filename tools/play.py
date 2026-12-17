@@ -95,6 +95,8 @@ def private_acl(path):
     # Other users lose access; the system and administrators keep theirs, so the folder can always be cleaned up.
     rights = ':(OI)(CI)F' if path.is_dir() else ':F'
     grants = [f'*{sid}{rights}' for sid in (match[0].decode(), 'S-1-5-18', 'S-1-5-32-544')]
+    # /reset first drops explicit grants to other accounts, which /grant:r would keep.
+    subprocess.run(['icacls', str(path), '/reset'], capture_output=True, creationflags=NO_WINDOW, timeout=10)
     result = subprocess.run(['icacls', str(path), '/inheritance:r', '/grant:r', *grants, '/remove', '*S-1-3-4'],
                             capture_output=True, text=True, creationflags=NO_WINDOW, timeout=10)
     if result.returncode:
@@ -105,9 +107,11 @@ def check_folder():
     try:
         info = OUT.lstat()
     except FileNotFoundError:
-        return
-    if stat.S_ISLNK(info.st_mode) or WIN and info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-        raise PlayError(f'{OUT} is a symlink or junction. Use a real directory.')
+        info = None
+    # A link anywhere below the checkout would carry the private files somewhere else.
+    for path, entry in ((OUT, info), (OUT.parent, OUT.parent.lstat() if OUT.parent.exists() else None)):
+        if entry and (stat.S_ISLNK(entry.st_mode) or WIN and entry.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise PlayError(f'{path} is a symlink or junction. Use a real directory.')
 
 
 def private_folder():
@@ -403,7 +407,7 @@ class Hands:
                     return box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
         return None
 
-    def press(self, key, ticks, accepted=None):
+    def press(self, key, ticks):
         name = key.lower()
         action = ALIASES.get(name, name)
         target = self.phone_menu(action) if self.touch else None
@@ -419,14 +423,7 @@ class Hands:
                 self.mode = 'simulated keyboard'
             self.keyboard({MENU.get(name, TAP.get(name, MOVE.get(name, key)))})
         try:
-            if accepted is not None:
-                self.page.evaluate('() => __lab.advance(1)')
-                if not accepted():
-                    return False
-                ticks -= 1
-            if ticks:
-                self.page.evaluate('n => __lab.advance(n)', ticks)
-            return True
+            self.page.evaluate('n => __lab.advance(n)', ticks)
         finally:
             self.clear()
 
@@ -490,25 +487,10 @@ class Session:
 
     def action_key(self, key, times, ticks=1):
         before = self.lab('state', 'state')
-        action = ALIASES.get(key.lower(), key.lower())
         for _ in range(times):
-            state = self.lab('state', 'state')
+            # A menu ignores input in its first 350 ms; wait that out in game time, then press once.
             self.lab('menuWait')
-            # Non-card menus signal acceptance by moving focus or changing screens.
-            retry = (state in ('ready', 'result') and action == 'confirm'
-                     or state == 'paused' and action in MENU)
-            focus = self.page.evaluate('() => document.activeElement?.id') if retry else None
-
-            def accepted():
-                return self.page.evaluate(
-                    '([state, focus]) => __game.state !== state || document.activeElement?.id !== focus',
-                    [state, focus])
-
-            for _ in range(60 if retry else 1):
-                if self.hands.press(key, ticks, accepted if retry else None):
-                    break
-            else:
-                raise PlayError(f'The {state} menu did not accept {key}.')
+            self.hands.press(key, ticks)
         after = self.lab('state', 'state')
         return f'{key}: {before} -> {after}.' if before != after else f'{key}: sent {times} press(es).'
 

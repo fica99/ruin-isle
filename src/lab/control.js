@@ -4,6 +4,7 @@ import { plan } from './orders.js';
 const FRAME = 1000 / 60;
 const LIMIT = 3600;
 const EVENT_LIMIT = 500;
+const MENU_GUARD = 350;
 const buttons = 'button, [role="button"], input[type="button"], input[type="submit"]';
 const clean = text => text?.replace(/\s+/g, ' ').trim() ?? '';
 const textOf = el => clean(el?.innerText || el?.textContent);
@@ -126,9 +127,9 @@ export function createLab(game) {
     events: (n = 50, since = 0) => log.slice(Math.max(0, log.length - Math.max(0, Number(n) || 0), since - eventId + log.length)),
     eventId: () => eventId,
     menuWait() {
-      // Card buttons also enforce the keyboard menu's delay on direct clicks.
-      if (game.state !== 'choosing') return;
-      for (let i = 0; i < 60 && !game.canPick(); i++) advance(1);
+      // main.js ignores menu input for 350 ms after a screen opens (onMenu, pick); one press must not be lost to it.
+      if (game.state === 'playing') return;
+      for (let i = 0; i < 60 && game.now() - game.opened <= MENU_GUARD; i++) advance(1);
     },
     live(on) {
       held = !on;

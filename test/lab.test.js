@@ -127,7 +127,7 @@ test('a recording replays tick for tick', () => {
     const changed = replay(saved);
     assert.equal(changed.same, false);
     assert.equal(changed.firstDifference, 600);
-    assert.throws(() => replay({ ...saved, v: 2 }), /version/);
+    assert.throws(() => replay({ ...saved, v: 1 }), /version/);
     assert.throws(() => replay({ ...saved, orders: 'no movement' }), /Malformed/);
   }
 });

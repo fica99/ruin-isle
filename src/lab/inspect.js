@@ -51,8 +51,8 @@ function escape(run, marks, cast) {
   const firstLow = Math.min(...marks.filter(mark => mark.low).map(mark => mark.due - tick));
   const approaches = [{ dash: 0, jump: 0 }];
   if (tuning.dash.distance > 0) {
-    const ready = Math.max(REACTION, hero.dashCooldown);
-    if (ready <= last) approaches.push({ dash: ready, jump: 0 });
+    // A dash is a short immunity: try it at several moments, not only the first one it is ready.
+    for (let at = Math.max(REACTION, hero.dashCooldown); at <= last; at += 4) approaches.push({ dash: at, jump: 0 });
   }
   if (firstLow < Infinity) approaches.push({ dash: 0, jump: Math.max(REACTION, firstLow - Math.floor(tuning.jump.air / 2)) });
   for (const { dash, jump } of approaches) for (const dir of jump ? [...directions, { x: 0, z: 0 }] : directions) {
@@ -190,7 +190,7 @@ export function createInspector(run) {
   const faults = [], seen = {};
   const reported = new Set(), casts = new Map(), hurtCasts = new Map(), busy = new Map(), breaches = new Map();
   let tick = run.tick, status = run.status, lastFirst = -Infinity;
-  let hitsTaken = run.stats.hitsTaken;
+  let hitsTaken = run.stats.hitsTaken, hearts = run.hero.hearts;
   let statesBefore = new Map(run.enemies.map(e => [e.id, e.state]));
   const count = name => { seen[name] = (seen[name] ?? 0) + 1; };
   const fault = (rule, enemy, text, key = text) => {
@@ -341,6 +341,12 @@ export function createInspector(run) {
       fault('hit', null, 'damage without a hurt event');
     }
     hitsTaken = run.stats.hitsTaken;
+    // A heart may go only by a hurt, or by a fall where the level says so (event `back`).
+    const lost = hearts - run.hero.hearts, paid = events.filter(e => e.type === 'hurt' || e.type === 'back').length;
+    if (lost > 0 && lost > paid && run.status !== 'down' && !events.some(e => e.type === 'retry')) {
+      fault('hit', null, 'a heart lost without a hurt or a fall');
+    }
+    hearts = run.hero.hearts;
     if (run.tick === tick && !events.length) return;
     tick = run.tick;
     const cleared = status === 'down' || run.status === 'down' ||
