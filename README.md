@@ -23,6 +23,7 @@ npm run serve
 | Где | Что внутри |
 |---|---|
 | [docs/plan.md](docs/plan.md) | План большой игры |
+| [docs/prologue.md](docs/prologue.md) | Идея пролога: первые минуты игры |
 | [docs/wishes.md](docs/wishes.md) | Что хочет улучшить автор |
 | [docs/decisions.md](docs/decisions.md) | Что уже решено |
 | [docs/known-issues.md](docs/known-issues.md) | Известные ошибки |
