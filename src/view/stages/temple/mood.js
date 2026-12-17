@@ -3,7 +3,7 @@ export const mood = {
   sun: [-.55, .42, .72],
   sunlight: [.17, .22, .38], skylight: [.050, .068, .12], bounce: [.030, .026, .045], side: [.30, .28, .55],
   sunBands: [-.02, .16, .38, .70], fillBand: [.78, .34, -.4, .8], sunMix: [.70, .30, .6],
-  rim: [2.6, -.45, .45, .6], rimShade: [.5, .25, 1.4, .55],
+  rim: [3.2, -.35, .55, .6], rimShade: [.5, .15, .8, .35],
   horizonAway: [.030, .042, .075], horizonSun: [.055, .07, .12], horizonCurve: [.25, 1, 2],
   middleAway: [.018, .030, .060], middleSun: [.032, .046, .085], skyTop: [.006, .010, .026], skyHeights: [0, .20, .12, .85],
   haloColor: [.5, .6, .9], halo: [5, .05, 40, .12],

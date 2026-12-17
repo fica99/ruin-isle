@@ -7,7 +7,8 @@ import { makeShaft } from '../../effects.js';
 import { air } from '../../mood.js';
 import { makeFires } from './fire.js';
 import { makeStorm } from './storm.js';
-import { layout } from './layout.js';
+import { GATES, layout } from './layout.js';
+import { byPiece, instances } from './place.js';
 import { camera } from './camera.js';
 import { mood } from './mood.js';
 
@@ -32,19 +33,6 @@ function picture(name, ticks, at, to, lens = 48) {
   return { run, at, to, lens };
 }
 
-const turn = new THREE.Euler(0, 0, 0, 'YXZ'), q = new THREE.Quaternion(), p = new THREE.Vector3(), size = new THREE.Vector3(), m = new THREE.Matrix4();
-function instances(geometry, material, list, shadows = true) {
-  const mesh = new THREE.InstancedMesh(geometry, material, list.length);
-  list.forEach((s, i) => {
-    turn.set(s.tilt, s.yaw, s.roll ?? 0);
-    mesh.setMatrixAt(i, m.compose(p.set(s.x, s.y, s.z), q.setFromEuler(turn), size.set(s.sx, s.sy, s.sz)));
-  });
-  mesh.castShadow = shadows;
-  mesh.receiveShadow = true;
-  mesh.computeBoundingSphere();
-  return mesh;
-}
-const byPiece = list => list.reduce((all, s) => ((all[s.piece] ??= []).push(s), all), {});
 
 // Each block of flight 2 drops from the tick its metre was lost: a function of story.lost alone, so a restored run looks the same.
 const CRUMBLE_HEAD = `attribute float aMetre; attribute float aSeed; uniform float uLost[${METRES}]; uniform float uTick;\n`;
@@ -62,9 +50,9 @@ export async function build(kit, { temple: file }, breathe) {
   const { renderer, stone, toon } = kit;
   const group = new THREE.Group(), parts = {};
   file.scene.traverse(o => { if (o.isMesh) parts[o.name] = o; });
-  const rock = stone({ tint: NIGHT, moss: .06, key: 'temple', after: WET });
+  const rock = stone({ tint: NIGHT, moss: 0, key: 'temple', after: WET });
   const lost = new Array(METRES).fill(1e9), uniforms = { uLost: { value: lost }, uTick: { value: 0 } };
-  const falling = stone({ tint: NIGHT, moss: .06, key: 'temple-crumble', after: WET, vertexHead: CRUMBLE_HEAD, vertex: CRUMBLE, uniforms });
+  const falling = stone({ tint: NIGHT, moss: 0, key: 'temple-crumble', after: WET, vertexHead: CRUMBLE_HEAD, vertex: CRUMBLE, uniforms });
 
   for (const name of PIECES) {
     const mesh = parts[name];
@@ -104,7 +92,16 @@ export async function build(kit, { temple: file }, breathe) {
     ...ISLAND.map(([x, z]) => ({ x, y: SEA + .15, z, size: 9, kind: 1 })),
     ...ISLAND.map(([x, z, y]) => ({ x, y: SEA + y + 8, z, size: 26, kind: 2, life: 0 }))
   ];
+  // The wall of smoke that shuts the door court once the Shadow is up.
+  const smokeAt = flames.length;
+  for (let i = 0; i < 4; i++) flames.push({ x: GATES.smoke.x + (i % 2) * .3, y: land.height(GATES.smoke.x, GATES.smoke.z) - .6, z: GATES.smoke.z - 2.7 + i * 1.8, size: 3.2, kind: 2, life: 0 });
   const fires = makeFires(flames), first = placed.braziers.length, island = ISLAND.length;
+  // The court gate: a carved slab that sinks into the floor when the fight is won.
+  const { court } = GATES, slab = new THREE.Mesh(parts.k_flag1.geometry, rock);
+  slab.scale.set(court.hx * 2, court.tall / .3, court.hz * 2);
+  slab.castShadow = slab.receiveShadow = true;
+  group.add(slab);
+  let sunk = 1, smoke = 0;
   group.add(fires.mesh);
   const beams = LIGHTS.map(([x, y, z, width, tall]) => {
     const beam = makeShaft(0xffb060, width, tall, .5);
@@ -150,6 +147,8 @@ export async function build(kit, { temple: file }, breathe) {
     ground: (x, z) => shown && land.hole(x, z, shown) ? null : land.height(x, z),
     reset(run) {
       shown = null;
+      sunk = run.gates.court === 'open' ? 1 : 0;
+      smoke = run.gates.smoke === 'shut' ? 1 : 0;
       readLost(run);
       for (let i = 0; i < island; i++) burn[i] = run.story?.fires?.[i] ?? 1;
       for (let i = 0; i < lights.length; i++) lights[i] = run.story?.lights?.[i] ?? 1;
@@ -159,6 +158,13 @@ export async function build(kit, { temple: file }, breathe) {
     event() {},
     update(run, frame) {
       readLost(run);
+      sunk = run.gates.court === 'open' ? Math.min(1, sunk + frame.real / 1.6) : 0;
+      slab.position.set(court.x, land.height(court.x, court.z) + court.tall * (1 - sunk * sunk) - .02, court.z);
+      slab.updateMatrix();
+      slab.updateMatrixWorld();
+      slab.visible = sunk < 1;
+      smoke = run.gates.smoke === 'shut' ? Math.min(1, smoke + frame.real / 1.2) : Math.max(0, smoke - frame.real);
+      for (let i = 0; i < 4; i++) fires.values[smokeAt + i] = smoke;
       uniforms.uTick.value = run.tick + (frame.mix ?? 1);
       const { story } = run, dt = frame.real, life = fires.values;
       // A dying fire sinks in a second and a half and leaves smoke for a few more.

@@ -8,7 +8,9 @@ export const FLIGHTS = [[-10, -46, 0, 13, 3.6], [-56, -92, 13, 26, 3.6], [-108, 
 // [x from, x to, z from, z to]: the parts paved with flagstones; their floor is the level's height
 export const FLOORS = [[-5.5, 5.5, -10, 10], [-4.6, 4.6, -56, -46], [-4.2, 4.2, -97, -92], [-4.2, 4.2, -108, -99.2],
   [-3.6, 3.6, -128, -124], [9, 41, -138.2, -131.8]];
-const STONE = 1.2;                                   // width of a step stone
+const STONE = 1.2;
+// The gates as the level has them (colliders of land.js), and how tall the court's slab stands when shut.
+export const GATES = { court: { x: 9.6, z: -135, hx: .4, hz: 3.6, tall: 2.6 }, smoke: { x: 39.6, z: -135, hx: .4, hz: 3.6 } };                                   // width of a step stone
 
 function random(seed) {
   let s = seed >>> 0;
