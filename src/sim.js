@@ -231,9 +231,10 @@ function moveVertical(run, events) {
   if (hero.state === 'held') return false;
   const level = levelOf(run), ground = level.height(hero.x, hero.z);
   const hole = level.hole(hero.x, hero.z, run);
-  const lost = hole && hero.y < ground - tuning.fall.depth;
+  // This deep the side of the stairs is in the way, also where the ground is firm.
+  const lost = run.status === 'play' && hero.y < ground - tuning.fall.depth;
   // A dash in the air keeps its height, until stairs rise to meet it or the edge is lost.
-  if (hero.state === 'dash' && hero.airDash && (hole ? !lost : hero.y > ground)) return false;
+  if (hero.state === 'dash' && hero.airDash && !lost && (hole || hero.y > ground)) return false;
   if (!hero.air && !hole && !hero.vy) {
     hero.y = ground;
     return false;
@@ -243,12 +244,13 @@ function moveVertical(run, events) {
   hero.vy -= gravity(tuning.jump) / DT;
   hero.air++;
   if (hero.state === 'fallen') return false;
-  if (!hole && hero.y <= ground + 1e-9) {
+  if (!hole && !lost && hero.y <= ground + 1e-9) {
     Object.assign(hero, { y: ground, vy: 0, air: 0, leap: false, airDash: false });
     events.push({ type: 'land', ...position(hero), hard: speed < -tuning.jump.hard });
     return true;
   }
-  if (hole && hero.y < ground - tuning.fall.depth && run.status === 'play') {
+  if (lost) {
+    if (!hole) Object.assign(hero, { x: hero.px, z: hero.pz });
     Object.assign(hero, { state: 'fallen', stateTick: 0 });
     events.push({ type: 'fell', ...position(hero) });
   }

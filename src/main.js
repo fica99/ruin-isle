@@ -346,7 +346,7 @@ function frame(now) {
   // Before the picture: a new size clears the canvas.
   if (playing) view.measure(passed, run.enemies.length > 0);
   view.render(run, mix, dt, real, false, calm);
-  if (playing) { hud(); label(); sound.air(now / 1000, run.hero.air ? 0 : Math.hypot(run.hero.vx, run.hero.vz), run.hero.z > 3, false); }
+  if (playing) { hud(); label(); sound.air(now / 1000, run.hero.air || run.status === 'down' ? 0 : Math.hypot(run.hero.vx, run.hero.vz), run.hero.z > 3, false); }
 }
 
 window.addEventListener('resize', () => view?.resize());

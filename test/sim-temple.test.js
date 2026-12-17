@@ -34,7 +34,7 @@ test('the stairs crumble behind a runner, wait for one who stands, and never tra
     for (const side of [-1, 0, 1]) {
       const z = SPOTS.terraceStart.z + side * (3.2 - radius - .001);
       const terrace = { x: 8, z };
-      ground.slide(terrace, 36, 0, radius, { court: 'open' });
+      ground.slide(terrace, 36, 0, radius, { court: 'open', smoke: 'open' });
       assert.equal(terrace.hit, false, `terrace side ${side}`);
       const threshold = { x: SPOTS.door.x + side * (2.5 - radius - .001), z: -148 };
       ground.slide(threshold, 0, -4, radius);
@@ -95,6 +95,10 @@ function shadowInput(run, careful) {
 test('a dash avoids the slam, a jump the sweep, standing still neither, and nothing avoids the last blow', () => {
   for (const defense of ['still', 'dash', 'jump']) {
     const run = newRun('shadow'), { hero } = run;
+    // Smoke shuts the way back to the terrace: the fight is fought here.
+    assert.equal(run.gates.smoke, 'shut');
+    until(run, () => run.tick === 120, r => walk(r, { x: 30, z: SPOTS.terraceStart.z }));
+    assert.ok(hero.x > 40 && hero.x < 41);
     const events = until(run, () => run.stepName === 'fall', () => {
       const mark = liveMark(run), enemy = run.enemies[0];
       if (enemy.move === 'last' && mark) {
@@ -203,6 +207,7 @@ test('a careful player and a clumsy one both reach the sea, beat by beat', () =>
     const { events, elapsed } = play(run, { careful, seed });
     assert.deepEqual(events.filter(e => e.type === 'step').map(e => e.name), Object.keys(windows).slice(1));
     assert.deepEqual(events.map(e => e.type).filter(type => storyEvents.includes(type)), storyEvents);
+    assert.deepEqual(events.filter(e => e.type === 'gate').map(e => [e.name, e.open]), [['court', true], ['smoke', false]]);
     const outs = events.filter(e => e.type === 'out');
     assert.deepEqual(outs.map(e => e.index), [0, 1, 2, 3]);
     assert.ok(events.indexOf(outs[3]) < events.findIndex(e => e.type === 'rise'));

@@ -48,6 +48,7 @@ function hole(x, z, run) {
 
 const colliders = [
   { name: 'court', gate: 'court', box: true, x: 9.6, z: terraceStart.z, hx: .4, hz: 3.6 },
+  { name: 'smoke', gate: 'smoke', box: true, x: 39.6, z: terraceStart.z, hx: .4, hz: 3.6 },
   { name: 'front', box: true, x: door.x, z: door.z - 1, hx: 12, hz: 1 }
 ];
 

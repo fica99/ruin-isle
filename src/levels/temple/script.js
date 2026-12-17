@@ -19,6 +19,7 @@ function spawnShades(run, wave, events) {
 function wakeShadow(run, events) {
   const shadow = addEnemy(run, 'shadow', SPOTS.shadow, 'wake', events, { leashed: true, home: doorCourt });
   shadow.move = 'slam';
+  gate(run, 'smoke', 'shut', events);
   events.push({ type: 'door', ...SPOTS.door }, { type: 'rise', ...position(shadow) });
 }
 
@@ -40,6 +41,7 @@ function setup(run, step, events) {
     lights: [1, 1, 1, 1], sword: 'burning', wave: 0, waveAt: null, tries: 0, from: null
   };
   gate(run, 'court', steps.indexOf(step) >= steps.indexOf('terrace') ? 'open' : 'shut', events);
+  gate(run, 'smoke', step === 'fall' ? 'shut' : 'open', events);
   if (step === 'fight') spawnShades(run, 1, events);
   if (step === 'shadow') wakeShadow(run, events);
   if (step === 'fall') beginFall(run);
@@ -48,7 +50,8 @@ function setup(run, step, events) {
 function crumbleStairs(run, events) {
   const { story, hero, tuning } = run, spec = tuning.temple.crumble;
   if (hero.z < spec.trigger) story.crumbling = true;
-  if (!story.crumbling || story.crumble <= STAIRS.lip || hero.z > story.crumble - spec.lead) return;
+  if (!story.crumbling || story.crumble <= STAIRS.lip || hero.z > story.crumble - spec.lead ||
+    ground.hole(hero.x, hero.z, run)) return;                // it waits for a jump to end: both sides must still be there
   story.slip += spec.speed / 60;
   if (story.slip < 1) return;
   story.slip--;
@@ -62,7 +65,7 @@ function keepNorth(run) {
   const { story, hero, tuning } = run;
   if (story.crumble === STAIRS.south || hero.safe.z <= story.crumble - 1) return;
   const z = story.crumble - tuning.temple.crumble.safe;
-  hero.safe = { x: 0, z: ground.hole(0, z, run) ? STAIRS.north - 1 : z };
+  hero.safe = { x: 0, z: ground.hole(0, z - tuning.fall.margin, run) ? STAIRS.north - 1 : z };
 }
 
 function shades(run, events) {

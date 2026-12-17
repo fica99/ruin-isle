@@ -126,6 +126,22 @@ test('the hole takes a walker and gives him back at the edge, a jumper crosses i
     assert.ok(!events.some(e => e.type === 'dash'));
   }
 
+  // Over a wide gap the moment of the dash decides; too low it meets the side of the far lip instead of climbing it.
+  const ends = new Set();
+  for (let moment = 1; moment < 60; moment++) {
+    const run = createRun({ level: 'temple' }), { hero } = run;
+    Object.assign(run.story, { crumble: -60 });
+    Object.assign(hero, { z: -55.8, y: temple.height(0, -55.8) });
+    const events = [];
+    for (let i = 0; i < 80 && !events.some(e => e.type === 'land' || e.type === 'fell'); i++) {
+      const { y } = hero;
+      events.push(...step(run, { z: -1, jump: i === 0, dash: i === moment }));
+      if (events.some(e => e.type === 'land')) assert.ok(hero.y - y <= TUNING.fall.depth, `lifted ${hero.y - y} at ${moment}`);
+    }
+    ends.add(events.at(-1).type);
+  }
+  assert.deepEqual(ends, new Set(['land', 'fell']));
+
   for (const [x, z] of [[0, -1], [0, 1], [1, 0]]) {
     const run = approach(lip + .3), start = run.hero.z;
     advance(run, dash.time, { x, z, dash: true });
