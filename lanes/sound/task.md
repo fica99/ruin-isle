@@ -1,7 +1,7 @@
 Lane brief
 - run: `prologue`: build the prologue of docs/prologue.md cleanly, cross-platform, with a steady frame rate (the scope record has the person's words)
 - lane: sound; slice: storm, fire, stone, music; useful alone through better wind and menu sounds. One PR because it reviews and reverts as one thing.
-- base: main at 46a8a14e0f68308ccc6aca63727eccb762fcab1d; PR target: game/steady-stages (named again in `go`)
+- base: main at 46a8a14e0f68308ccc6aca63727eccb762fcab1d; PR target: game/test-lab (named again in `go`)
 - start: wait for `go`
 - design: `designs/sound.md` in the run folder, with its section "Refinements after validation", which wins; `contract.md` there wins over every design. Read both in full first, then the neighbours' designs. Copy them into your own .local/orchestrate/sound/ before you work.
 - owned paths: src/sound.js (moves away), src/sound/**, test/sound.test.js, the sound lines of src/main.js
@@ -11,6 +11,7 @@ Lane brief
   - temple: tools/temple.py, tools/characters.py, public/temple.glb, public/hero.glb, src/view/stages/temple/**, poses and looks in src/view/hero.js, foes.js, effects.js, test/temple-look.test.js, the part `temple` of check.py, CREDITS.md
   - shell: src/app/**, src/main.js, src/input.js (hold action), public/index.html, public/style.css, the poster, src/view/stages/meadow/shore.js, check.py, docs/**, README.md, BRIEF.md, test/flow.test.js, test/save.test.js
 - done proof: the design's "Verification"; Live Test tier: boot smoke with sound on, Chrome here, Chrome and Playwright WebKit on the Mac. Readiness floor on the final head: npm ci, npm test, npm run build, check.py, no console errors, frames looked at on desktop and phone size.
+- test lab (added 17 Dec): the lane lab sits below you in the stack. Play and look through its tools/play.py, add your places, fights and lines to docs/testing.md; see contract.md, Amendments, and designs/lab.md.
 - new tests: 2 of the design plus 1 browser check (silent before a press, audible after). More only with the driver's word.
 - standing rules:
   - The person chose: scope is the prologue and the menu; the meadow stays as it is apart from the jump. Speed is measured on this PC and on the Mac only. Never touch the iPhone, not even by devicectl. A real iPhone stays unproven: say so wherever speed is reported.

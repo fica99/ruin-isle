@@ -1,0 +1,26 @@
+Lane brief
+- run: `prologue`: build the prologue of docs/prologue.md cleanly, cross-platform, with a steady frame rate (the scope record has the person's words)
+- lane: lab; slice: the test lab: bots and an inspector for the enemies, play.py for agents, frame rate on any device, checks on pull requests, docs. One PR because it reviews and reverts as one thing.
+- base: main at 46a8a14e0f68308ccc6aca63727eccb762fcab1d; PR target: game/steady-stages (named again in `go`)
+- start: wait for `go`
+- design: `designs/lab.md` in the run folder, with its section "Refinements after validation", which wins; `contract.md` there wins over every design. Read both in full first, then the neighbours' designs. Copy them into your own .local/orchestrate/lab/ before you work.
+- owned paths: src/lab/**, tools/play.py, tools/bench.py (from stage), tools/devices.json, tools/fights.mjs, test/fights.test.js, test/lab.test.js, docs/testing.md, AGENTS.md, .github/workflows/check.yml, package.json scripts, build.mjs (the lab entries), the Verification table of .agents/project-workflow.md, one hook in src/main.js
+- other lanes: sim (rules, levels), stage (drawing, pace, clock) are below you in the stack and may still be in review; temple, sound, shell build on top of you and extend your fights, places and coverage table. Ask the driver before touching their files.
+- done proof: the design's "Verification"; Live Test tier: full exercise of the tools, boot smoke of the game. Readiness floor on the final head: npm ci, npm test, npm run build, check.py, no console errors, frames looked at on desktop and phone size.
+- new tests: 5 as in the design, plus the CI smoke cases. More only with the driver's word.
+- standing rules:
+  - The person's words: "It is very important that there is tooling that tests all mechanics properly, tests the AI properly, so that agents can test, so that FPS can be measured on different devices ... for automatic testing and for manual testing with AI agents." (from Russian; the original is in the scope record, Amendment 1)
+  - The person chose: scope is the prologue and the menu; the meadow stays as it is apart from the jump. Speed is measured on this PC and on the Mac only. Never touch the iPhone, not even by devicectl. A real iPhone stays unproven: say so wherever speed is reported.
+  - The Mac is reached by `ssh -o BatchMode=yes mac-agent` (zsh; `export PATH=/opt/homebrew/bin:$PATH`; node, uv, Playwright with Chrome and WebKit are there). Work only inside ~/src/ruin-isle-bench/lab; send the tree with `git archive HEAD | ssh ... tar x`. Headless only: never open a window, never use the person's Safari or Chrome profile, change no setting. `bench.py` in the run folder is the baseline script; baseline numbers are in the scope record.
+  - Only free things: no paid service, no API keys. Foreign files only CC0 (fonts and code: OFL, MIT), each written into CREDITS.md. Nothing recognisable from Zelda or another game.
+  - Quality bar: the level of award-winning studios, one clear art direction, no template look. Look at the rendered frames yourself at real sizes and improve before you show. Load the skills that fit (threejs, game-development, blender, web-motion, impeccable, web-design-guidelines, testing-qa) and open their guides; project docs win over them. Check current official docs before relying on a browser or three.js behaviour.
+  - The repository is public: no names, machine paths, addresses or private data in files, commits, PR texts or comments.
+  - Code in the style that is there: plain modules, short comments that say why, no new framework or dependency without the driver's word. Docs in simple Russian, game text and PR texts in plain English.
+  - Work only through pull requests; never push to main; never merge. PRs stay drafts; the driver marks them ready.
+  - Commit messages end with: Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com> ; PR bodies end with: 🤖 Generated with [Claude Code](https://claude.com/claude-code)
+  - The person reads your closing recap: write it in very simple Russian, a few short sentences. Messages to the driver: full detail, English.
+  - CPU and GPU are shared: one browser run at a time per lane; before a speed capture check that no other bench runs (look for bench.py / check.py processes) and wait for it, bounded.
+- counterpart: skill `codex`, model `gpt-6.2-sol`, effort `high`, sandbox `workspace-write`, `--network` only when a step needs it (run npm ci yourself before a handoff; Codex cannot write .git or .agents). Departure decided by the driver: visual tuning (shader numbers, colours, placement, poses, Blender script numbers, CSS) may be done by the lane itself in a look-and-fix loop, because it needs eyes on the picture; code of substance goes through the counterpart.
+- review engines: `codex`, model `gpt-6.2-sol`, effort `high`
+- runtime: T3 Code; branch: game/test-lab; start ref: 46a8a14e0f68308ccc6aca63727eccb762fcab1d
+- rules: read the orchestrate skill's SKILL.md, "Running a lane" and phases 3 to 5, before anything else; then .agents/project-workflow.md, README.md, docs/decisions.md and the code from your own worktree
