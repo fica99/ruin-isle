@@ -1,3 +1,6 @@
+> **Починка начата и остановлена 17 декабря 2026.** В `main` лежит последняя проверенная версия, ошибки из этого списка в ней есть.
+> Недоделанная починка сохранена в ветке `game/repairs-wip`. Там падают 4 теста из 12, в браузере её не проверяли. Что сделано, а что нет, написано в `FINDINGS.md` той ветки.
+
 # Open review findings (reviewed head f9fbfd3). Native legs only; codex leg stopped before it answered.
 Status: "proved" = reproduced by the reviewer in node; "read" = from the code only; I have not re-verified them.
 
