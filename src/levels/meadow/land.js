@@ -68,7 +68,7 @@ function ramp(x, z) {
   }
   return { gap, y };
 }
-const cove = (x, z) => circle(x, z, -12.6, 106.9, 4);
+const cove = (x, z) => circle(x, z, -12.6, 106.3, 3.4);
 
 /** Below zero where you may stand. Distance to the edge, close to metric near it. */
 export function walk(x, z) {
@@ -83,16 +83,18 @@ export function walk(x, z) {
   );
 }
 
-/** Below zero on the raised land, above zero on the cliff, the beach and in the sea. */
-export function land(x, z) {
+function raised(x, z) {
   const wobble = (fbm(x * .11 + 3, z * .11) - .5) * 5;
   const front = meadow(x, z) - 2.4;
   const back = smin(circle(x, z, 0, -17, 19), circle(x, z, 0, -44, 9.5), 10);
   return smin(front, back, 10) - Math.max(0, wobble + .6);
 }
 
+/** Below zero on the raised land, above zero on the cliff, the beach and in the sea. */
+export const land = (x, z) => z < 90 ? raised(x, z) : Math.max(raised(x, z), 3.4 - ramp(x, z).gap);
+
 function wild(x, z) {
-  const d = land(x, z);
+  const d = raised(x, z);
   const far = smoothstep(8, 84, z);
   let top = FLOOR + far * 6.2;
   const rough = smoothstep(4, 18, z);
@@ -113,7 +115,7 @@ export function height(x, z) {
   const top = wild(x, z);
   if (z < 90 || z > 118) return top;
   // A flat shelf of sand that runs out under the sea, then the ramp with steep sides.
-  const beach = .75 - .2 * Math.max(0, z - 107.5) - .12 * noise(x * .5, z * .5);
+  const beach = .75 - .2 * Math.max(0, z - 107.5) ** 2 - .12 * noise(x * .5, z * .5);
   const sand = mix(beach, top, smoothstep(.2, 4.5, cove(x, z)));
   const { gap, y } = ramp(x, z);
   return mix(y, sand, smoothstep(1.6, 2.9, gap));

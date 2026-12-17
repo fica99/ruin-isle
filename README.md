@@ -26,6 +26,7 @@ npm run serve
 | [docs/prologue.md](docs/prologue.md) | Пролог: первые минуты игры |
 | [docs/wishes.md](docs/wishes.md) | Что хочет улучшить автор |
 | [docs/decisions.md](docs/decisions.md) | Что уже решено |
+| [docs/architecture.md](docs/architecture.md) | Как устроен код |
 | [docs/known-issues.md](docs/known-issues.md) | Известные ошибки |
 | [docs/history.md](docs/history.md) | Журнал: две прошлые пробы и эта |
 | [CREDITS.md](CREDITS.md) | Чужие файлы и их лицензии |
