@@ -1,7 +1,7 @@
 // Light and motion that belongs to no body: warnings on the ground, the beam, sparks, cut grass, dust, drifting seeds.
 import * as THREE from 'three';
 import { NOISE, shared, MEADOW } from './light.js';
-import { BEAM_Y } from './ruins.js';
+import { BEAM_Y } from './stages/meadow/ruins.js';
 import { FLOOR, PLACES, height } from '../levels/meadow/land.js';
 
 const rand = (a = 1, b) => b === undefined ? Math.random() * a : a + Math.random() * (b - a);

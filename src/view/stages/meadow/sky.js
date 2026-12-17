@@ -1,8 +1,8 @@
 // Painted clouds (drawn once into a texture), the sea with foam, and the far islands.
 import * as THREE from 'three';
-import { AIR, MEADOW, NOISE, shared, SUN, toon } from './light.js';
-import { fbm, smoothstep } from '../geometry.js';
-import { PLACES } from '../levels/meadow/land.js';
+import { AIR, MEADOW, NOISE, shared, SUN, toon } from '../../light.js';
+import { fbm, smoothstep } from '../../../geometry.js';
+import { PLACES } from '../../../levels/meadow/land.js';
 
 const CLOUDS = /* glsl */`
 varying vec2 vUv;

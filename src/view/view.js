@@ -2,9 +2,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { AREA, makeWorldTexture, shared, SUN, stone } from './light.js';
-import { makeSky } from './sky.js';
-import { makeFlowers, makeGrass, makeGround, makeTrees } from './grass.js';
-import { makeRuins } from './ruins.js';
+import { makeSky } from './stages/meadow/sky.js';
+import { makeFlowers, makeGrass, makeGround, makeTrees } from './stages/meadow/grass.js';
+import { makeRuins } from './stages/meadow/ruins.js';
 import { makeHero } from './hero.js';
 import { makeFoes } from './foes.js';
 import { makeEffects } from './effects.js';

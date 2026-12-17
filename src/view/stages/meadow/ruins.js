@@ -1,8 +1,8 @@
 // The stones that Blender built: where they stand, how doors, mirrors and chests move, and the light that runs through them.
 import * as THREE from 'three';
-import { clamp, smoothstep } from '../geometry.js';
-import { FLOOR, PLACES, COLLIDERS, height } from '../levels/meadow/land.js';
-import { stone, toon } from './light.js';
+import { clamp, smoothstep } from '../../../geometry.js';
+import { FLOOR, PLACES, COLLIDERS, height } from '../../../levels/meadow/land.js';
+import { stone, toon } from '../../light.js';
 
 const ease = (value, goal, rate, dt) => value + (goal - value) * (1 - Math.exp(-rate * dt));
 export const BEAM_Y = FLOOR + 1.15;

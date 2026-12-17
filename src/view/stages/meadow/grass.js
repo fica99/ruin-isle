@@ -1,7 +1,7 @@
 // The ground and everything that grows on it. Blades are real geometry: one shared patch, drawn once per visible 8 m square.
 import * as THREE from 'three';
-import { AIR, AREA, MEADOW, NOISE, PAINT, shared, SUN, toon } from './light.js';
-import { COLLIDERS, height, land, walk } from '../levels/meadow/land.js';
+import { AIR, AREA, MEADOW, NOISE, PAINT, shared, SUN, toon } from '../../light.js';
+import { COLLIDERS, height, land, walk } from '../../../levels/meadow/land.js';
 
 const CHUNK = 8, MOST = 13000;                              // blades in one square right under your feet
 const CUT = 4;                                            // cut marks per metre
