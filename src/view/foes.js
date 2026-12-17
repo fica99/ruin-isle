@@ -4,7 +4,6 @@ import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { stone, toon, shared } from './light.js';
 import { bonesOf, shape, soften } from './hero.js';
 import { smoothstep } from '../geometry.js';
-import { PLACES, FLOOR, height } from '../levels/meadow/land.js';
 
 const ease = (value, goal, rate, dt) => value + (goal - value) * (1 - Math.exp(-rate * dt));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -35,7 +34,7 @@ float spots = smoothstep(.62, .70, vnoise(vAt.xz * 5. + vAt.y * 3.)); diffuseCol
     after: /* glsl */`
 float edge = 1. - max(dot(n, v), 0.);
 outgoingLight += vec3(1.0, .34, .62) * pow(max(dot(-v, uSun), 0.) * .6 + .4, 2.) * pow(edge, 1.6) * .55;       // light comes through the jelly
-outgoingLight += vec3(1.5, 1.2, 1.1) * smoothstep(.965, .985, dot(n, normalize(uSun + v * .9)));
+outgoingLight += (uSunlight * vec3(1.5 / 1.42, 1.2 / 1.06, 1.1 / .68)) * smoothstep(.965, .985, dot(n, normalize(uSun + v * .9)));
 ` + burn,
     vertexHead: 'varying float vFoot;\n'
   });
@@ -217,7 +216,7 @@ function makeTusker(parts) {
   };
 }
 
-function makeWarden(parts) {
+export function makeWarden(parts) {
   const uniforms = life(), carve = { value: 0 }, core = { value: 0 };
   const skin = stone({ moss: 1, carve, head: burnHead, uniforms, after: burn, tint: 0x9c8a86 });
   const heart = toon({ key: 'core', color: 0xffa63a, head: 'uniform float uCore;\n', uniforms: { uCore: core }, after: 'float c = pow(max(dot(n, v), 0.), 1.4); outgoingLight = mix(vec3(.16, .09, .06), vec3(2.1, .98, .25) + vec3(1.4, 1.1, .6) * c, uCore);' });
@@ -287,45 +286,67 @@ function makeWarden(parts) {
   };
 }
 
-export function makeFoes(parts, raider, heroClips) {
-  raider.scene.traverse(o => { if (o.isMesh) { raider.map ??= o.material.map; soften(o.geometry); } });
-  const source = { scene: raider.scene, map: raider.map, clips: [...raider.animations, ...heroClips.filter(c => ['1H_Melee_Attack_Chop', 'Hit_A', 'Death_A'].includes(c.name))] };
-  const group = new THREE.Group(), live = new Map();
-  const make = { blob: makeBlob, raider: () => makeRaider(source, parts), tusker: () => makeTusker(parts), warden: () => makeWarden(parts) };
-  // The Warden is part of the ruin from the first minute: a seated figure before the far gate.
-  const statue = makeWarden(parts);
-  group.add(statue.group);
-  statue.group.position.set(PLACES.statue.x, FLOOR, PLACES.statue.z);
-  const asleep = { state: 'wake', stateTick: 0, stateTicks: 1e9, x: 0, z: 0, px: 0, pz: 0 };
-  const spare = { blob: [], raider: [], tusker: [], warden: [] };
+export async function makeFoes({ kinds, parts, files, clips, ground, depth = new THREE.MeshDepthMaterial() }, breathe) {
+  const group = new THREE.Group(), live = new Map(), spare = {};
+  let source;
+  if (kinds.raider) {
+    const raider = files.raider, geometries = new Set();
+    let map;
+    raider.scene.traverse(o => {
+      if (o.isMesh) { map ??= o.material.map; geometries.add(o.geometry); }
+    });
+    for (const geometry of geometries) await soften(geometry, breathe);
+    source = { scene: raider.scene, map, clips: [...raider.animations, ...clips.filter(c => ['1H_Melee_Attack_Chop', 'Hit_A', 'Death_A'].includes(c.name))] };
+  }
+  const meshes = { ...parts };
+  for (const file of Object.values(files)) file.scene.traverse(o => { if (o.isMesh) meshes[o.name] ??= o; });
+  const make = { blob: makeBlob, raider: () => makeRaider(source, meshes), tusker: () => makeTusker(meshes), warden: () => makeWarden(meshes) };
+  function makeBody(type) {
+    const f = make[type]();
+    f.type = type;
+    f.group.traverse(o => { if (o.isMesh && o.castShadow) o.customDepthMaterial ??= depth; });
+    group.add(f.group);
+    return f;
+  }
+  for (const [type, count] of Object.entries(kinds)) {
+    spare[type] = [];
+    for (let i = 0; i < count; i++) {
+      await breathe();
+      const f = makeBody(type);
+      f.group.visible = false;
+      spare[type].push(f);
+    }
+  }
+  const seen = new Set();
+  function park(id, f) {
+    f.group.visible = false;
+    spare[f.type].push(f);
+    live.delete(id);
+  }
   return {
     group, live,
-    /** Builds as many as a fight needs, so the first one to appear costs nothing. They stand in the scene until reset(). */
-    prepare() {
-      for (const [type, n] of Object.entries({ blob: 3, raider: 1, tusker: 1, warden: 1 })) for (let i = 0; i < n; i++) {
-        const f = make[type]();
-        f.type = type;
-        live.set(`${type}${i}`, f);
-        group.add(f.group);
-      }
-    },
-    reset() { for (const [id, f] of live) { group.remove(f.group); spare[f.type].push(f); live.delete(id); } },
+    reset() { for (const [id, f] of live) park(id, f); },
     update(run, mix, dt, real) {
-      const seen = new Set();
+      seen.clear();
+      for (const e of run.enemies) seen.add(e.id);
+      for (const [id, f] of live) if (!seen.has(id)) park(id, f);
       for (const e of run.enemies) {
-        seen.add(e.id);
         let f = live.get(e.id);
         if (!f) {
-          f = spare[e.type].pop() ?? make[e.type]();
-          f.type = e.type;
+          const pool = spare[e.type] ??= [];
+          f = pool.pop();
+          if (!f) {
+            console.warn(`Foe pool ran out of ${e.type}`);
+            f = makeBody(e.type);
+          }
+          f.group.visible = true;
           live.set(e.id, f);
-          group.add(f.group);
           f.yaw = Math.atan2(e.fx, e.fz);
         }
-        const x = lerp(e.px, e.x, mix), z = lerp(e.pz, e.z, mix), inCourt = z < 1;
+        const x = lerp(e.px, e.x, mix), z = lerp(e.pz, e.z, mix);
         const goal = Math.atan2(e.fx, e.fz), d = Math.atan2(Math.sin(goal - f.yaw), Math.cos(goal - f.yaw));
         f.yaw += d * (1 - Math.exp(-(e.type === 'warden' ? 7 : 13) * dt));
-        f.group.position.set(x, inCourt ? FLOOR : height(x, z), z);
+        f.group.position.set(x, ground(x, z) ?? f.group.position.y, z);
         f.group.rotation.y = f.yaw;
         f.x = x; f.z = z;
         f.update(e, dt, e.stateTick + mix);
@@ -334,10 +355,6 @@ export function makeFoes(parts, raider, heroClips) {
         const flash = e.flash < 4 ? (e.type === 'warden' ? .42 : .9) : 0;
         for (const m of f.materials) m.userData.uniforms.uFlash.value = ease(m.userData.uniforms.uFlash.value, flash, flash ? 60 : 20, real);
       }
-      for (const [id, f] of live) if (!seen.has(id)) { group.remove(f.group); spare[f.type].push(f); live.delete(id); }
-      const sits = !run.enemies.some(e => e.type === 'warden') && run.stepName !== 'end' && run.stepName !== 'warden';
-      statue.group.visible = sits;
-      if (sits) statue.update(asleep, dt, 0);
     }
   };
 }

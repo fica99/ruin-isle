@@ -2,6 +2,7 @@
 
 blender -b --factory-startup -P tools/ruins.py -- <out.glb>
 Places match src/levels/meadow/land.js.
+After packing, split the shared parts with tools/split.mjs: ruins.glb kit.glb h_blade r_blade r_mask.
 """
 import math
 import pathlib

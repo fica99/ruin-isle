@@ -1,7 +1,6 @@
 // The stones that Blender built: where they stand, how doors, mirrors and chests move, and the light that runs through them.
 import * as THREE from 'three';
-import { clamp, smoothstep } from '../../../geometry.js';
-import { FLOOR, PLACES, COLLIDERS, height } from '../../../levels/meadow/land.js';
+import { FLOOR, PLACES, COLLIDERS, height, clamp, smoothstep } from './land.js';
 import { stone, toon } from '../../light.js';
 
 const ease = (value, goal, rate, dt) => value + (goal - value) * (1 - Math.exp(-rate * dt));
@@ -27,13 +26,15 @@ export function makeRuins(parts) {
     group.add(holder);
     return holder;
   };
-  group.add(take('ruin', stone({ carve: glow.sign })), take('floor', stone({ carve: glow.court, moss: .22 })), take('rubble'));
+  const floor = take('floor', stone({ carve: glow.court, moss: .22 }));
+  floor.castShadow = false;
+  group.add(take('ruin', stone({ carve: glow.sign })), floor, take('rubble'));
   const pillars = [0, 1, 2, 3].map(i => {
-    const material = stone({ carve: glow.court });
+    const material = stone({ carve: glow.court, fade: true });
     const holder = held(`pillar${i}`, material);
     return { holder, material, x: holder.position.x, z: holder.position.z, fade: 1 };
   });
-  const doors = { front: held('door_front', stone({ carve: glow.front, moss: .6 })), court: held('door_court', stone({ carve: glow.gate, moss: .5 })), far: held('door_far', stone({ carve: glow.far, moss: .6 })) };
+  const doors = { front: held('door_front', stone({ carve: glow.front, moss: .6 })), court: held('door_court', stone({ carve: glow.gate, moss: .5, fade: true })), far: held('door_far', stone({ carve: glow.far, moss: .6 })) };
   const sink = { front: 4.75, court: 3.4, far: 5.7 }, shut = { front: 1, court: 0, far: 1 };
 
   // Source, mirrors, chests stand on the land as it is there.
@@ -100,6 +101,9 @@ outgoingLight = skyColor(normalize(bounce + vec3(0., .25, 0.))) * .85 + vec3(.10
   hill.scale.setScalar(1.12);
   group.add(hill);
 
+  const moving = new Set([crystal, doors.front, doors.court, doors.far, mirrors.A.head, mirrors.B.head, chests.small.hinge, chests.big.hinge, chests.big.base]);
+  group.updateMatrixWorld(true);
+  group.traverse(o => { if (!moving.has(o)) o.matrixAutoUpdate = false; });
   let veil = 1;
   return {
     group, crystal, mirrors, chests, hill, lamps, glow, pillars, doors,

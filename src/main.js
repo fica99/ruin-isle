@@ -157,7 +157,7 @@ function play(kind) {
   }
   if (kind === 'ending') {
     let lit = false;
-    const top = view.ruins.lampAt(0, rig.camera.position.clone());
+    const top = view.stage.lampAt(0, rig.camera.position.clone());
     scene = {
       kind, t: 0, long: 5, bars: true,
       frame: t => {
@@ -190,6 +190,7 @@ function titleShot() {
   rig.shot.to.set(5, 12.2, -60);
   rig.shot.lens = innerWidth < innerHeight ? 58 : 44;
   rig.shot.on = 1;
+  rig.shot.free = true;
 }
 
 // ---------------------------------------------------------------- run
@@ -229,7 +230,7 @@ function result() {
 
 function happen(events) {
   for (const e of events) {
-    if (e.type === 'swing') e.cut = e.z > 3 && view.grassAt(e.x + e.fx, e.z + e.fz) > .4;
+    if (e.type === 'swing') e.cut = e.z > 3 && view.stage.grassAt(e.x + e.fx, e.z + e.fz) > .4;
     view.event(e, run, motion.matches);
     sound.event(e);
     switch (e.type) {
@@ -336,6 +337,7 @@ function frame(now) {
   }
   if (scene && (playing || scene.kind !== 'opening')) {
     if (playing) scene.t += real;
+    rig.shot.free = true;
     scene.frame(scene.t);
     if (scene.t >= scene.long) endScene();
   }
@@ -356,6 +358,8 @@ help();
   const quality = /^[0-3]$/.test(params.get('quality') ?? '') ? Number(params.get('quality')) : null;
   run = createRun({ seed: fixedSeed ?? newSeed(), level, step: startStep, firstVisit: !visited });
   view = await createView(ui.world, rig, { quality });
+  await view.load('meadow');
+  view.show('meadow', run);
   await view.warm(run);
   sound.prepare();
   view.reset(run, false);

@@ -1,31 +1,37 @@
 // The ground and everything that grows on it. Blades are real geometry: one shared patch, drawn once per visible 8 m square.
 import * as THREE from 'three';
-import { AIR, AREA, MEADOW, NOISE, PAINT, shared, SUN, toon } from '../../light.js';
-import { COLLIDERS, height, land, walk } from '../../../levels/meadow/land.js';
+import { AIR, WORLD, NOISE, shared, world, toon } from '../../light.js';
+import { air } from '../../mood.js';
+import { AREA, STEP, MEADOW, COLLIDERS, height, land, walk } from './land.js';
 
 const CHUNK = 8, MOST = 13000;                              // blades in one square right under your feet
 const CUT = 4;                                            // cut marks per metre
-let seed = 1;
-const random = () => { seed = Math.imul(seed ^ seed >>> 15, seed | 1) + 0x6d2b79f5 | 0; return ((seed ^ seed >>> 14) >>> 0) / 4294967296; };
+export function makeRandom() {
+  let seed = 1;
+  return () => { seed = Math.imul(seed ^ seed >>> 15, seed | 1) + 0x6d2b79f5 | 0; return ((seed ^ seed >>> 14) >>> 0) / 4294967296; };
+}
 
-export function makeGround() {
-  const step = .5, nx = AREA.w / step, nz = AREA.d / step;
+export async function makeGround(heights, uCut, breathe) {
+  const step = STEP, nx = AREA.w / step, nz = AREA.d / step;
   const positions = [], index = [], row = nx + 1;
   for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
     const x = AREA.x0 + i * step, z = AREA.z0 + j * step;
-    positions.push(x, height(x, z), z);
+    positions.push(x, heights[j * row + i], z);
   }
-  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
-    const a = j * row + i;
-    if (Math.max(positions[a * 3 + 1], positions[(a + row + 1) * 3 + 1]) < -2.6) continue;    // deep sea floor is never seen
-    index.push(a, a + row, a + 1, a + 1, a + row, a + row + 1);
+  for (let j = 0; j < nz; j++) {
+    await breathe();
+    for (let i = 0; i < nx; i++) {
+      const a = j * row + i;
+      if (Math.max(positions[a * 3 + 1], positions[(a + row + 1) * 3 + 1]) < -2.6) continue;    // deep sea floor is never seen
+      index.push(a, a + row, a + 1, a + 1, a + row, a + row + 1);
+    }
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setIndex(index);
   geometry.computeVertexNormals();
   const ground = new THREE.Mesh(geometry, toon({
-    key: 'ground', head: MEADOW.includes('uTrim') ? '' : 'uniform sampler2D uCut;\n', uniforms: { uCut: shared.uCut },
+    key: 'ground', head: 'uniform sampler2D uCut;\n' + MEADOW, uniforms: { uCut },
     albedo: /* glsl */`
 vec4 w = world(vAt.xz);
 float far = length(cameraPosition - vAt), g1 = vnoise(vAt.xz * 1.9), g2 = vnoise(vAt.xz * 7.3), g3 = vnoise(vAt.xz * 23.);
@@ -58,7 +64,7 @@ ao = mix(1., .78, cover * (1. - trimmed) * (1. - smoothstep(10., 40., far)));
 }
 
 // ---------------------------------------------------------------- blades
-function patch() {
+async function patch(random, breathe) {
   const side = [], index = [];
   const rows = [0, .36, .70];                             // two quads and a tip
   for (const t of rows) side.push(-1, t, 0, 1, t, 0);
@@ -68,6 +74,7 @@ function patch() {
   // Blades stand in loose tufts; the order is random, so any first part of the list is an even, thinner field.
   const tufts = Array.from({ length: 620 }, () => [random() * CHUNK, random() * CHUNK, random() * 6.283, .7 + random() * .6]);
   for (let i = 0; i < MOST; i++) {
+    if (i % 256 === 0) await breathe();
     const t = tufts[Math.floor(random() * tufts.length)], loose = random() < .42;
     const a = random() * 6.283, r = Math.sqrt(random()) * .34;
     at.set([loose ? random() * CHUNK : (t[0] + Math.cos(a) * r + CHUNK) % CHUNK, loose ? random() * CHUNK : (t[1] + Math.sin(a) * r + CHUNK) % CHUNK,
@@ -87,7 +94,7 @@ attribute vec4 aAt; attribute vec2 aMore;
 uniform vec4 uPatch; uniform float uTime; uniform float uDensity; uniform vec4 uPush[6]; uniform sampler2D uCut; uniform vec4 uSwipe; uniform float uPixel;
 varying vec3 vColor; varying vec3 vAt; varying vec3 vNormalW; varying float vT; varying float vShine; varying float vDeep;
 uniform vec3 uSun;
-${NOISE}${MEADOW}
+${NOISE}${WORLD}${MEADOW}
 void main() {
   vec2 local = aAt.xy - 4.;
   local = uPatch.z * local.x * vec2(1., 0.) + uPatch.w * local.x * vec2(0., 1.) + uPatch.z * local.y * vec2(0., 1.) - uPatch.w * local.y * vec2(1., 0.);
@@ -145,6 +152,7 @@ uniform bool receiveShadow;
 #include <shadowmap_pars_fragment>
 varying vec3 vColor; varying vec3 vAt; varying vec3 vNormalW; varying float vT; varying float vShine; varying float vDeep;
 ${AIR}
+uniform vec3 uSkylight, uSunlight;
 void main() {
   float shade = 1.;
   #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
@@ -155,39 +163,42 @@ void main() {
   float nl = dot(n, uSun), through = pow(max(dot(-v, uSun), 0.), 2.5);
   float tip = vT * vT;
   vec3 c = vColor * mix(vDeep, 1.22, smoothstep(0., .85, vT));
-  vec3 fill = vec3(.36, .45, .62) * mix(.75, 1.15, vT);
-  vec3 sun = vec3(1.42, 1.06, .62);
+  vec3 fill = uSkylight * vec3(1., .45 / .435, .62 / .60) * mix(.75, 1.15, vT);
+  vec3 sun = uSunlight * vec3(1., 1., .62 / .68);
   float band = smoothstep(.0, .34, nl) * .74 + smoothstep(.42, .72, nl) * .30;
   vec3 light = fill + sun * shade * band * mix(.55, 1., vT);
   c *= light;
   // Sun shining through the upper blade, and silver backs where a gust lays the field over.
-  c += vColor * vec3(2.3, 1.75, .45) * through * shade * tip * 1.25;
-  c += vec3(.95, .78, .40) * vShine * smoothstep(.45, 1., vT) * (.10 + .16 * shade) * (.45 + .55 * through);
+  c += vColor * (uSunlight * vec3(2.3 / 1.42, 1.75 / 1.06, .45 / .68)) * through * shade * tip * 1.25;
+  c += (uSunlight * vec3(.95 / 1.42, .78 / 1.06, .40 / .68)) * vShine * smoothstep(.45, 1., vT) * (.10 + .16 * shade) * (.45 + .55 * through);
   gl_FragColor = vec4(air(c, vAt), 1.);
 }`;
 
-export function makeGrass() {
-  const group = new THREE.Group(), parts = patch(), chunks = [];
+export async function makeGrass(landscape, random, breathe) {
+  const group = new THREE.Group(), parts = await patch(random, breathe), chunks = [];
   const cut = new Uint8Array(AREA.w * CUT * AREA.d * CUT);
   const cutTexture = new THREE.DataTexture(cut, AREA.w * CUT, AREA.d * CUT, THREE.RedFormat);
   cutTexture.minFilter = cutTexture.magFilter = THREE.LinearFilter;
   cutTexture.needsUpdate = true;
-  shared.uCut.value = cutTexture;
+  const uCut = { value: cutTexture };
   const uniforms = {
     ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights),
-    uTime: shared.uTime, uSun: shared.uSun, uWorld: shared.uWorld, uCut: shared.uCut, uDensity: { value: 1 }, uPixel: { value: .001 },
+    ...air, ...world, uTime: shared.uTime, uCut, uDensity: { value: 1 }, uPixel: { value: .001 },
     uPush: { value: Array.from({ length: 6 }, () => new THREE.Vector4(0, 0, .01, 0)) }, uSwipe: { value: new THREE.Vector4(0, 0, 1, 0) }
   };
   const base = new THREE.ShaderMaterial({ vertexShader: BLADE_VERTEX, fragmentShader: BLADE_FRAGMENT, side: THREE.DoubleSide, lights: true, uniforms: { ...uniforms, uPatch: { value: new THREE.Vector4() } } });
   for (let cz = AREA.z0 + CHUNK / 2; cz < AREA.z0 + AREA.d; cz += CHUNK) for (let cx = AREA.x0 + CHUNK / 2; cx < AREA.x0 + AREA.w; cx += CHUNK) {
+    await breathe();
     let grows = false, low = 99, high = -99;
     for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) {
       const x = cx - 4 + i * 2, z = cz - 4 + j * 2;
       if (land(x, z) < .4 && !(walk(x, z) < -1 && z < 0)) grows = true;
-      const y = height(x, z);
+      const y = landscape.heights[(z - AREA.z0) / STEP * (AREA.w / STEP + 1) + (x - AREA.x0) / STEP];
       low = Math.min(low, y); high = Math.max(high, y);
     }
     if (!grows) continue;
+    const quarter = Math.floor(random() * 4) * Math.PI / 2;
+    if (!landscape.grows(cx - 4, cz - 4, CHUNK)) continue;
     const geometry = new THREE.InstancedBufferGeometry();
     geometry.setAttribute('position', parts.position);
     geometry.setAttribute('aAt', parts.at);
@@ -195,7 +206,7 @@ export function makeGrass() {
     geometry.setIndex(parts.index);
     geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, (low + high) / 2 + .4, cz), 6.4 + (high - low) / 2);
     const mesh = new THREE.Mesh(geometry, base);
-    const quarter = Math.floor(random() * 4) * Math.PI / 2, turn = new THREE.Vector4(cx, cz, Math.round(Math.cos(quarter)), Math.round(Math.sin(quarter)));
+    const turn = new THREE.Vector4(cx, cz, Math.round(Math.cos(quarter)), Math.round(Math.sin(quarter)));
     mesh.onBeforeRender = () => { base.uniforms.uPatch.value = turn; base.uniformsNeedUpdate = true; };
     mesh.receiveShadow = true;
     chunks.push({ mesh, x: cx, z: cz });
@@ -203,7 +214,7 @@ export function makeGrass() {
   }
   let changed = false;
   return {
-    group, uniforms,
+    group, uniforms, uCut,
     /** Cuts a sector; returns the spots that lost tall grass, for flying leaves. */
     cut(x, z, fx, fz, reach, half, grassAt) {
       const spots = [];
@@ -238,7 +249,7 @@ export function makeGrass() {
 }
 
 // ---------------------------------------------------------------- flowers: a few kinds in drifts
-export function makeFlowers(grassAt) {
+export async function makeFlowers(grassAt, uCut, random, breathe) {
   const group = new THREE.Group();
   const kinds = [
     { color: 0xf6ead2, heart: 0xe9a53a, n: 1500, scale: .72, bias: 0 },
@@ -266,9 +277,9 @@ export function makeFlowers(grassAt) {
   const matrix = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
   for (const kind of kinds) {
     const mesh = new THREE.InstancedMesh(geometry, toon({
-      key: 'flower', color: kind.color, side: THREE.DoubleSide, uniforms: { uHeart: { value: new THREE.Color(kind.heart) }, uCut: shared.uCut },
-      vertexHead: `attribute float tone; varying float vTone; uniform sampler2D uCut;\n${MEADOW}`,
-      head: '',
+      key: 'flower', color: kind.color, side: THREE.DoubleSide, uniforms: { uHeart: { value: new THREE.Color(kind.heart) }, uCut },
+      vertexHead: 'attribute float tone; varying float vTone; uniform sampler2D uCut;\n',
+      head: MEADOW,
       vertex: /* glsl */`
 vTone = tone;
 vec2 root = (modelMatrix * instanceMatrix * vec4(0., 0., 0., 1.)).xz;
@@ -277,13 +288,14 @@ transformed *= 1. - step(.4, texture2D(uCut, worldUv(root)).r);
 vec3 push_ = inverse(mat3(instanceMatrix)) * vec3(.86, 0., .51) * (.12 + blow * .75 + sin(uTime * 3. + root.x * 3.) * .06) * k * .8;
 transformed += push_; transformed.y -= length(push_) * .35;`,
       albedo: 'diffuseColor.rgb = vTone > 1.5 ? meadow(vAt.xz) * .9 : mix(diffuseColor.rgb, uHeart, clamp(vTone, 0., 1.)); n = normalize(n * .4 + vec3(0., 1., 0.));\n',
-      after: 'outgoingLight += diffuseColor.rgb * vec3(.9, .6, .3) * pow(max(dot(-v, uSun), 0.), 3.) * .6;'
+      after: 'outgoingLight += diffuseColor.rgb * (uSunlight * vec3(.9 / 1.42, .6 / 1.06, .3 / .68)) * pow(max(dot(-v, uSun), 0.), 3.) * .6;'
     }), kind.n);
     // The fragment side needs the varying too.
     const compile = mesh.material.onBeforeCompile;
     mesh.material.onBeforeCompile = shader => { compile(shader); shader.fragmentShader = 'varying float vTone; uniform vec3 uHeart;\n' + shader.fragmentShader; };
     let placed = 0, guard = 0;
     while (placed < kind.n && guard++ < 60) {
+      await breathe();
       const cx = -26 + random() * 52, cz = 6 + random() * 92, spread = 1.2 + random() * 3.2;
       const many = 10 + random() * 46;
       for (let i = 0; i < many && placed < kind.n; i++) {
@@ -305,7 +317,7 @@ transformed += push_; transformed.y -= length(push_) * .35;`,
 // ---------------------------------------------------------------- wind-bent trees
 const IVY = [[-6.6, 9.6, 3.2, 1.5, 1.0, .5], [-4.4, 7.4, 3.0, .9, 1.3, .4], [4.9, 5.6, 3.5, 1.2, 1.2, .45], [-12.6, 3.8, 2.7, 1.7, .9, .5], [12.6, 3.6, 2.7, 1.3, .9, .5], [-9.3, 2.0, 3.9, 1.0, .7, .8], [8.6, 2.0, 4.0, 1.2, .8, .8], [15.8, 1.9, 4.2, 1.3, .9, .9],
   [-13.2, 3.7, -19.5, .45, 1.1, 1.7], [13.2, 3.5, -21.5, .45, 1.1, 1.8], [-10.2, 3.6, -32.2, 1.3, 1.1, .8], [10.0, 3.7, -32.6, 1.3, 1.2, .8], [-4.9, 4.4, -3.2, .45, 1.1, 1.4]];
-export function makeTrees() {
+export async function makeTrees(random, breathe) {
   const group = new THREE.Group(), bark = [], leafAt = [], leafN = [], leafUv = [], leafS = [], leafI = [];
   const wood = { p: [], n: [], i: [] };
   const tube = (points, radii, sides) => {
@@ -344,6 +356,7 @@ export function makeTrees() {
     }
   };
   for (const c of COLLIDERS) {
+    await breathe();
     if (c.name !== 'tree') continue;
     const y = height(c.x, c.z) - .3, tall = 4.6 + random() * 1.9, lean = new THREE.Vector3(.86, 0, .51).multiplyScalar(1.3 + random() * 1.1);
     const trunk = [0, .22, .45, .68, .86, 1].map((t, i) => new THREE.Vector3(c.x + lean.x * t * t + Math.sin(i * 2.1 + c.x) * .16, y + tall * t, c.z + lean.z * t * t + Math.cos(i * 1.7 + c.z) * .16));
@@ -361,6 +374,7 @@ export function makeTrees() {
   // Ivy on the old walls, low bushes at their foot.
   const up = new THREE.Vector3(0, 1, 0);
   for (const [x, y, z, w, h, d] of IVY) {
+    await breathe();
     const c = new THREE.Vector3(x, y, z), many = Math.round(34 * w * h);
     cloud(c, w, h, d, many, c.clone().addScaledVector(up, -h));
     if (h > 1) for (let i = 0; i < 3; i++) cloud(new THREE.Vector3(x + (random() - .5) * w * 1.5, y - h * (1 + random() * .5), z), w * .28, h * .5, d, 16, c);
@@ -376,7 +390,7 @@ export function makeTrees() {
   leaves.setAttribute('uv', new THREE.Float32BufferAttribute(leafUv, 2));
   leaves.setAttribute('tone', new THREE.Float32BufferAttribute(leafS, 1));
   leaves.setIndex(leafI);
-  const spray = leafTexture();
+  const spray = leafTexture(random);
   const sway = /* glsl */`
 float blow = gust(transformed.xz, uTime);
 transformed += vec3(.86, 0., .51) * (blow * .22 + sin(uTime * 2.3 + transformed.x * 1.7 + transformed.y) * .035);
@@ -390,7 +404,7 @@ float low = floor(vTone), own = fract(vTone);
 diffuseColor.rgb = mix(vec3(.16, .27, .055), vec3(.42, .42, .07), own) * mix(1.12, .62, low * .5);
 diffuseColor.rgb *= .82 + .36 * texture2D(map, vMapUv).g;
 ao = mix(1., .55, low * .5);`,
-    after: 'outgoingLight += diffuseColor.rgb * vec3(1.9, 1.35, .45) * pow(max(dot(-v, uSun), 0.), 2.2) * .95 * getShadowMask();'
+    after: 'outgoingLight += diffuseColor.rgb * (uSunlight * vec3(1.9 / 1.42, 1.35 / 1.06, .45 / .68)) * pow(max(dot(-v, uSun), 0.), 2.2) * .95 * getShadowMask();'
   });
   const compile = material.onBeforeCompile;
   material.onBeforeCompile = shader => { compile(shader); shader.fragmentShader = 'varying float vTone;\n' + shader.fragmentShader; };
@@ -401,7 +415,7 @@ ao = mix(1., .55, low * .5);`,
 }
 
 // A spray of leaves drawn once on a canvas. Green holds the light, alpha the shape.
-function leafTexture() {
+function leafTexture(random) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 256;
   const g = canvas.getContext('2d');
