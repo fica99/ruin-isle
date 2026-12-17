@@ -2,11 +2,11 @@
 
 | lane | thread | branch | base | PR | state | waits for |
 |---|---|---|---|---|---|---|
-| sim | | game/levels-and-jump | 46a8a14 | | starting | nothing |
-| stage | | game/steady-stages | 46a8a14 | | starting | nothing |
-| temple | | game/temple-night | 46a8a14 | | starting | go: sim + stage |
-| sound | | game/score-and-storm | 46a8a14 | | starting | go: a free slot after sim |
-| shell | | game/first-launch | 46a8a14 | | starting | go: temple + sound |
+| sim | mcp:launch:5ed05525d04181e64d03f9e3de29ebf6a5c86547111ff0c1ca828ee12e376abd | game/levels-and-jump | 46a8a14 | | starting | nothing |
+| stage | mcp:launch:c2c9ae4bffbe2e54901799967bcda173b59d97f4e311823b6508e179a41b2389 | game/steady-stages | 46a8a14 | | starting | nothing |
+| temple | mcp:launch:4562f765f450a0d51007e2c334bcd22bb586ac82a133e7acf069483723a921ff | game/temple-night | 46a8a14 | | starting | go: sim + stage |
+| sound | mcp:launch:4629f705ca601520734d0c5048da985c37ae93b00ed96790ccb8742e544ce43c | game/score-and-storm | 46a8a14 | | starting | go: a free slot after sim |
+| shell | mcp:launch:5e4b419d0892df00ed7db47ef0037cf67f8e96e3a9c9347bbceb1920fbd2b59b | game/first-launch | 46a8a14 | | starting | go: temple + sound |
 
 Stack: main <- sim <- stage <- (temple, sound) <- shell. Driver thread 5a0a8522-5532-40df-8939-f043735e21b9.
 Design gate: 5 of 5 validated by codex gpt-6.2-sol/high, all "sound with refinements"; refinements folded into contract.md and the designs.
