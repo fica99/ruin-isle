@@ -12,7 +12,7 @@ const bearing = (x, z, yaw) => {
   const n = Math.round(Math.atan2(z * Math.sin(yaw) - x * Math.cos(yaw), x * Math.sin(yaw) + z * Math.cos(yaw)) / Math.PI * 6);
   return (n + 12) % 12 || 12;
 };
-const where = (a, b, yaw) => distance(a, b) < .05 ? 'here' : `${clock(bearing(b.x - a.x, b.z - a.z, yaw))}, ${gap(distance(a, b))}`;
+const where = (a, b, yaw) => distance(a, b) < .05 ? 'under you' : `${clock(bearing(b.x - a.x, b.z - a.z, yaw))}, ${gap(distance(a, b))}`;
 const behavior = {
   sleep: 'asleep', wake: 'waking', spawn: 'appearing', move: 'moving into range', tell: 'winding up',
   strike: 'attacking now', recover: 'recovering', flinch: 'staggered', tired: 'tired, open to attack', dizzy: 'dizzy after a crash'
@@ -39,6 +39,14 @@ function freeWay(run, yaw, h, far = 8) {
   return { dx, dz, length: limit, reason };
 }
 
+/** Seconds until a striking hero may walk again. */
+function lockOf({ hero, tuning, cards }) {
+  if (hero.state !== 'strike') return 0;
+  const [windup, active, recovery] = (cards.includes('quick') ? tuning.sword.quick : tuning.sword.times)[hero.strikeIndex];
+  // Recovery may already be walked out of.
+  return Math.max(0, windup + active - hero.stateTick) / 60;
+}
+
 function escape(run, mark, yaw, ways, marks) {
   if (mark.forced) return 'scripted; no dodge';
   if (mark.low) return 'jump over it';
@@ -54,8 +62,10 @@ function escape(run, mark, yaw, ways, marks) {
     }
   }
   if (!hour) return 'no clear walk within 8 m';
-  const late = best > (mark.due - run.tick) * tuning.hero.speed / 60;
-  return `walk ${gap(best)} toward ${clock(hour)}${late ? ' (too far to walk before impact)' : ''}`;
+  // A strike holds the hero until its end: the walk starts after that, and in seconds, since `do` counts seconds.
+  const locked = lockOf(run), walk = best / tuning.hero.speed + .1;
+  const late = locked + walk > (mark.due - run.tick) / 60;
+  return `${locked ? `locked ${locked.toFixed(2)} s, then ` : ''}walk ${gap(best)} (about ${walk.toFixed(1)} s) toward ${clock(hour)}${late ? ' (too late to walk: dash or take it)' : ''}`;
 }
 
 function storyText(run, yaw) {
@@ -97,7 +107,7 @@ export function describe(run, { yaw = 0, state = 'playing', screen = {} } = {}) 
   const title = `${run.level} / ${run.stepName} | ${time(tick)} game time (tick ${tick}) | ${state}${run.status === 'down' ? ', hero down' : ''}${screen.scene ? ', ' + screen.scene + ' scene' : ''}`;
   const hearts = levelOf(run).rules.hearts ? `${hero.hearts}/${hero.maxHearts} hearts, ` : '';
   const action = hero.state === 'move' ? 'free to move' : hero.state === 'strike' ? `striking (${hero.strikePhase})` : hero.state;
-  const heroLine = `Hero: ${hearts}${hero.air ? 'in the air' : 'on the ground'}, ${action}, facing ${clock(bearing(hero.fx, hero.fz, yaw))}. Dash ${hero.dashCooldown ? 'in ' + time(hero.dashCooldown) : 'ready'}.${hero.immune ? ' Immune for ' + time(hero.immune) + '.' : ''}`;
+  const heroLine = `Hero: ${hearts}${hero.air ? 'in the air' : 'on the ground'}, ${action}, body faces ${clock(bearing(hero.fx, hero.fz, yaw))} (forward walks to 12). Dash ${hero.dashCooldown ? 'in ' + time(hero.dashCooldown) : 'ready'}.${hero.immune ? ' Immune for ' + time(hero.immune) + '.' : ''}`;
   const goal = goalOf(run), lines = [title, heroLine, goal ? `Next: ${goal.name}, ${where(hero, goal, yaw)}. ${goal.do ?? ''}`.trimEnd() : 'Next: no active goal.'];
   if (pace !== 1) lines.push(`Slow time: ${Math.round(pace * 100)}% speed. Warning times below use game ticks.`);
   if (run.freeze) lines.push(`Hit stop: ${run.freeze} frames before game ticks resume.`);
@@ -108,9 +118,11 @@ export function describe(run, { yaw = 0, state = 'playing', screen = {} } = {}) 
     const warnings = marks.filter(m => m.enemyId === e.id).map(m => {
       const inside = touches(m, hero, run.tuning.hero.radius);
       const shape = m.kind === 'sector' ? 'fan' : m.kind;
-      return `${shape} at ${where(hero, m, yaw)} lands in ${time(m.due - tick)}: ${inside ? 'YOU ARE IN IT; ' + escape(run, m, yaw, ways, marks) : 'you are outside'}`;
+      const at = e.type === 'blob' ? 'where it lands' : 'at';
+      return `${shape} ${at} ${where(hero, m, yaw)} lands in ${time(m.due - tick)}: ${inside ? 'YOU ARE IN IT; ' + escape(run, m, yaw, ways, marks) : 'you are outside'}`;
     });
-    return `#${e.id} ${e.type}, ${where(hero, e, yaw)}, ${e.hp} HP, ${behavior[e.state] ?? e.state}${e.move || e.state === 'tell' ? ' (' + (moves[e.move ?? e.type] ?? e.move ?? e.type) + ')' : ''}${warnings.length ? ' - ' + warnings.join(' | ') : ''}`;
+    const reach = distance(hero, e) <= run.tuning.sword.reach + e.radius ? ', in sword reach' : '';
+    return `#${e.id} ${e.type}, ${where(hero, e, yaw)}${reach}, ${e.hp} HP, ${behavior[e.state] ?? e.state}${e.move || e.state === 'tell' ? ' (' + (moves[e.move ?? e.type] ?? e.move ?? e.type) + ')' : ''}${warnings.length ? ' - ' + warnings.join(' | ') : ''}`;
   });
   const paths = [...ways].map(([h, w]) => `${clock(h).replace(" o'clock", '')} ${gap(w.length)}${w.length < 8 ? ' to ' + w.reason : '+'}`);
   const story = storyText(run, yaw);

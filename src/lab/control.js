@@ -89,6 +89,10 @@ export function createLab(game) {
     count(ticks);
     if (!held || driving) throw new Error('Pause live play before running a bot.');
     const done = condition(until);
+    // A misspelt name would never stop the bot: say so at once.
+    if (until && at(snapshot(), until.trim().split(/\s*(?:<=|>=|!=|==|=|<|>)/)[0]) === undefined) {
+      throw new Error(`Unknown state path in "${until}". Try step, state, status, hero.hearts, enemies.0.hp or story.wave.`);
+    }
     const file = './bots.js';
     const { BOTS, newMemory } = await import(file).catch(() => { throw new Error('Bots are missing. Rebuild the lab with src/lab/bots.js.'); });
     if (!Object.hasOwn(BOTS, name)) throw new Error(`Unknown bot "${name}". Known bots: ${Object.keys(BOTS).join(', ')}.`);
