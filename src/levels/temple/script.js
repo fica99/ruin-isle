@@ -36,7 +36,7 @@ function setup(run, step, events) {
   run.story = {
     crumble: climbed ? STAIRS.lip : STAIRS.south, slip: 0, crumbling: climbed,
     lost: climbed ? Array.from({ length: STAIRS.south - STAIRS.lip }, (_, i) => -6000 + i) : [],
-    fires: SPOTS.fires.map(() => darkFires ? 0 : 1), fireTick: null, fireDue: darkFires ? SPOTS.fires.length : 0,
+    fires: SPOTS.fires.map(() => darkFires ? 0 : 1), fireTick: null, fireDue: 0,
     lights: [1, 1, 1, 1], sword: 'burning', wave: 0, waveAt: null, tries: 0, from: null
   };
   gate(run, 'court', steps.indexOf(step) >= steps.indexOf('terrace') ? 'open' : 'shut', events);
@@ -55,11 +55,14 @@ function crumbleStairs(run, events) {
   story.crumble--;
   story.lost.push(run.tick);
   events.push({ type: 'crumble', x: 0, z: story.crumble + .5 });
-  const { safe } = hero;
-  if (ground.hole(safe.x, safe.z, run) || Math.abs(safe.z - story.crumble) < 1) {
-    const z = story.crumble - spec.safe;
-    hero.safe = { x: 0, z: ground.hole(0, z, run) ? STAIRS.north - 1 : z };
-  }
+}
+
+/** A fall always brings the hero back north of the edge, also one who jumped over it to the south. */
+function keepNorth(run) {
+  const { story, hero, tuning } = run;
+  if (story.crumble === STAIRS.south || hero.safe.z <= story.crumble - 1) return;
+  const z = story.crumble - tuning.temple.crumble.safe;
+  hero.safe = { x: 0, z: ground.hole(0, z, run) ? STAIRS.north - 1 : z };
 }
 
 function shades(run, events) {
@@ -124,6 +127,7 @@ function fall(run, events) {
   if (tick <= spec.push) hero.y = from.y + spec.lift * lift;
   else if (tick <= spec.sea) hero.y = mix(top, SEA, ((tick - spec.push) / (spec.sea - spec.push)) ** 2);
   else hero.y = SEA - spec.sink * smoothstep(spec.sea, spec.ticks, tick);
+  hero.air++;
   hero.vx = (hero.x - hero.px) * 60;
   hero.vz = (hero.z - hero.pz) * 60;
   hero.vy = (hero.y - hero.py) * 60;
@@ -141,6 +145,7 @@ function fall(run, events) {
 
 function update(run, events) {
   if (run.stepName === 'climb' || run.stepName === 'fight') crumbleStairs(run, events);
+  keepNorth(run);
   if (run.stepName === 'climb' && distance(run.hero, fight) <= run.tuning.temple.fight.enter) {
     changeStep(run, 'fight', events);
     spawnShades(run, 1, events);
@@ -151,5 +156,7 @@ function update(run, events) {
 }
 
 export const temple = {
-  name: 'temple', steps, rules: { jump: true, hearts: false, fire: true, push: 1.1 }, ...ground, start, setup, update
+  name: 'temple', steps, rules: { jump: true, hearts: false, fire: true, push: 1.1 }, ...ground, start, setup, update,
+  // No card can be won here.
+  kept: ({ cards }) => cards.length ? null : {}
 };

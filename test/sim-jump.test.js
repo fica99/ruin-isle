@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { addEnemy } from '../src/enemies.js';
 import { LEVELS } from '../src/levels/index.js';
+import { STAIRS } from '../src/levels/temple/land.js';
 import { createRun, step } from '../src/sim.js';
 import { TUNING } from '../src/tuning.js';
 
@@ -52,6 +53,13 @@ test('a jump rises 1.25 m, lasts 40 ticks, carries 3.67 m at a run, and early an
   assert.ok(!step(run, { strike: true }).some(e => e.type === 'windup'));
   assert.ok(!advance(run, jump.air - 3).some(e => e.type === 'windup'));
   assert.deepEqual(step(run).map(e => e.type), ['land', 'windup']);
+
+  // Both pressed in the air: the jump goes first, as on the ground.
+  const both = flat();
+  step(both, { jump: true });
+  advance(both, jump.air - 5);
+  step(both, { jump: true, strike: true });
+  assert.deepEqual(advance(both, 4).map(e => e.type), ['land', 'jump']);
 });
 
 test('one dash in the air keeps the height and a second one waits for the ground', () => {
@@ -77,15 +85,18 @@ test('one dash in the air keeps the height and a second one waits for the ground
 });
 
 test('the hole takes a walker and gives him back at the edge, a jumper crosses it with reach to spare', () => {
-  const { temple } = LEVELS, lip = -97, far = -99.2;
+  const { temple } = LEVELS, { lip, north: far } = STAIRS;
   function approach(z) {
     const run = createRun({ level: 'temple' });
-    while (run.hero.z > z) step(run, { z: -1 });
+    for (let i = 0; run.hero.z > z; i++) {
+      assert.ok(i < 3000, `stuck at ${run.hero.z}`);
+      step(run, { z: -1 });
+    }
     return run;
   }
   function dropsAndReturns(run) {
     const hearts = run.hero.hearts, events = [];
-    while (events.length < 2 && run.hero.z > far) {
+    for (let i = 0; i < 200 && events.length < 2 && run.hero.z > far; i++) {
       events.push(...step(run, { z: -1 }).filter(e => e.type === 'fell' || e.type === 'back'));
     }
     assert.deepEqual(events.map(e => e.type), ['fell', 'back']);
@@ -103,6 +114,16 @@ test('the hole takes a walker and gives him back at the edge, a jumper crosses i
     assert.deepEqual(events.filter(e => ['jump', 'land', 'fell'].includes(e.type)).map(e => e.type), ['jump', 'land']);
     assert.ok(run.hero.z < far);
     if (rest) assert.ok(lip - far <= .65 * (before - run.hero.z));
+  }
+
+  // Who walked over the edge has the six ticks of grace for a jump, but no dash to save him.
+  for (const [late, saved] of [[2, true], [12, false]]) {
+    const run = approach(lip);
+    advance(run, late, { z: -1 });
+    const events = step(run, { z: -1, jump: true, dash: !saved }).concat(advance(run, 60, { z: -1 }));
+    assert.equal(events.some(e => e.type === 'jump'), saved);
+    assert.equal(events.some(e => e.type === 'fell'), !saved);
+    assert.ok(!events.some(e => e.type === 'dash'));
   }
 
   for (const [x, z] of [[0, -1], [0, 1], [1, 0]]) {

@@ -58,6 +58,16 @@ test('the stairs crumble behind a runner, wait for one who stands, and never tra
     assert.ok(!ground.hole(hero.x, hero.z, run));
   }
 
+  // Jump and dash carry farther down the stairs than up: whoever lands south of the gap gets back by falling.
+  const south = newRun('climb');
+  until(south, () => south.hero.z < -69, () => ({ z: -1 }));
+  until(south, () => south.hero.z > STAIRS.south, r => ({ z: 1,
+    jump: r.hero.z > r.story.crumble - .3, dash: r.hero.air > 20 }));
+  until(south, () => !south.hero.air, () => ({}));
+  assert.ok(south.hero.z > STAIRS.south);
+  until(south, e => has(e, 'back'), () => ({ z: -1 }));
+  assert.ok(south.hero.z < south.story.crumble && !ground.hole(south.hero.x, south.hero.z, south));
+
   const back = until(run, e => has(e, 'back'), () => ({ z: 1 }));
   assert.ok(has(back, 'fell'));
   assert.ok(hero.z < story.crumble && !ground.hole(hero.x, hero.z, run));

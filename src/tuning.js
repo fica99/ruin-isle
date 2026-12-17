@@ -7,7 +7,8 @@ export const TUNING = {
     reach: 2.2, advance: .3, aimRange: 2.8, aimAngle: 50
   },
   dash: { distance: 3.6, time: 12, cooldown: 54 },
-  jump: { apex: 1.25, air: 40, grace: 6, keep: 8, low: .35 },
+  jump: { apex: 1.25, air: 40, grace: 6, keep: 8, low: .35, hard: 9 },
+  fall: { depth: .35, ticks: 36, margin: .8, immune: 30 },
   blob: { hp: 20, radius: .35, speed: 2.7, range: 2.1, tell: 52, reach: .9, recover: 38 },
   raider: { hp: 40, radius: .45, speed: 3.5, range: 2.1, tell: 57, reach: 2, arc: 100, recover: 48 },
   shade: { hp: 160, radius: .45, speed: 3.5, range: 2.1, tell: 57, reach: 2, arc: 100, recover: 48, leash: 9.55 },

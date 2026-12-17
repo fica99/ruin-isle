@@ -23,6 +23,9 @@ export function noise(x, z) {
 }
 export const fbm = (x, z) => noise(x, z) * .55 + noise(x * 2.1 + 7, z * 2.1 - 3) * .29 + noise(x * 4.3 - 11, z * 4.3 + 5) * .16;
 
+/** Nothing moves farther than this between two looks at the walls. */
+export const STRIDE = .12;
+
 const solid = (c, gates) => !c.gate || !gates || gates[c.gate] !== 'open';
 
 /** Collision for one place. `walk` is below zero where you may stand, `colliders` are the solid things on it. */
@@ -68,7 +71,7 @@ export function makeGround({ walk, colliders }) {
 
   /** Moves a disc by (dx, dz) in small steps, sliding along what it meets. */
   function slide(p, dx, dz, radius, gates, extra) {
-    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / .12));
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / STRIDE));
     let hit = false;
     for (let i = 0; i < steps; i++) {
       p.x += dx / steps;

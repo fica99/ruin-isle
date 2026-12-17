@@ -105,7 +105,7 @@ test('a checkpoint survives JSON and restores its step; broken values are null',
     { ...grass, chests: null }, { ...grass, chests: { small: 'open', big: 'hidden' } },
     { ...warden, chests: { small: 'open', big: 'hidden' } },
     { ...warden, chests: { small: 'shut', big: 'gone' } },
-    { ...grass, get level() { throw new Error('broken'); } }
+    { v: 1, level: 'temple', seed: 1, step: 'climb', cards: ['heart'] }
   ];
   for (const value of broken) {
     assert.equal(readCheckpoint(value), null);

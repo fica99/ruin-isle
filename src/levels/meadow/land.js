@@ -57,16 +57,19 @@ export const COLLIDERS = [
 
 const meadow = (x, z) => smin(smin(circle(x, z, -9, 78, 18), circle(x, z, 1, 54, 24), 12), circle(x, z, 0, 21, 19.5), 12);
 
-/** The nearest point of the ramp: how far it is and how high the way is there. */
+/** How far the ramp is and how high the way is there. Near a bend both of its sides count, so there is no step. */
 function ramp(x, z) {
-  let gap = Infinity, y = 0;
+  let gap = Infinity, sum = 0, weight = 0;
   for (let i = 1; i < RAMP.length; i++) {
     const [ax, az, ay] = RAMP[i - 1], [bx, bz, by] = RAMP[i], dx = bx - ax, dz = bz - az;
     const t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), 0, 1);
     const far = Math.hypot(x - ax - dx * t, z - az - dz * t);
-    if (far < gap) { gap = far; y = mix(ay, by, t); }
+    const near = 1 / (.02 + far * far) ** 2;
+    gap = Math.min(gap, far);
+    sum += mix(ay, by, t) * near;
+    weight += near;
   }
-  return { gap, y };
+  return { gap, y: sum / weight };
 }
 const cove = (x, z) => circle(x, z, -12.6, 106.3, 3.4);
 

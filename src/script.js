@@ -20,9 +20,14 @@ export function heal(run, amount, events) {
   if (restored) events.push({ type: 'heal', amount: restored });
 }
 
+/** Presses that wait for their moment are forgotten when the game stops or the hero is moved. */
+export function dropPresses(run) {
+  run.buffer = { strike: false, dash: false, jump: 0 };
+}
+
 export function offer(run, events) {
   run.status = 'choosing';
   run.offer = deal(run.seed, run.cards);
-  run.buffer = { strike: false, dash: false, jump: 0 };
+  dropPresses(run);
   events.push({ type: 'offer' });
 }

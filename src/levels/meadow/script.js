@@ -10,7 +10,7 @@ const rosters = [['blob', 'blob', 'blob', 'raider'], ['blob', 'raider', 'tusker'
 const clock = keys => Object.fromEntries(keys.map(key => [key, 0]));
 
 function start(step, from) {
-  if (from === 'shore') return PLACES.shore;
+  if (step === 'grass' && from === 'shore') return PLACES.shore;
   return PLACES[step] ?? (step === 'grass' ? PLACES.start : PLACES.warden);
 }
 
@@ -66,9 +66,11 @@ function story(run, { firstVisit, checkpoint }) {
   };
 }
 
+// A chest counts as opened once its card is taken.
+const chestsOf = ({ length }) => ({ small: length ? 'open' : 'shut', big: length === 2 ? 'gone' : 'hidden' });
+
 function keep(run) {
-  const { length } = run.cards;
-  return { solved: run.story.solved, chests: { small: length ? 'open' : 'shut', big: length === 2 ? 'gone' : 'hidden' } };
+  return { solved: run.story.solved, chests: chestsOf(run.cards) };
 }
 
 function kept({ step, cards, solved, chests }) {
@@ -77,9 +79,8 @@ function kept({ step, cards, solved, chests }) {
   const min = reached(step, 'warden') ? 2 : reached(step, 'court') ? 1 : 0;
   const max = reached(step, 'court') ? 2 : step === 'puzzle' ? 1 : 0;
   if (length < min || length > max || !solved && length || step === 'grass' && solved) return null;
-  const { small, big } = chests;
-  if (small !== (length ? 'open' : 'shut') || big !== (length === 2 ? 'gone' : 'hidden')) return null;
-  return { solved, chests: { small, big } };
+  const { small, big } = chestsOf(cards);
+  return chests.small === small && chests.big === big ? { solved, chests: { small, big } } : null;
 }
 
 function gate(run, name, value, events) {

@@ -164,7 +164,7 @@ export function createInput({ surface, stick, strikeButton, dashButton, jumpButt
     onMenu(callback) { menu = callback; },
     onLost(callback) { lost = callback; },
     /** Off in menus. Turning it on forgets old presses, and a key that is still down must be let go first. */
-    arm(on) { armed = on; strike = dash = jump = false; turnX = turnY = 0; if (!on) dropMove(); },
+    arm(on) { armed = on; press = null; strike = dash = jump = false; turnX = turnY = 0; if (!on) dropMove(); },
     lock() {
       if (device !== 'keys' || locked() || !surface.requestPointerLock) return;
       try { surface.requestPointerLock()?.catch?.(() => {}); } catch { /* drag and Q, E still turn */ }

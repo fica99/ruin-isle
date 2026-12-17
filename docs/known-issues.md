@@ -15,9 +15,9 @@ Rules
 8. test-confirmed: a buffered dash never expires (may be intended). sim.js:198
 Camera and stone
 9. proved x2: the 2.4 m minimum distance lets the camera into the front wall, court ring, gate, antechamber side walls. camera.js:84-90
-10. read: towers, piers, buttresses reach .4 past their collider; fallen drum and rubble have none. world.js:34, ruins.py:58, 154
+10. read: towers, piers, buttresses reach .4 past their collider; fallen drum and rubble have none. src/levels/meadow/land.js, ruins.py:58, 154
 Input and menus
-11. read: skipping the Warden scene with Space or pad A also dashes. main.js:262
+11. FIXED: skipping the Warden scene with Space or pad A also dashed. A press now serves one thing.
 12. read: a held stick cycles the card focus every 150 ms. input.js
 13. read: Skip cannot be clicked while the mouse is locked (Space, Enter work). main.js:168
 14. read: wind plays on while paused or hidden. sound.js

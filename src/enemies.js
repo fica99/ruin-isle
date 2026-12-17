@@ -199,7 +199,7 @@ export function moveEnemies(run, events) {
     const spec = run.tuning[e.type];
     if (e.state === 'sleep' && distance(e, run.hero) < run.tuning.enemy.notice) state(e, 'move');
     if (['spawn', 'wake', 'recover', 'flinch', 'dizzy', 'tired'].includes(e.state) && e.stateTick >= e.stateTicks) {
-      if (e.state === 'wake' && e.type === 'warden') run.solids = run.solids.filter(solid => solid.name !== 'statue');
+      if (e.state === 'wake') run.solids = run.solids.filter(solid => solid.name !== 'statue');
       state(e, 'move');
     }
     if (e.state === 'strike' && e.impact === null) {
@@ -334,7 +334,7 @@ export function enemyImpacts(run, hurt, events) {
         moveEnemy(run, e, e.fx * length, e.fz * length);
         e.chargeTravel += length;
         run.lastImpact = run.tick;
-        if (!clearsLow && !e.castHit && touches(mark, hero, tuning.hero.radius) &&
+        if (!e.castHit && touches(mark, hero, tuning.hero.radius) &&
           chargeTouches(path, hero, length, e.radius, tuning.hero.radius) && clearRay(run, path, hero)) {
           e.castHit = hurt(e, path);
         }

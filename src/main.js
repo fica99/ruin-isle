@@ -2,7 +2,7 @@ import { createInput } from './input.js';
 import { createCamera } from './camera.js';
 import { createSound } from './sound.js';
 import { createView } from './view/view.js';
-import { DT, choose, createRun, step } from './sim.js';
+import { DT, choose, createRun, dropPresses, step } from './sim.js';
 import { CARDS } from './cards.js';
 import { LEVELS } from './levels/index.js';
 import { FLOOR, PLACES, height } from './levels/meadow/land.js';
@@ -215,6 +215,7 @@ function begin(first) {
 function pause() {
   if (state !== 'playing') return;
   input.clear();
+  dropPresses(run);
   setState('paused');
   announce('Paused.');
 }
@@ -320,7 +321,7 @@ function frame(now) {
   if (playing && !scene?.bars) rig.turn(turn.x, turn.y);
   let dt = playing || state === 'ready' || state === 'result' ? real : 0;
   if (playing && run.status !== 'won') {
-    pile = Math.min(pile + real, DT * 6);
+    pile = Math.min(pile + real * run.pace, DT * 6);
     while (pile >= DT && state === 'playing') {
       pile -= DT;
       const held = scene?.bars;
@@ -345,7 +346,7 @@ function frame(now) {
   // Before the picture: a new size clears the canvas.
   if (playing) view.measure(passed, run.enemies.length > 0);
   view.render(run, mix, dt, real, false, calm);
-  if (playing) { hud(); label(); sound.air(now / 1000, Math.hypot(run.hero.vx, run.hero.vz), run.hero.z > 3, false); }
+  if (playing) { hud(); label(); sound.air(now / 1000, run.hero.air ? 0 : Math.hypot(run.hero.vx, run.hero.vz), run.hero.z > 3, false); }
 }
 
 window.addEventListener('resize', () => view?.resize());

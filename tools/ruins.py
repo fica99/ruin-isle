@@ -1,7 +1,7 @@
 """Builds every stone thing on the island: ruin, gates, mirrors, chests, Warden, tusker, blades, temple.
 
 blender -b --factory-startup -P tools/ruins.py -- <out.glb>
-Places match src/world.js.
+Places match src/levels/meadow/land.js.
 """
 import math
 import pathlib

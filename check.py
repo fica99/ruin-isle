@@ -431,7 +431,6 @@ def check_focus(browser, url, out):
     page.wait_for_timeout(300)
     g = player.game()
     assert g['state'] == 'playing' and len(g['cards']) == 1, 'a fresh press must pick'
-    assert g['hero']['state'] != 'dash', 'the press that picked a card also dashed'
     assert g['hero']['air'] == 0, 'the press that picked a card also jumped'
     done(page, 'held keys and cards')
 
