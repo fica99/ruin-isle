@@ -3,7 +3,7 @@ REVIEW COMPLETE — 6 verified findings (1 high, 2 medium, 3 low)
 The prototype is playable, and no defect found stops a session. The main problem is the late boss change. `BRIEF.md` says the boss now beats anyone who circles without reading the marks. That holds only if the player never dashes.
 
 ## Scope
-- **Repository:** `fica99/ai-3d-game-course`, PR 2 (draft, base `main`).
+- **Repository:** `ficarolls/ai-3d-game-course`, PR 2 (draft, base `main`).
 - **Range:** `cdc4def72b82d4e09a842cda2a6539bf7435020d...395f8c6ed5bd4c71377fb94de883919b7ea54576`, 23 changed paths.
 - **Snapshot:** digest `bd28d234d0b2e784a6e14ffda5391721f8f7becf3e665c383bc028b8377154b4`.
 - **Recheck at the end:** same digest, same PR head, and worktree `1216-8d9d` clean.

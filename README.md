@@ -4,7 +4,7 @@
 
 ![Герой в красном плаще бежит по тропе к руинам](docs/history/3-ruin-isle/look-1-path.webp)
 
-**[Играть](https://fica99.github.io/ruin-isle/)** в браузере на компьютере или телефоне.
+**[Играть](https://ficarolls.github.io/ruin-isle/)** в браузере на компьютере или телефоне.
 
 Сейчас это проба: один кусок острова примерно на 2–3 минуты. Из неё вырастет большая игра.
 
@@ -34,4 +34,4 @@ npm run serve
 | `tools/` | Скрипты Blender, которые делают модели |
 | `test/`, `check.py` | Тесты правил и проверка в браузере |
 
-Курс, план продаж и две прошлые игры лежат в [ai-3d-game-course](https://github.com/fica99/ai-3d-game-course).
+Курс, план продаж и две прошлые игры лежат в [ai-3d-game-course](https://github.com/ficarolls/ai-3d-game-course).

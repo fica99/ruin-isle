@@ -5,7 +5,7 @@
 
 ## Scope, branches and PRs
 
-- Repo: `fica99/ruin-isle`; default base: `main`.
+- Repo: `ficarolls/ruin-isle`; default base: `main`.
 - Branch naming: `<area>/<slug>`, for example `game/pause-menu`.
 - PR creation: `gh pr create --base main`; titles are short and plain, in English.
 - PRs stay drafts until the checks below pass. Merging needs the user's word.
@@ -20,7 +20,7 @@
 | Speed | Frame time on this computer and on the user's Mac (Apple M1) |
 | Docs only | Read the result. Runtime smoke not applicable |
 
-Clean state: a fresh browser context. There is no sign-in. CI: `.github/workflows/pages.yml` runs the tests and the build on every game change in `main` and publishes `dist/` to https://fica99.github.io/ruin-isle/. The repository is public: no private data in files or commits.
+Clean state: a fresh browser context. There is no sign-in. CI: `.github/workflows/pages.yml` runs the tests and the build on every game change in `main` and publishes `dist/` to https://ficarolls.github.io/ruin-isle/. The repository is public: no private data in files or commits.
 
 ## Lanes and consent
 
