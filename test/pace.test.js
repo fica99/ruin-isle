@@ -111,6 +111,14 @@ test('one long hitch keeps scale and cadence and drops excess time', () => {
   assert.ok(pace.stats.missed > 100);
   assert.equal(pace.stats.longest, pace.stats.missed);
   assert.ok(pace.stats.p50 > 14 && pace.stats.p99 <= 21);
+
+  // WebKit hands out callbacks late and catches up: no picture is lost, so nothing may change.
+  const lagging = createPace();
+  let now = 0;
+  for (let i = 0; i < 1200; i++) lagging.tick(now += i % 10 < 5 ? [23, 22, 24, 21, 10][i % 5] : [8, 16, 17, 13, 12][i % 5]);
+  assert.equal(lagging.scale, 1);
+  assert.equal(lagging.rate, 60);
+  assert.ok(lagging.stats.missed < 4, String(lagging.stats.missed));
 });
 
 test('slow mode waits for sustained misses at the lowest scale', () => {

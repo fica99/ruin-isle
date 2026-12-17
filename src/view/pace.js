@@ -21,14 +21,14 @@ export function createPace({ sharp = null } = {}) {
   const steps = new Float64Array(32), distances = new Float32Array(240);
   const failures = new Uint8Array(101), blockedUntil = new Float64Array(101);
   let scale = fixed ?? 100, period = 1000 / 60, every = 1, slow = false;
-  let previous = null, lastDraw = null, phase = 0, debt = 0, since = 0, slots = 0;
+  let previous = null, lastDraw = null, debt = 0, since = 0, slots = 0;
   let clock = 0, calmSince = 0, raisedAt = -Infinity;
   let stepCount = 0, nextStep = 0, probe = 0, nextProbe = 0, probeWait = 10000;
-  let windowDrawn = 0, late = 0, smallWindows = 0, floorWindows = 0;
-  let drawn = 0, sampleCount = 0, missed = 0, missRun = 0, longest = 0;
+  let windowDrawn = 0, windowLag = 0, calmLag = 0, smallWindows = 0, floorWindows = 0;
+  let lag = 0, drawn = 0, sampleCount = 0, missed = 0, missRun = 0, longest = 0;
 
   function clearWindows() {
-    windowDrawn = late = smallWindows = floorWindows = 0;
+    windowDrawn = windowLag = calmLag = smallWindows = floorWindows = 0;
   }
 
   function drawEvery() {
@@ -46,7 +46,7 @@ export function createPace({ sharp = null } = {}) {
 
   function restart() {
     previous = null;
-    phase = debt = since = stepCount = nextStep = probe = 0;
+    debt = since = stepCount = nextStep = probe = 0;
     cadence();
   }
 
@@ -60,7 +60,7 @@ export function createPace({ sharp = null } = {}) {
     restart();
   }
 
-  function steady(n, minimum = 0) {
+  function steady(n, minimum = 0, maximum = Infinity) {
     if (stepCount < n) return 0;
     let sum = 0, weights = 0, lo = Infinity, hi = 0;
     for (let i = 1; i <= n; i++) {
@@ -72,13 +72,12 @@ export function createPace({ sharp = null } = {}) {
       hi = Math.max(hi, step);
     }
     const mean = sum / weights;
-    return lo >= minimum && hi - lo <= Math.max(9, mean * .22) ? mean : 0;
+    return lo >= minimum && hi <= maximum && hi - lo <= Math.max(9, mean * .22) ? mean : 0;
   }
 
   function setPeriod(step) {
     period = refreshPeriod(step);
-    phase = 0;
-    stepCount = 0;
+    debt = stepCount = 0;                                  // what the wrong rhythm owed is forgiven
     cadence();
   }
 
@@ -97,8 +96,10 @@ export function createPace({ sharp = null } = {}) {
     const estimate = steady(10);
     const drift = Math.max(period * .08, 5 / 10);
     const longer = estimate > period + drift && steady(10, period);
-    if ((estimate && estimate < period - drift) || (!drawing && longer)) {
-      setPeriod(estimate);
+    // A browser that catches up after a lag gives a few short steps too: believe a run of clearly short ones, or a long sample.
+    const shorter = steady(10, 0, period * .8) || (steady(32) < period * .9 && steady(32));
+    if (shorter || (!drawing && longer)) {
+      setPeriod(shorter || longer);
     } else if (drawing && clock >= nextProbe &&
         (longer || steady(4, period * 1.12) > period + Math.max(period * .25, 5 / 4))) {
       // Leave three complete callback intervals free of draw work.
@@ -127,10 +128,16 @@ export function createPace({ sharp = null } = {}) {
     clearWindows();
   }
 
-  function adjust(isLate) {
+  // Browsers deliver callbacks some milliseconds late and catch up later without losing a picture. So slots are
+  // counted over a window: time that passed against pictures drawn. One gap counts as one late frame, however long.
+  function adjust(gap) {
+    const slot = every * period, behind = Math.min(gap, slot + period) - slot;
     windowDrawn++;
-    if (isLate) {
-      late++;
+    windowLag += behind;
+    calmLag = Math.max(0, calmLag + behind);
+    const late = Math.round(windowLag / period);
+    if (calmLag > period * 1.5) {
+      calmLag = 0;
       calmSince = clock;
     }
     if (late >= 4 && scale > floor && fixed === null) {
@@ -138,9 +145,9 @@ export function createPace({ sharp = null } = {}) {
       return;
     }
     if (windowDrawn === 20) {
-      smallWindows = late === 3 ? smallWindows + 1 : 0;
+      smallWindows = late >= 2 ? smallWindows + 1 : 0;
       floorWindows = scale === floor && late >= 4 ? floorWindows + 1 : 0;
-      windowDrawn = late = 0;
+      windowDrawn = windowLag = 0;
       if (smallWindows === 3 && scale > floor && fixed === null) lower();
       if (floorWindows === 2 && !slow) {
         slow = true;
@@ -156,17 +163,15 @@ export function createPace({ sharp = null } = {}) {
   }
 
   function timeStep(step) {
-    // At high rates, let stamp jitter cross half a refresh before counting an extra slot.
-    const threshold = Math.max(period / 2, Math.min(5, period * .8));
-    const elapsed = phase + step;
-    const passed = elapsed <= period + threshold ? 1 : Math.max(2, Math.round(elapsed / period));
+    // One long step is a lost slot. A small lag is paid back below; only a whole lost slot of it is passed on at once.
+    const elapsed = debt + step, gap = step > period + Math.max(period * .6, Math.min(5, period * .8));
+    const passed = gap ? Math.max(2, Math.round(step / period)) : elapsed > period * 2.5 ? 2 : 1;
     slots += passed;
     const snapped = passed * period;
     if (step >= 100) {
-      phase = debt = 0;
+      debt = 0;
       return .1;
     }
-    phase = (phase + step - snapped) * .98;
     debt += step - snapped;
     const pay = Math.max(-snapped * .05, Math.min(snapped * .05, debt));
     const real = Math.min(100, snapped + pay);
@@ -195,11 +200,12 @@ export function createPace({ sharp = null } = {}) {
     drawn++;
     if (lastDraw !== null) {
       distances[sampleCount++ % distances.length] = now - lastDraw;
-      const lost = slots - every;
-      missed += lost;
+      const gap = now - lastDraw, lost = Math.max(0, Math.round(gap / period) - every);
+      lag = Math.max(0, lag + gap - every * period);
+      while (lag > period * 1.5) { lag -= period; missed++; }
       missRun = lost ? missRun + lost : 0;
       longest = Math.max(longest, missRun);
-      adjust(lost > 0);
+      adjust(gap);
     }
     lastDraw = now;
     slots = since = 0;
