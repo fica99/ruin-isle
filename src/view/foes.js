@@ -114,7 +114,8 @@ float edge = 1. - abs(dot(n,v));
 if (q.y < (smoke - .13) * uRising * .31 || smoke < uGone * .94 + smoothstep(.71, 1., edge) * .21) discard;
 `;
 const SHADE_LIGHT = `
-outgoingLight += vec3(.14, .17, .31) * pow(edge, 2.) * (.25 + smoke * .7);
+outgoingLight = (outgoingLight - glow) * .4 + glow;
+outgoingLight += vec3(.12, .09, .26) * pow(edge, 2.) * (.25 + smoke * .7);
 for (int i = 0; i < 3; ++i) {
   vec4 cut = uCuts[i];
   float h = q.y - cut.x;
@@ -371,7 +372,8 @@ if (vPart < .5) for (int i = 0; i < 4; ++i) {
   if (hole.w > .001 && gap < hole.w * .25) discard;
   glow += vec3(2.05, .48, .07) * hole.w * (1. - smoothstep(.012, .10, abs(gap - hole.w * .25)));
 }`,
-    after: 'outgoingLight += vec3(.13, .17, .31) * pow(edge, 1.95) * (.36 + smoke * .8);'
+    // Smoke takes little light: a dark shape against the stone, a cold violet edge, the embers as the brightest thing on it.
+    after: 'outgoingLight = (outgoingLight - glow) * .28 + glow + vec3(.11, .07, .24) * pow(edge, 2.2) * (.3 + smoke * .9);'
   });
   const mesh = new THREE.Mesh(shadowGeometry(), skin);
   mesh.frustumCulled = false;

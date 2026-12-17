@@ -1,0 +1,67 @@
+// Short shots, each a function of the run's beat and its ticks, so a restored or replayed run frames the same.
+// They lean the camera; until the last blow the player's own hand still steers the hero.
+import * as THREE from 'three';
+import { clamp, smoothstep } from '../../../geometry.js';
+import { SEA, SPOTS } from '../../../levels/temple/land.js';
+
+const TEMPLE = new THREE.Vector3(30, 44, -140);          // between the near towers and the dome, seen from the stairs
+const ISLAND = [[150, 70], [235, 10], [300, 115], [190, 175]];
+const swell = (t, a, b, c, d) => smoothstep(a, b, t) * (1 - smoothstep(c, d, t));
+const ease = (value, goal, rate, dt) => value + (goal - value) * (1 - Math.exp(-rate * dt));
+
+export function makeShots() {
+  const at = new THREE.Vector3(), to = new THREE.Vector3();
+  let on = 0;
+  /** Sets rig.shot from the run. `hero` is the drawn position of the hero. */
+  return function shot(run, rig, hero, real, calm) {
+    const { stepName: step, stepTick: t, story } = run, h = run.hero;
+    let want = 0, lens = 48;
+    if (step === 'climb' && run.tick < 200) {
+      // The first breath: low behind the hero, the stairs going up and the lit temple over them.
+      want = 1 - smoothstep(110, 200, run.tick);
+      at.set(hero.x + 1.4, hero.y + 1.5, hero.z + 6);
+      to.set(TEMPLE.x * .35, TEMPLE.y * .55 + hero.y * .45, TEMPLE.z * .5 + hero.z * .5);
+      lens = 44;
+    } else if (step === 'terrace' && story.fireTick !== null) {
+      // A fire dies: the eye turns to it for a moment, from over the hero's shoulder.
+      const since = run.tick - story.fireTick, index = Math.max(0, story.fires.lastIndexOf(0));
+      const [fx, fz] = ISLAND[index];
+      want = .6 * swell(since, 0, 30, 110, 170);
+      at.set(hero.x - 3.2, hero.y + 2.6, hero.z - 3.4);
+      to.set(fx, SEA + 14, fz);
+      lens = 40;
+    } else if (step === 'shadow') {
+      const shadow = run.enemies.find(e => e.type === 'shadow');
+      if (shadow?.state === 'wake') {
+        // It rises: low and back, the hood filling the top of the picture.
+        const k = clamp(shadow.stateTick / shadow.stateTicks, 0, 1);
+        want = .9 * swell(k, 0, .12, .85, 1);
+        at.set(hero.x + (hero.x - shadow.x) * .35, hero.y + 1.0, hero.z + (hero.z - shadow.z) * .35 + 1.5);
+        to.set(shadow.x, hero.y + 2 + 4.5 * smoothstep(.1, .8, k), shadow.z);
+        lens = 42;
+      } else if (shadow && shadow.move === 'last' && (shadow.state === 'tell' || shadow.state === 'strike')) {
+        // The last blow, slowly: from the side, both of them in the picture.
+        want = .85;
+        const sx = shadow.x - hero.x, sz = shadow.z - hero.z, d = Math.hypot(sx, sz) || 1;
+        at.set(hero.x - sz / d * 5 - sx / d * 2.5, hero.y + 1.6, hero.z + sx / d * 5 - sz / d * 2.5);
+        to.set((hero.x + shadow.x) / 2, hero.y + 2.6, (hero.z + shadow.z) / 2);
+        lens = 38;
+      }
+    } else if (step === 'fall') {
+      // Thrown over the edge: from the court's rim the eye follows him down, the temple dark behind.
+      const from = story.from ?? SPOTS.doorCourt;
+      want = 1;
+      at.set(from.x - 3, (from.y ?? 33.5) + 3.5 - smoothstep(60, 430, t) * 6, from.z - 5);
+      to.set(hero.x, Math.max(hero.y, SEA - 2) + 1, hero.z);
+      lens = 46 - 12 * smoothstep(80, 400, t);
+    }
+    on = calm ? (want > .3 ? Math.min(want, .85) : 0) : ease(on, want, 3.2, real);
+    rig.on = on;
+    if (on < .001) return;
+    rig.at.copy(at);
+    rig.to.copy(to);
+    rig.lens = lens;
+    rig.free = true;
+    if (h.y < SEA && step === 'fall') rig.at.y = Math.max(rig.at.y, SEA + .4);   // the eye stays over the water
+  };
+}

@@ -75,7 +75,7 @@ export function layout() {
       const z = z0 - length * (i + r()) / n, y = y0 + (y1 - y0) * (z0 - z) / length, size = 1.6 + r() * 1.8;
       rocks.push(stone(`k_rock${pick(3)}`, side * (half + 1.4 + size + r() * 1.5), y - size * .7 + r() * .6, z, size * (1 + r() * .6), size * (.6 + r() * .5), size * (1 + r() * .5), r() * 6.3));
       // The last flight stands free on its east side: the eye must see past it to the sea from the terrace.
-      if (!(last && side > 0)) rocks.push(stone(`k_rock${pick(3)}`, side * (half + 6 + size * 2 + r() * 4), y - 3 - r() * 3 + size, z, size * 2.2, size * 2, size * 2, r() * 6.3));
+      if (!(last && side > 0)) rocks.push(stone(`k_rock${pick(3)}`, side * (half + 6 + size * 2 + r() * 4), y - 4 - r() * 3 + size * (side > 0 ? .3 : .8), z, size * 2.2, size * (side > 0 ? 1.3 : 2), size * 2, r() * 6.3));
     }
   }
   // Cliffs from the high floors down into the sea, along every edge that has no wall.

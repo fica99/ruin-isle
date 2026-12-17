@@ -29,9 +29,11 @@ void main() {
     // Smoke: a dark column that leans away and thins as it rises.
     float n = fbm(vec2(vUv.x * 3. + seed * 7., vUv.y * 2.5 - uTime * .45));
     float body = smoothstep(.5, .15, abs(vUv.x - .5) * (1.3 - vUv.y * .5) + (n - .5) * .35) * smoothstep(0., .15, vUv.y) * smoothstep(1., .4, vUv.y);
-    float a = body * vLife * .55;
+    float a = body * vLife * .7;
     if (a < .02) discard;
-    gl_FragColor = vec4(vec3(.05, .05, .07) + vec3(.2, .25, .4) * uStorm * .3, a);
+    // Darker than the night behind it, warm at the foot while embers still glow there; premultiplied like the flames.
+    vec3 c = mix(vec3(.16, .05, .012) * vLife, vec3(.034, .038, .052), smoothstep(0., .35, vUv.y)) + vec3(.2, .25, .4) * uStorm * .25;
+    gl_FragColor = vec4(c * a, a);
     return;
   }
   float y = vUv.y, t = uTime * (1.9 + seed * .8);
@@ -61,7 +63,7 @@ export function makeFires(list) {
   geometry.setAttribute('aLife', life);
   const material = new THREE.ShaderMaterial({
     uniforms: { uTime: shared.uTime, uStorm: shared.uStorm }, vertexShader: VERTEX, fragmentShader: FRAGMENT,
-    transparent: true, depthWrite: false, premultipliedAlpha: true, blending: THREE.CustomBlending,
+    transparent: true, depthWrite: false, premultipliedAlpha: true, blending: THREE.CustomBlending, side: THREE.DoubleSide,
     blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor
   });
   const mesh = new THREE.InstancedMesh(geometry, material, list.length), m = new THREE.Matrix4();

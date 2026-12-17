@@ -7,8 +7,9 @@ import { makeShaft } from '../../effects.js';
 import { air } from '../../mood.js';
 import { makeFires } from './fire.js';
 import { makeStorm } from './storm.js';
+import { makeShots } from './shots.js';
 import { GATES, layout } from './layout.js';
-import { byPiece, instances } from './place.js';
+import { byPiece, instances, kitGeometry } from './place.js';
 import { camera } from './camera.js';
 import { mood } from './mood.js';
 
@@ -50,7 +51,10 @@ export async function build(kit, { temple: file }, breathe) {
   const { renderer, stone, toon } = kit;
   const group = new THREE.Group(), parts = {};
   file.scene.traverse(o => { if (o.isMesh) parts[o.name] = o; });
+  const shapes = {};
+  const shape = name => shapes[name] ??= kitGeometry(parts[name]);
   const rock = stone({ tint: NIGHT, moss: 0, key: 'temple', after: WET });
+  const cliff = stone({ tint: 0x6a7390, moss: 0, key: 'temple-rock', after: WET });
   const lost = new Array(METRES).fill(1e9), uniforms = { uLost: { value: lost }, uTick: { value: 0 } };
   const falling = stone({ tint: NIGHT, moss: 0, key: 'temple-crumble', after: WET, vertexHead: CRUMBLE_HEAD, vertex: CRUMBLE, uniforms });
 
@@ -62,11 +66,11 @@ export async function build(kit, { temple: file }, breathe) {
   }
   const placed = layout();
   for (const list of [placed.steps, placed.flags, placed.walls, placed.copes, placed.rocks, placed.braziers, placed.posts]) {
-    for (const [piece, stones] of Object.entries(byPiece(list))) group.add(instances(parts[piece].geometry, rock, stones, piece !== 'k_rock0' && list !== placed.flags));
+    for (const [piece, stones] of Object.entries(byPiece(list))) group.add(instances(shape(piece), list === placed.rocks ? cliff : rock, stones, piece !== 'k_rock0' && list !== placed.flags));
     await breathe();
   }
   for (const [piece, stones] of Object.entries(byPiece(placed.crumbling))) {
-    const geometry = parts[piece].geometry.clone();
+    const geometry = shape(piece).clone();
     geometry.setAttribute('aMetre', new THREE.InstancedBufferAttribute(new Float32Array(stones.map(s => s.metre)), 1));
     geometry.setAttribute('aSeed', new THREE.InstancedBufferAttribute(new Float32Array(stones.map((s, i) => (i * .618) % 1)), 1));
     const mesh = instances(geometry, falling, stones, false);
@@ -80,16 +84,20 @@ export async function build(kit, { temple: file }, breathe) {
   ISLAND.forEach(([x, z, y], i) => {
     for (let k = 0; k < 5; k++) {
       const a = k * 2.4 + i, r = 18 + k * 9;
-      far.push({ piece: `k_rock${(i + k) % 3}`, x: x + Math.cos(a) * r, y: SEA + y * (.4 + .12 * k) - 4, z: z + Math.sin(a) * r, sx: 30 + k * 6, sy: y * (.55 - k * .06), sz: 26 + k * 5, yaw: a, tilt: 0 });
+      far.push({ piece: `k_rock${(i + k) % 3}`, x: x + Math.cos(a) * r, y: SEA + y * (.4 + .12 * k) - 4, z: z + Math.sin(a) * r, sx: 30 + k * 6, sy: y * (.95 - k * .12), sz: 26 + k * 5, yaw: a, tilt: 0 });
     }
   });
-  for (const [piece, stones] of Object.entries(byPiece(far))) group.add(instances(parts[piece].geometry, rock, stones, false));
+  for (const [piece, stones] of Object.entries(byPiece(far))) group.add(instances(shape(piece), cliff, stones, false));
 
   // Fires: braziers, the island's four with their reflections, the smoke of each that dies.
   const flames = [
     ...placed.braziers.map(b => ({ x: b.x, y: b.y + 1.12, z: b.z, size: .9 })),
     ...ISLAND.map(([x, z, y]) => ({ x, y: SEA + y, z, size: 13 })),
-    ...ISLAND.map(([x, z]) => ({ x, y: SEA + .15, z, size: 9, kind: 1 })),
+    ...ISLAND.map(([x, z]) => {
+      // On open water between the island's shore and the terrace, where the eye is.
+      const d = Math.hypot(25 - x, -135 - z);
+      return { x: x + (25 - x) / d * 62, y: SEA + .15, z: z + (-135 - z) / d * 62, size: 13, kind: 1 };
+    }),
     ...ISLAND.map(([x, z, y]) => ({ x, y: SEA + y + 8, z, size: 26, kind: 2, life: 0 }))
   ];
   // The wall of smoke that shuts the door court once the Shadow is up.
@@ -97,7 +105,7 @@ export async function build(kit, { temple: file }, breathe) {
   for (let i = 0; i < 4; i++) flames.push({ x: GATES.smoke.x + (i % 2) * .3, y: land.height(GATES.smoke.x, GATES.smoke.z) - .6, z: GATES.smoke.z - 2.7 + i * 1.8, size: 3.2, kind: 2, life: 0 });
   const fires = makeFires(flames), first = placed.braziers.length, island = ISLAND.length;
   // The court gate: a carved slab that sinks into the floor when the fight is won.
-  const { court } = GATES, slab = new THREE.Mesh(parts.k_flag1.geometry, rock);
+  const { court } = GATES, slab = new THREE.Mesh(shape('k_flag1'), rock);
   slab.scale.set(court.hx * 2, court.tall / .3, court.hz * 2);
   slab.castShadow = slab.receiveShadow = true;
   group.add(slab);
@@ -143,7 +151,7 @@ export async function build(kit, { temple: file }, breathe) {
     picture('shadow', 120, [44, 37, -130], [52, 38, -146], 50)
   ];
   return {
-    name: 'temple', group, mood, camera, views, reach: 40,
+    name: 'temple', group, mood, camera, views, reach: 40, shot: makeShots(),
     ground: (x, z) => shown && land.hole(x, z, shown) ? null : land.height(x, z),
     reset(run) {
       shown = null;
@@ -154,7 +162,7 @@ export async function build(kit, { temple: file }, breathe) {
       for (let i = 0; i < lights.length; i++) lights[i] = run.story?.lights?.[i] ?? 1;
       coldShown = -1;
     },
-    dispose() { sky.dispose(); fires.dispose(); storm.dispose(); for (const mesh of group.children) if (mesh.isInstancedMesh && mesh.material === falling) mesh.geometry.dispose(); },
+    dispose() { sky.dispose(); fires.dispose(); storm.dispose(); for (const geometry of Object.values(shapes)) geometry.dispose(); for (const mesh of group.children) if (mesh.isInstancedMesh && mesh.material === falling) mesh.geometry.dispose(); },
     event() {},
     update(run, frame) {
       readLost(run);

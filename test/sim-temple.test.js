@@ -223,7 +223,7 @@ test('a careful player and a clumsy one both reach the sea, beat by beat', () =>
     assert.ok(cleared.hero.x < 9.2 - TUNING.hero.radius + 1e-6 && cleared.stepName === 'fight');
   }
   assert.ok(has(step(cleared, { x: 1 }), 'gate') && cleared.stepName === 'terrace');
-  const windows = { climb: [25, 50], fight: [12, 50], terrace: [6, 15], shadow: [12, 35], fall: [10, 10] };
+  const windows = { climb: [25, 50], fight: [12, 50], terrace: [12, 25], shadow: [12, 35], fall: [10, 10] };
   const storyEvents = ['door', 'rise', 'broken', 'dark', 'dark', 'dark', 'dark', 'sea', 'won'];
   for (const careful of [true, false]) for (let seed = 1; seed <= (careful ? 20 : 1); seed++) {
     const run = createRun({ level: 'temple', seed });

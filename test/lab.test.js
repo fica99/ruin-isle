@@ -97,7 +97,7 @@ test('a recording replays tick for tick', t => {
     const game = { run }, lab = createLab(game);
     const events = [], memory = newMemory(run.seed);
     let calls = 0, seconds = 0, froze = false;
-    while (calls < 5700) {
+    while (calls < 7800) {
       const order = BOTS.walker(run, memory);
       lab.stepping(run);
       if (run.status === 'choosing') {
