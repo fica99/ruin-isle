@@ -4,7 +4,7 @@ import { deal } from './cards.js';
 import { initialMirrors, trace } from './puzzle.js';
 import {
   addEnemy, body, clearRay, damage, distance, enemyImpacts, facing, facingToward,
-  flinch, hittable, moveEnemies, position, radians, rayDisc, separateBodies, touches
+  flinch, guarded, hittable, moveEnemies, position, radians, rayDisc, separateBodies, touches
 } from './enemies.js';
 
 export const DT = 1 / 60;
@@ -19,7 +19,7 @@ function heroAt(run) {
   return {
     ...place, px: place.x, pz: place.z, vx: 0, vz: 0, hearts: maxHearts, maxHearts, immune: 0,
     state: 'move', stateTick: 0, strikeIndex: 0, strikePhase: 'windup', dashCooldown: 0, ramp: 0,
-    touched: [], mirrorTurned: false, windSent: false, dashSafe: position(place)
+    touched: [], mirrorTurned: false, windSent: false
   };
 }
 
@@ -122,7 +122,7 @@ export function choose(run, index) {
     run.hero.maxHearts += run.tuning.cards.heart;
     heal(run, run.tuning.cards.heart, events);
   }
-  if (run.cards.length === 1) gate(run, 'court', 'open', events);
+  if (run.cards.length === 1) gate(run, 'court', 'opening', events);
   else {
     run.chests.big = 'gone';
     run.chestTick.big = 0;
@@ -136,6 +136,7 @@ function progress(run, events) {
   const { hero, tuning } = run, stage = tuning.stage;
   if (run.stepName === 'grass' && hero.z < PLACES.puzzleLine) changeStep(run, 'puzzle', events);
   if (run.gates.front === 'opening' && run.gateTick.front >= stage.gate) gate(run, 'front', 'open', events);
+  if (run.gates.court === 'opening' && run.gateTick.court >= stage.gate) gate(run, 'court', 'open', events);
   if (run.stepName === 'puzzle') {
     if (run.gates.front === 'open' && run.chests.small === 'shut' && distance(hero, PLACES.chest) <= stage.chestReach) {
       openChest(run, 'small', PLACES.chest, events);
@@ -251,11 +252,11 @@ function moveHero(run, input, events) {
   const x = (input.x ?? 0) / scale, z = (input.z ?? 0) / scale;
   let firstActive = false, next = 0;
   if (hero.state === 'dash' && hero.stateTick >= tuning.dash.time) {
-    if (run.enemies.some(e => body(e) && distance(hero, e) < tuning.hero.radius + e.radius - 1e-8)) {
-      Object.assign(hero, hero.dashSafe);
-    }
-    Object.assign(hero, { state: 'move', stateTick: 0 });
+    // Never ends inside a body: it carries on a little until you are through.
+    const inside = run.enemies.some(e => body(e) && distance(hero, e) < tuning.hero.radius + e.radius - 1e-8);
+    if (!inside || hero.dashBlocked || hero.stateTick >= tuning.dash.time + tuning.dash.carry) Object.assign(hero, { state: 'move', stateTick: 0 });
   }
+  if (hero.state === 'bounce' && hero.stateTick >= tuning.sword.bounce) Object.assign(hero, { state: 'move', stateTick: 0 });
   if (hero.state === 'strike') {
     const times = run.cards.includes('quick') ? tuning.sword.quick : tuning.sword.times;
     const [windup, active, recovery] = times[hero.strikeIndex];
@@ -270,8 +271,7 @@ function moveHero(run, input, events) {
   const recovering = hero.state === 'strike' && hero.strikePhase === 'recovery';
   if (buffer.dash && !hero.dashCooldown && (hero.state === 'move' || recovering)) {
     if (size) Object.assign(hero, { fx: x / Math.min(1, size), fz: z / Math.min(1, size) });
-    Object.assign(hero, { state: 'dash', stateTick: 0, dashCooldown: tuning.dash.cooldown, ramp: 0,
-      dashSafe: position(hero), dashBlocked: false });
+    Object.assign(hero, { state: 'dash', stateTick: 0, dashCooldown: tuning.dash.cooldown, ramp: 0, dashBlocked: false });
     buffer.dash = buffer.strike = false;
     events.push({ type: 'dash', ...position(hero), ...facing(hero) });
   } else if (hero.state === 'move' && buffer.strike) startStrike(run, next, events);
@@ -315,10 +315,13 @@ function swordContact(run, firstActive, events) {
     run.stats.strikes++;
   }
   turnMirror(run, shape, events);
+  let bounced = false;
   for (const e of run.enemies) {
     if (!hittable(e) || hero.touched.includes(e.id) || !touches(shape, e, e.radius) || !clearRay(run, shape, e)) continue;
     hero.touched.push(e.id);
-    const hit = { type: 'hit', id: e.id, enemyType: e.type, ...position(e), index, ...facing(hero) };
+    const stopped = guarded(run, e);
+    bounced ||= stopped;
+    const hit = { type: 'hit', guarded: stopped, id: e.id, enemyType: e.type, ...position(e), index, ...facing(hero) };
     events.push(hit);
     hit.damage = damage(run, e, tuning.sword.damage[index], events);
     hit.killed = !e.hp;
@@ -341,14 +344,17 @@ function swordContact(run, firstActive, events) {
       events.push({ type: 'wind', ...origin });
     }
   }
+  if (bounced) {
+    // The blade springs back from a guard: for a moment you can neither step, strike nor dash.
+    Object.assign(hero, { state: 'bounce', stateTick: 0, ramp: 0 });
+    run.buffer = { strike: false, dash: false };
+    events.push({ type: 'bounce', ...position(hero), ...facing(hero) });
+  }
 }
 
 function cardContacts(run, events) {
   const { hero, tuning } = run, spec = tuning.cards;
   if (hero.state === 'dash') {
-    if (run.enemies.every(e => !body(e) || distance(hero, e) >= e.radius + tuning.hero.radius)) {
-      hero.dashSafe = position(hero);
-    }
     if (run.cards.includes('storm') && Math.hypot(hero.x - hero.px, hero.z - hero.pz) > 1e-8) {
       const start = { x: hero.px, z: hero.pz };
       for (const e of run.enemies) {
@@ -397,7 +403,7 @@ function cardContacts(run, events) {
 
 function hurt(run, e, mark, events) {
   const { hero, tuning } = run;
-  if (hero.immune || hero.state === 'dash' || run.status !== 'play') return false;
+  if (hero.immune || hero.state === 'dash' && hero.stateTick < tuning.dash.time || run.status !== 'play') return false;
   const push = facingToward({ ...mark, ...facing(e) }, hero);
   hero.hearts--;
   hero.immune = tuning.hero.immune;
@@ -427,6 +433,8 @@ export function step(run, input = {}) {
   run.tick++;
   run.stats.ticks++;
   if (run.status === 'down') {
+    for (const p of [run.hero, ...run.enemies]) Object.assign(p, { px: p.x, pz: p.z });
+    Object.assign(run.hero, { vx: 0, vz: 0 });
     run.hero.stateTick++;
     if (++run.downTick >= run.tuning.stage.retry) {
       run.status = 'play';

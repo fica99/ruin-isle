@@ -53,7 +53,7 @@ export function addEnemy(run, type, point, initial, events) {
   const e = {
     id: run.nextId++, type, ...position(point), px: point.x, pz: point.z, fx: 0, fz: 1,
     radius, hp, maxHp: hp, home: position(point), burn: 0, burnAt: 0, stormAt: 0,
-    flash: 1000, flinchAt: 0, protectedTell: false, request: null, impact: null, avoidUntil: 0
+    flash: 1000, circleUntil: 0, openUntil: -1, flinchAt: 0, protectedTell: false, request: null, impact: null, avoidUntil: 0
   };
   state(e, initial, initial === 'wake' ? run.tuning.warden.wake : initial === 'spawn' ? run.tuning.enemy.spawn : 0);
   if (type === 'warden') Object.assign(e, { move: 'slam', moveIndex: 0 });
@@ -67,8 +67,11 @@ function release(run, e) {
   run.marks = run.marks.filter(mark => mark.enemyId !== e.id);
 }
 
+/** Blobs are always soft. Everyone else can be hurt properly only after an attack, while open, and a moment longer: a strike begun in time still counts. */
+export const guarded = (run, e) => e.type !== 'blob' && run.tick > e.openUntil;
+
 export function damage(run, e, amount, events) {
-  const damage = amount * (e.state === 'tired' ? run.tuning.warden.vulnerable : 1);
+  const damage = amount * (e.state === 'tired' ? run.tuning.warden.vulnerable : guarded(run, e) ? run.tuning.sword.guarded : 1);
   e.hp = Math.max(0, e.hp - damage);
   e.flash = 0;
   if (!e.hp) {
@@ -81,14 +84,14 @@ export function damage(run, e, amount, events) {
 }
 
 export function flinch(run, e, fx, fz, events) {
-  if ((e.type !== 'blob' && e.type !== 'raider') || run.tick < e.flinchAt ||
+  if ((e.type !== 'blob' && e.type !== 'raider') || guarded(run, e) || run.tick < e.flinchAt ||
     e.state === 'tell' && e.protectedTell) return;
   const { flinch, flinchGap, push } = run.tuning.enemy;
   if (e.state === 'tell') e.protectedTell = true;
   e.flinchAt = run.tick + flinchGap;
   e.request = null;
   release(run, e);
-  state(e, 'flinch', flinch);
+  if (e.state !== 'recover') state(e, 'flinch', flinch);         // an opening is never cut short
   moveEnemy(run, e, fx * push, fz * push);
   events.push({ type: 'flinch', id: e.id });
 }
@@ -103,6 +106,15 @@ function moveEnemy(run, e, dx, dz) {
     }
   }
   slide(e, dx, dz, e.radius, run.gates, run.solids);
+}
+
+/** The last part of a blob's warning is its jump to the marked spot; it stops against you, not inside you. */
+function leap(run, e) {
+  const mark = run.marks.find(m => m.enemyId === e.id), left = e.stateTicks - e.stateTick + 1;
+  if (!mark) return;
+  const gap = distance(e, mark), { fx, fz } = facingToward(e, mark);
+  const room = Math.min(gap, Math.max(0, distance(e, run.hero) - e.radius - run.tuning.hero.radius - .05));
+  moveEnemy(run, e, fx * Math.min(gap / left, room), fz * Math.min(gap / left, room));
 }
 
 function chargeLength(run, e) {
@@ -187,9 +199,11 @@ export function moveEnemies(run, events) {
     Object.assign(e, { px: e.x, pz: e.z });
     e.stateTick++;
     e.flash++;
+    if (['recover', 'dizzy', 'tired', 'flinch'].includes(e.state)) e.openUntil = run.tick + run.tuning.enemy.grace;
     const spec = run.tuning[e.type];
     if (e.state === 'sleep' && distance(e, run.hero) < run.tuning.enemy.notice) state(e, 'move');
     if (['spawn', 'wake', 'recover', 'flinch', 'dizzy', 'tired'].includes(e.state) && e.stateTick >= e.stateTicks) {
+      if (e.type === 'raider' && e.state !== 'flinch') e.circleUntil = run.tick + spec.circleTime + e.id % 3 * 12;
       if (e.state === 'wake') run.solids = run.solids.filter(solid => solid.name !== 'statue');
       state(e, 'move');
     }
@@ -198,10 +212,19 @@ export function moveEnemies(run, events) {
       state(e, 'recover', spec.recover);
       e.stateTick = elapsed;
     }
+    if (e.type === 'blob' && e.state === 'tell' && e.stateTick > e.stateTicks - spec.leap) leap(run, e);
     if (e.state !== 'move') continue;
     if (e.type === 'warden') e.move = ['slam', 'sweep', 'stones'][e.moveIndex];
     const gap = distance(e, run.hero);
     Object.assign(e, facingToward(e, run.hero));
+    if (run.tick < e.circleUntil && gap < spec.circle + 1) {
+      // Between two attacks a raider walks round you, out of reach of the sword.
+      const side = e.id % 2 ? 1 : -1, pull = clamp((gap - spec.circle) * 1.5, -1, 1), size = spec.speed * .7 / 60 / Math.hypot(1, pull);
+      moveEnemy(run, e, (e.fz * side + e.fx * pull) * size, (-e.fx * side + e.fz * pull) * size);
+      if (e.hit) e.circleUntil = run.tick;
+      Object.assign(e, facingToward(e, run.hero));
+      continue;
+    }
     const range = e.type === 'warden' ? (e.move === 'stones' ? 5.8 : spec[e.move].reach) : spec.range;
     if (gap <= range && run.tick >= e.avoidUntil && clearRay(run, e, run.hero)) {
       e.request ??= run.tick;

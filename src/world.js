@@ -32,6 +32,11 @@ export const PATH = [[-12.6, 92], [-11.5, 82], [-5, 71], [2.5, 62], [7, 51], [6,
 const wall = (x0, x1, z0, z1) => ({ box: true, x: (x0 + x1) / 2, z: (z0 + z1) / 2, hx: (x1 - x0) / 2, hz: (z1 - z0) / 2 });
 export const COLLIDERS = [
   wall(-17, -2.1, .9, 2.7), wall(2.1, 17, .9, 2.7),           // front wall
+  wall(-4.2, -2.1, .9, 3.15), wall(2.1, 4.2, .9, 3.15),       // its gate piers, towers and buttresses
+  wall(-7.3, -4.2, .9, 3.5), wall(4.2, 7.3, .9, 3.5),
+  ...[-15.4, -10.2, 9.6, 15.9].map(x => wall(x - .6, x + .6, 2.6, 3.4)),
+  wall(-4.9, -3.45, -11.9, -10.1), wall(3.45, 4.9, -11.9, -10.1),   // stumps beside the court gate
+  wall(-4.7, -2.5, -37.3, -34.65), wall(2.5, 4.7, -37.3, -34.65),   // piers of the far gate
   { ...wall(-2.1, 2.1, 1.3, 2.3), gate: 'front' },
   { ...wall(-3.4, 3.4, -11.6, -10.8), gate: 'court' },
   { ...wall(-2.6, 2.6, -36.6, -35.4), gate: 'far' },
@@ -41,6 +46,10 @@ export const COLLIDERS = [
   { x: 0, z: -4.6, r: .75, name: 'chest' },
   { x: -7, z: -16.6, r: .8, name: 'pillar' }, { x: 7, z: -16.6, r: .8, name: 'pillar' },
   { x: -7, z: -29.4, r: .8, name: 'pillar' }, { x: 7, z: -29.4, r: .8, name: 'pillar' },
+  { x: 11.2, z: -24.4, r: .75, name: 'drum' },
+  // Heaps of rubble, knee high: they stop feet, not blades or eyes.
+  ...[[-9.9, -17.7, .7], [10.2, -19.8, .5], [10.1, -27.1, .8], [-10.4, -26.3, .6], [-8.2, 5.3, .8], [9.2, 5.8, .9], [-13.9, 4.6, .9], [-3.9, -8.8, .45], [4, -1.6, .4]]
+    .map(([x, z, r]) => ({ x, z, r, name: 'rubble', low: true })),
   // Meadow: standing stones, boulders and tree trunks.
   { x: -18, z: 72, r: 1.5, name: 'boulder' }, { x: 13.5, z: 63, r: 1.2, name: 'boulder' },
   { x: -7.5, z: 50, r: 1, name: 'menhir' }, { x: -12, z: 46.5, r: 1.1, name: 'menhir' }, { x: 15, z: 33, r: 1.5, name: 'boulder' },
@@ -180,7 +189,7 @@ export function slide(p, dx, dz, radius, gates, extra) {
 export function raycast(x, z, dx, dz, far, gates, skip = []) {
   let best = far;
   for (const c of COLLIDERS) {
-    if (!solid(c, gates) || skip.includes(c.name)) continue;
+    if (c.low || !solid(c, gates) || skip.includes(c.name)) continue;
     if (c.box) {
       let t0 = -Infinity, t1 = Infinity;
       for (const [o, d, h] of [[x - c.x, dx, c.hx], [z - c.z, dz, c.hz]]) {
