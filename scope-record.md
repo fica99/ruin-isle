@@ -14,3 +14,7 @@
 - added outcome: a test lab in the repository: (1) automatic tests of every mechanic and of the enemies' behaviour, (2) a way for an AI agent to play the game by hand: see, act, see again, (3) frame rate measured on different devices with one command or by opening one link, (4) all of it documented and run on pull requests.
 - unchanged: Claude still touches only this PC and the Mac; the link lets the person measure the iPhone (or any device) themselves whenever they like.
 - new sub-task: lane `lab`.
+
+## Amendment 2, 17 Dec 2026, from the person during the run (a name, no new scope)
+- words: «я бы наверное это даже не прологом назвал, а ftue»
+- so: the first launch as a whole (loading, temple night, shore, menu, first steps in the meadow) is called FTUE (first-time user experience) in docs and code. "Prologue" stays only as the word for its story part, the night of the temple. Players never see the word FTUE.

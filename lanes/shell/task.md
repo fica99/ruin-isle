@@ -11,6 +11,7 @@ Lane brief
   - temple: tools/temple.py, tools/characters.py, public/temple.glb, public/hero.glb, src/view/stages/temple/**, poses and looks in src/view/hero.js, foes.js, effects.js, test/temple-look.test.js, the part `temple` of check.py, CREDITS.md
   - sound: src/sound.js (moves away), src/sound/**, test/sound.test.js, the sound lines of src/main.js
 - done proof: the design's "Verification"; Live Test tier: full exercise of the whole first and second launch. Readiness floor on the final head: npm ci, npm test, npm run build, check.py, no console errors, frames looked at on desktop and phone size.
+- name (added 17 Dec): the person calls the whole first launch FTUE, not prologue; see contract.md, Amendments, last item.
 - test lab (added 17 Dec): the lane lab sits below you in the stack. Play and look through its tools/play.py, add your places, fights and lines to docs/testing.md; see contract.md, Amendments, and designs/lab.md.
 - new tests: 6 of the design, plus the check.py parts it names. More only with the driver's word.
 - standing rules:
