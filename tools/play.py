@@ -650,7 +650,9 @@ def handle(conn, token, session):
         try:
             reply = session.command(cmd, args)
         except Exception as error:
-            reply = session.decorate({'error': str(error)})
+            # A page error comes as "Page.evaluate: Error: <text>" and a stack: only the text helps.
+            text = re.sub(r'^Page\.evaluate: (?:\w*Error: )?', '', str(error)).split('\n    at ')[0]
+            reply = session.decorate({'error': text})
         conn.sendall(wire(reply))
     except (OSError, ValueError):
         pass
