@@ -32,7 +32,7 @@ export const PLACES = {
 export const PATH = [[-12.6, 92], [-11.5, 82], [-5, 71], [2.5, 62], [7, 51], [6, 39], [0, 30], [-2.8, 22], [-2.9, 13], [-1, 7], [0, 2], [0, -10]];
 
 // The way up from the cove, a ledge along the foot of the cliff: x, z, height.
-const RAMP = [[-13, 106, .75], [-18.6, 104.2, .95], [-20.4, 101.6, 1.7], [-18, 100.3, 2.6], [-6.5, 100.3, 6.7], [-3.6, 98.4, 7.4], [-4.4, 94.6, 7.7]];
+const RAMP = [[-13, 106, .75], [-18.6, 104.2, .95], [-20.4, 101.6, 1.7], [-18, 99.9, 2.6], [-6.5, 99.9, 6.7], [-3.6, 98.4, 7.4], [-4.4, 94.6, 7.7]];
 
 // Solid things you slide along. `gate` boxes count only while that gate is shut.
 const wall = (x0, x1, z0, z1) => ({ box: true, x: (x0 + x1) / 2, z: (z0 + z1) / 2, hx: (x1 - x0) / 2, hz: (z1 - z0) / 2 });
@@ -68,13 +68,13 @@ function ramp(x, z) {
   }
   return { gap, y };
 }
-const cove = (x, z) => circle(x, z, -12.6, 106.4, 4.1);
+const cove = (x, z) => circle(x, z, -12.6, 106.9, 4);
 
 /** Below zero where you may stand. Distance to the edge, close to metric near it. */
 export function walk(x, z) {
   return Math.min(
     Math.max(meadow(x, z), 1.2 - z),
-    z > 80 ? Math.min(ramp(x, z).gap - 1.6, cove(x, z)) : Infinity,
+    z > 80 ? Math.min(ramp(x, z).gap - 1.5, cove(x, z)) : Infinity,
     box(x, z, -4.6, 4.6, -10.6, 3),
     box(x, z, -3.2, 3.2, -13, -9),
     circle(x, z, COURT.x, COURT.z, COURT.r),
@@ -131,4 +131,7 @@ export function pathDistance(x, z) {
 
 export const { settle, slide, raycast } = makeGround({ walk, colliders: COLLIDERS });
 
-export const ground = { height, walk, hole: () => false, colliders: COLLIDERS, settle, slide, raycast };
+export const ground = {
+  height: (x, z) => z < 1.4 ? FLOOR : height(x, z),
+  walk, hole: () => false, colliders: COLLIDERS, settle, slide, raycast
+};

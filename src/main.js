@@ -4,28 +4,30 @@ import { createSound } from './sound.js';
 import { createView } from './view/view.js';
 import { DT, choose, createRun, step } from './sim.js';
 import { CARDS } from './cards.js';
+import { LEVELS } from './levels/index.js';
 import { FLOOR, PLACES, height } from './levels/meadow/land.js';
 
 const $ = id => document.getElementById(id);
-const ui = Object.fromEntries(['world', 'stick', 'strike', 'dash', 'hud', 'hearts', 'owned', 'boss', 'boss-fill', 'boss-chip', 'hint', 'label', 'ready', 'play', 'ready-hint', 'loading', 'choosing',
+const ui = Object.fromEntries(['world', 'stick', 'strike', 'dash', 'jump', 'hud', 'hearts', 'owned', 'boss', 'boss-fill', 'boss-chip', 'hint', 'label', 'ready', 'play', 'ready-hint', 'loading', 'choosing',
   'choices', 'paused', 'resume', 'restart', 'sound', 'result', 'again', 'facts', 'result-cards', 'bars', 'live', 'pause', 'skip'].map(id => [id, $(id)]));
 const params = new URLSearchParams(location.search), motion = matchMedia('(prefers-reduced-motion: reduce)');
 const fixedSeed = /^\d+$/.test(params.get('seed') ?? '') ? Number(params.get('seed')) >>> 0 : null;
-const stepNames = ['grass', 'puzzle', 'court', 'warden', 'end'];
-const startStep = stepNames.includes(params.get('step')) ? params.get('step') : 'grass';
+const level = Object.hasOwn(LEVELS, params.get('level')) ? params.get('level') : 'meadow';
+const stepNames = LEVELS[level].steps;
+const startStep = stepNames.includes(params.get('step')) ? params.get('step') : stepNames[0];
 const newSeed = () => crypto.getRandomValues(new Uint32Array(1))[0];
 const cardOf = new Map(CARDS.map(card => [card.id, card]));
 const art = id => `<svg class="sign" viewBox="0 0 64 64" aria-hidden="true"><use href="#sign-${id}"/></svg>`;
 const clock = seconds => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
-const input = createInput({ surface: ui.world, stick: ui.stick, strikeButton: ui.strike, dashButton: ui.dash });
+const input = createInput({ surface: ui.world, stick: ui.stick, strikeButton: ui.strike, dashButton: ui.dash, jumpButton: ui.jump });
 const sound = createSound(), rig = createCamera();
 const visitKey = 'ruin-isle.visited';
 let visited = false;
 try { visited = localStorage.getItem(visitKey) === 'yes'; } catch { /* private mode */ }
 
 let state = 'loading', run, view, opened = 0, focus = 0, started = false;
-let previous = 0, pile = 0, device = '', hearts = '', hintKey = '', taught = { move: 0, strike: 0, dash: 0, mirror: 0 };
+let previous = 0, pile = 0, device = '', hearts = '', hintKey = '', taught = { move: 0, strike: 0, dash: 0, jump: 0, mirror: 0 };
 let scene = null, bossSeen = 1, lockWanted = false;
 
 const announce = text => { ui.live.textContent = text; };
@@ -51,21 +53,26 @@ function setState(next) {
 }
 const keys = (...names) => names.map(n => `<kbd>${n}</kbd>`).join('');
 const HELP = {
-  keys: { move: `${keys('W', 'A', 'S', 'D')} move`, look: `${keys('Mouse')} look`, strike: `${keys('Click')} strike`, dash: `${keys('Space')} dash` },
-  pad: { move: `${keys('L')} move`, look: `${keys('R')} look`, strike: `${keys('X')} strike`, dash: `${keys('A')} dash` },
-  touch: { move: 'Left thumb moves', look: 'drag to look', strike: '', dash: '' }
+  keys: { move: `${keys('W', 'A', 'S', 'D')} move`, look: `${keys('Mouse')} look`, strike: `${keys('J')} or ${keys('Click')} strike`,
+    dash: `${keys('Shift')} dash`, jump: `${keys('Space')} jump` },
+  pad: { move: `${keys('L')} move`, look: `${keys('R')} look`, strike: `${keys('X')} strike`, dash: `${keys('B')} dash`, jump: `${keys('A')} jump` },
+  touch: { move: 'Left thumb moves', look: 'drag to look', strike: '', dash: '', jump: 'Jump' }
 };
 function help() {
   if (device !== input.device) {
     device = input.device;
     document.body.dataset.device = device;
     const all = HELP[device];
-    ui['ready-hint'].innerHTML = [all.move, all.look, all.strike, all.dash].filter(Boolean).map(t => `<span>${t}</span>`).join('');
+    ui['ready-hint'].innerHTML = [all.move, all.look, all.strike, all.dash, device === 'touch' ? '' : all.jump].filter(Boolean).map(t => `<span>${t}</span>`).join('');
     hintKey = '';
   }
   // One lesson at a time, only until it is done once.
   let want = '';
-  if (state === 'playing' && !scene && run.stepName === 'grass' && startStep === 'grass') want = taught.move < 6 ? 'move' : !taught.strike ? 'strike' : taught.move > 24 && !taught.dash ? 'dash' : '';
+  if (state === 'playing' && !scene && run.stepName === 'grass' && startStep === 'grass') {
+    if (taught.move < 6) want = 'move';
+    else if (!taught.strike) want = 'strike';
+    else if (taught.move > 24) want = !taught.dash ? 'dash' : !taught.jump ? 'jump' : '';
+  }
   if (want !== hintKey) {
     hintKey = want;
     const text = HELP[device][want] || { move: 'Left thumb moves', strike: 'Strike with the sword', dash: 'Dash out of danger' }[want] || '';
@@ -169,6 +176,7 @@ function play(kind) {
 }
 function endScene() {
   const done = scene?.done;
+  input.presses();                                         // the press that ends a scene is spent
   if (!done) rig.shot.on = 0;
   scene = null;
   document.body.classList.remove('scene');
@@ -186,14 +194,14 @@ function titleShot() {
 
 // ---------------------------------------------------------------- run
 function begin(first) {
-  run = createRun({ seed: first ? run.seed : fixedSeed ?? newSeed(), step: startStep, firstVisit: !visited });
+  run = createRun({ seed: first ? run.seed : fixedSeed ?? newSeed(), level, step: startStep, firstVisit: !visited });
   visited = true;
   try { localStorage.setItem(visitKey, 'yes'); } catch { /* private mode */ }
   started = true;
   pile = 0;
   hearts = '';
   bossSeen = 1;
-  taught = { move: 0, strike: 0, dash: 0, mirror: 0 };
+  taught = { move: 0, strike: 0, dash: 0, jump: 0, mirror: 0 };
   ui.owned.innerHTML = run.cards.map(id => `<span title="${cardOf.get(id).name}">${art(id)}</span>`).join('');
   const keep = rig.shot.on;
   if (scene) { scene.done = null; endScene(); }
@@ -226,6 +234,7 @@ function happen(events) {
     switch (e.type) {
       case 'swing': taught.strike++; break;
       case 'dash': taught.dash++; break;
+      case 'jump': taught.jump++; break;
       case 'mirror': taught.mirror++; break;
       case 'solved': sound.event({ type: 'grind' }); announce('The gate opens.'); break;
       case 'offer': openCards(); break;
@@ -312,11 +321,12 @@ function frame(now) {
   let dt = playing || state === 'ready' || state === 'result' ? real : 0;
   if (playing && run.status !== 'won') {
     pile = Math.min(pile + real, DT * 6);
-    const held = scene?.bars;
     while (pile >= DT && state === 'playing') {
       pile -= DT;
+      const held = scene?.bars;
       const m = held ? { x: 0, z: 0 } : input.move(), fx = Math.sin(rig.yaw), fz = Math.cos(rig.yaw), press = input.presses();
-      const order = { x: fx * -m.z - fz * m.x, z: fz * -m.z + fx * m.x, strike: press.strike && !held, dash: press.dash && !held };
+      const order = { x: fx * -m.z - fz * m.x, z: fz * -m.z + fx * m.x,
+        strike: press.strike && !held, dash: press.dash && !held, jump: press.jump && !held };
       if (calm && run.freeze) { step(run, order); while (run.freeze) step(run, {}); }
       happen(step(run, order));
       taught.move += Math.hypot(run.hero.x - run.hero.px, run.hero.z - run.hero.pz);
@@ -343,7 +353,7 @@ showSound();
 help();
 (async () => {
   const quality = /^[0-3]$/.test(params.get('quality') ?? '') ? Number(params.get('quality')) : null;
-  run = createRun({ seed: fixedSeed ?? newSeed(), step: startStep, firstVisit: !visited });
+  run = createRun({ seed: fixedSeed ?? newSeed(), level, step: startStep, firstVisit: !visited });
   view = await createView(ui.world, rig, { quality });
   await view.warm(run);
   sound.prepare();

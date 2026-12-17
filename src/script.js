@@ -23,6 +23,6 @@ export function heal(run, amount, events) {
 export function offer(run, events) {
   run.status = 'choosing';
   run.offer = deal(run.seed, run.cards);
-  run.buffer = { strike: false, dash: false };
+  run.buffer = { strike: false, dash: false, jump: 0 };
   events.push({ type: 'offer' });
 }

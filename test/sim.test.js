@@ -22,6 +22,7 @@ const RULES = deepFreeze({
     reach: 2.2, advance: .3, aimRange: 2.8, aimAngle: 50
   },
   dash: { distance: 3.6, time: 12, cooldown: 54 },
+  jump: { apex: 1.25, air: 40, grace: 6, keep: 8, low: .35 },
   blob: { hp: 20, radius: .35, speed: 2.7, range: 2.1, tell: 52, reach: .9, recover: 38 },
   raider: { hp: 40, radius: .45, speed: 3.5, range: 2.1, tell: 57, reach: 2, arc: 100, recover: 48 },
   tusker: { hp: 50, radius: .6, speed: 3, range: 3.7, tell: 54, reach: 8, width: .65, charge: 11, crash: 72, recover: 48 },
@@ -107,8 +108,8 @@ test('walking stays on land, outside colliders and at the same diagonal speed', 
   // Up the ledge from the cove to the old start, pushing against both of its edges on the way.
   for (const side of [0, -1, 1]) {
     const shore = runAt('grass', { from: 'shore' });
-    for (const [x, z] of [[-18.6, 104.2], [-20.2, 101.6], [-18, 100.3], [-6.5, 100.3], [-3.6, 98.4], [-4.4, 94.6], [-12, 86]]) {
-      walkTo(shore, x, z, 2.4);
+    for (const [x, z] of [[-18.6, 104.2], [-20.4, 101.6], [-18, 99.9], [-6.5, 99.9], [-3.6, 98.4], [-4.4, 94.6], [-12, 86]]) {
+      walkTo(shore, x, z, .9);
       called(shore, 12, () => ({ x: side, z: side }));
       assertLegal(shore);
     }

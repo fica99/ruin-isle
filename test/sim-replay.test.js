@@ -16,8 +16,9 @@ const pick = (from, keys) => Object.fromEntries(keys.map(key => [key, from[key]]
 /** State and events in the shape they had then. */
 function normal(run, events) {
   const state = pick(run, RUN);
-  state.enemies = run.enemies.map(({ leashed, ...enemy }) => enemy);
-  return [state, pick(run.hero, HERO), pick(run.story ?? run, STORY), events.filter(e => !NEW.has(e.type)).map(({ ...e }) => {
+  state.enemies = run.enemies.map(({ leashed, cast, ...enemy }) => enemy);
+  state.marks = run.marks.map(({ cast, ...mark }) => mark);
+  return [state, pick(run.hero, HERO), pick(run.story ?? run, STORY), events.filter(e => !NEW.has(e.type)).map(({ cast, ...e }) => {
     if (e.type === 'tell') { delete e.x; delete e.z; }
     return e;
   })];

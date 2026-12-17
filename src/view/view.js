@@ -9,7 +9,6 @@ import { makeHero } from './hero.js';
 import { makeFoes } from './foes.js';
 import { makeEffects } from './effects.js';
 import { makePost } from './post.js';
-import { FLOOR, height } from '../levels/meadow/land.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
 // Grass density, pixel ratio, shadow size. The frame time picks the row.
@@ -125,7 +124,7 @@ export async function createView(canvas, rig, { quality = null } = {}) {
   const push = grass.base.uniforms.uPush.value, sweep = grass.base.uniforms.uSwipe.value;
   function place(run, mix, out) {
     const h = run.hero, x = lerp(h.px, h.x, mix), z = lerp(h.pz, h.z, mix);
-    return out.set(x, z < 1.4 ? FLOOR : height(x, z), z);
+    return out.set(x, lerp(h.py, h.y, mix), z);
   }
   const view = {
     renderer, rig, scene, effects, hero, foes, ruins, post, grassAt, resize, measure, warm,

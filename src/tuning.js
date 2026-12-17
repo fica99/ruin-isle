@@ -7,6 +7,7 @@ export const TUNING = {
     reach: 2.2, advance: .3, aimRange: 2.8, aimAngle: 50
   },
   dash: { distance: 3.6, time: 12, cooldown: 54 },
+  jump: { apex: 1.25, air: 40, grace: 6, keep: 8, low: .35 },
   blob: { hp: 20, radius: .35, speed: 2.7, range: 2.1, tell: 52, reach: .9, recover: 38 },
   raider: { hp: 40, radius: .45, speed: 3.5, range: 2.1, tell: 57, reach: 2, arc: 100, recover: 48 },
   tusker: { hp: 50, radius: .6, speed: 3, range: 3.7, tell: 54, reach: 8, width: .65, charge: 11, crash: 72, recover: 48 },

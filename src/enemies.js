@@ -66,6 +66,7 @@ export function addEnemy(run, type, point, initial, events, { leashed = false } 
 
 function release(run, e) {
   e.impact = null;
+  delete e.cast;
   run.marks = run.marks.filter(mark => mark.enemyId !== e.id);
 }
 
@@ -172,13 +173,14 @@ function reserve(run, requests, events) {
       continue;
     }
     state(e, 'tell', marks[0].total);
-    Object.assign(e, { impact, request: null, castHit: false, chargeTravel: 0 });
+    const cast = run.nextId;
+    Object.assign(e, { impact, cast, request: null, castHit: false, chargeTravel: 0 });
     for (const mark of marks) run.marks.push({
       ...facing(e), r: 0, half: 0, length: 0, width: 0, ...mark,
-      enemyId: e.id, id: run.nextId++, t: 0, due: run.tick + mark.total
+      enemyId: e.id, id: run.nextId++, cast, t: 0, due: run.tick + mark.total
     });
     reserved.push(e);
-    events.push({ type: 'tell', ...eventEnemy(e), move: e.move ?? e.type });
+    events.push({ type: 'tell', ...eventEnemy(e), move: e.move ?? e.type, ...position(e), cast });
   }
 }
 
@@ -236,7 +238,7 @@ export function separateBodies(run) {
       if (!fixed(b)) moveEnemy(run, b, fx * push, fz * push);
     }
   }
-  if (hero.state !== 'dash') {
+  if (!['dash', 'held', 'fallen'].includes(hero.state)) {
     const discs = bodies.map(e => ({ ...position(e), r: e.radius }));
     const radius = tuning.hero.radius;
     const extra = [...run.solids, ...discs];
@@ -265,6 +267,7 @@ export function separateBodies(run) {
 
 function finishAttack(run, e, mark, events, crashed = false) {
   e.impact = null;
+  delete e.cast;
   mark.done = true;
   e.protectedTell = false;
   if (e.type === 'warden') e.moveIndex = (e.moveIndex + 1) % 3;
@@ -274,7 +277,7 @@ function finishAttack(run, e, mark, events, crashed = false) {
   } else if (e.type === 'tusker') {
     const spec = run.tuning.tusker;
     state(e, crashed ? 'dizzy' : 'recover', crashed ? spec.crash : spec.recover);
-    if (crashed) events.push({ type: 'crash', id: e.id, ...position(e) });
+    if (crashed) events.push({ type: 'crash', id: e.id, ...position(e), cast: mark.cast });
   }
 }
 
@@ -309,14 +312,15 @@ export function enemyImpacts(run, hurt, events) {
     if (e.impact === null) continue;
     const marks = run.marks.filter(mark => mark.enemyId === e.id);
     for (const mark of marks) {
+      const clearsLow = mark.low && hero.y - groundOf(run).height(hero.x, hero.z) > tuning.jump.low;
       mark.t = run.tick - mark.due + mark.total;
       if (run.tick === mark.due) {
         if (e.state === 'tell') {
           const ticks = mark.kind === 'line' ? Math.ceil(mark.travel / (tuning.tusker.charge / 60)) : marks.at(-1).due - mark.due + 1;
           state(e, 'strike', ticks);
         }
-        events.push({ type: 'strike', ...eventEnemy(e), move: e.move ?? e.type, ...position(mark), r: mark.r });
-        if (mark.index !== undefined) events.push({ type: 'stone', ...position(mark), index: mark.index });
+        events.push({ type: 'strike', ...eventEnemy(e), move: e.move ?? e.type, ...position(mark), r: mark.r, cast: mark.cast });
+        if (mark.index !== undefined) events.push({ type: 'stone', ...position(mark), index: mark.index, cast: mark.cast });
       }
       if (mark.kind === 'line' && e.state === 'strike') {
         const spec = tuning.tusker, length = Math.min(spec.charge / 60, mark.travel - e.chargeTravel);
@@ -324,7 +328,7 @@ export function enemyImpacts(run, hurt, events) {
         moveEnemy(run, e, e.fx * length, e.fz * length);
         e.chargeTravel += length;
         run.lastImpact = run.tick;
-        if (!e.castHit && touches(mark, hero, tuning.hero.radius) &&
+        if (!clearsLow && !e.castHit && touches(mark, hero, tuning.hero.radius) &&
           chargeTouches(path, hero, length, e.radius, tuning.hero.radius) && clearRay(run, path, hero)) {
           e.castHit = hurt(e, path);
         }
@@ -334,7 +338,7 @@ export function enemyImpacts(run, hurt, events) {
       if (run.tick !== mark.due) continue;
       run.lastImpact = run.tick;
       const origin = e.type === 'blob' ? e : mark;
-      if (!e.castHit && touches(mark, hero, tuning.hero.radius) && clearRay(run, origin, hero)) e.castHit = hurt(e, mark);
+      if (!clearsLow && !e.castHit && touches(mark, hero, tuning.hero.radius) && clearRay(run, origin, hero)) e.castHit = hurt(e, mark);
       if (mark === marks.at(-1)) finishAttack(run, e, mark, events);
       else mark.done = true;
     }

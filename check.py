@@ -86,14 +86,14 @@ class Player:
 
     def press(self, name):
         if self.how == 'keys':
-            self.page.keyboard.press({'strike': 'KeyJ', 'dash': 'Space', 'confirm': 'Enter', 'right': 'KeyD', 'left': 'KeyA'}[name])
+            self.page.keyboard.press({'strike': 'KeyJ', 'dash': 'ShiftLeft', 'jump': 'Space', 'confirm': 'Enter', 'right': 'KeyD', 'left': 'KeyA'}[name])
         elif self.how == 'pad':
-            i = {'strike': 2, 'dash': 1, 'confirm': 0, 'right': 15, 'left': 14}[name]
+            i = {'strike': 2, 'dash': 1, 'jump': 0, 'confirm': 0, 'right': 15, 'left': 14}[name]
             self.page.evaluate('i => { __pad.buttons[i] = { pressed: true, value: 1 }; }', i)
             self.page.wait_for_timeout(45)
             self.page.evaluate('i => { __pad.buttons[i] = { pressed: false, value: 0 }; }', i)
             self.page.wait_for_timeout(25)
-        elif name in ('strike', 'dash'):
+        elif name in ('strike', 'dash', 'jump'):
             # A second finger while the first one stays on the stick.
             self.page.evaluate("""n => { const b = document.getElementById(n), r = b.getBoundingClientRect(), o = { bubbles: true, pointerType: 'touch', pointerId: 77, clientX: r.x + 20, clientY: r.y + 20, button: 0 };
               b.dispatchEvent(new PointerEvent('pointerdown', o)); b.dispatchEvent(new PointerEvent('pointerup', o)); }""", name)
@@ -165,6 +165,7 @@ class Player:
     def play(self, limit=420, die=False):
         """From the first step to the result. Returns the time line."""
         line, at, spot, start, died = [], '', 0, time.time(), False
+        jumped = False
         while time.time() - start < limit:
             g = self.game()
             self.note(g)
@@ -205,8 +206,13 @@ class Player:
                     spot += 1
                 x, z = PATH[min(spot, len(PATH) - 1)]
                 self.go(g, x - h['x'], z - h['z'] - (3 if spot >= len(PATH) else 0))
-                if spot == 2:
+                if spot == 2 and not jumped:
+                    self.halt()
                     self.shot('grass')
+                    self.press('jump')
+                    self.page.wait_for_function("window.__game.hero.air > 0", timeout=500)
+                    self.page.wait_for_function("window.__game.hero.air === 0", timeout=1500)
+                    jumped = True
                     self.press('strike')
             elif g['step'] == 'puzzle' and not g['solved']:
                 self.puzzle(g)
@@ -399,7 +405,7 @@ def check_focus(browser, url, out):
     assert game()['state'] == 'paused', 'a hidden tab must pause'
     done(page, 'focus and hidden tab')
 
-    # Walk into the small chest with strike and dash held down.
+    # Walk into the small chest with strike and jump held down.
     page = open_page(browser, url + '?seed=3&step=puzzle')
     page.keyboard.press('Enter')
     player = Player(page, 'keys')
@@ -426,6 +432,7 @@ def check_focus(browser, url, out):
     g = player.game()
     assert g['state'] == 'playing' and len(g['cards']) == 1, 'a fresh press must pick'
     assert g['hero']['state'] != 'dash', 'the press that picked a card also dashed'
+    assert g['hero']['air'] == 0, 'the press that picked a card also jumped'
     done(page, 'held keys and cards')
 
 

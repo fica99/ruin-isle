@@ -82,8 +82,9 @@ kbd:last-of-type { margin-right: 3px; }
 [data-device="touch"] .thumb { display: grid; }
 .thumb svg { width: 52%; height: 52%; fill: none; stroke: currentColor; stroke-width: 4; stroke-linejoin: round; stroke-linecap: round; }
 .thumb[data-down] { background: #f2b35bb8; }
-#strike { width: 92px; height: 92px; right: calc(var(--right) + 4px); bottom: calc(var(--bottom) + 58px); }
-#dash { width: 68px; height: 68px; right: calc(var(--right) + 100px); bottom: calc(var(--bottom) + 18px); opacity: calc(1 - var(--wait, 0) * .6); }
+#strike { width: 92px; height: 92px; right: calc(var(--right) + 4px); bottom: var(--bottom); }
+#dash { width: 68px; height: 68px; right: calc(var(--right) + 104px); bottom: calc(var(--bottom) + 20px); opacity: calc(1 - var(--wait, 0) * .6); }
+#jump { width: 64px; height: 64px; right: calc(var(--right) + 26px); bottom: calc(var(--bottom) + 100px); }
 #stick { position: absolute; z-index: 3; left: 0; top: 0; pointer-events: none; }
 #stick::before, #stick span { content: ""; position: absolute; border-radius: 50%; }
 #stick::before { width: 116px; height: 116px; left: -58px; top: -58px; border: 2px solid #fff4dc80; background: #2b26383d; }
@@ -149,7 +150,6 @@ kbd:last-of-type { margin-right: 3px; }
   .cover h2 { font-size: 34px; margin-bottom: 4px; }
   #ready h1 { font-size: 84px; margin-bottom: 12px; }
   #ready-hint { margin-top: 10px; }
-  #strike { bottom: calc(var(--bottom) + 30px); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

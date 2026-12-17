@@ -28,7 +28,7 @@ export function createCamera() {
       yaw = Math.atan2(hero.fx, hero.fz);
       pitch = 19 * RAD;
       hand = 0;
-      pivot.set(hero.x, height(hero.x, hero.z) + 1.35, hero.z);
+      pivot.set(hero.x, hero.y + 1.35, hero.z);
       court = foe = squeeze = 0;
       shot.on = 0;
     },
