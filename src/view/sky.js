@@ -9,15 +9,22 @@ varying vec2 vUv;
 ${NOISE}
 uniform vec2 uSunAt;
 uniform vec3 uHot, uHotSun, uMid, uMidSun, uDark, uDarkSun, uCover;
+// Loop bounds from a uniform keep the compiler from unrolling everything: on Windows that took seconds.
+uniform int uOne;
 float puffs(vec2 p) {                       // rounded cells, the shape of a cumulus head
   vec2 i = floor(p), f = fract(p); float d = 1.;
-  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+  for (int y = -uOne; y <= uOne; y++) for (int x = -uOne; x <= uOne; x++) {
     vec2 g = vec2(x, y), o = hash2(i + g) * .8 + .1;
     d = min(d, length(g + o - f));
   }
   return 1. - d;
 }
-float billow(vec2 p) { return puffs(p) * .52 + puffs(p * 2.1 + 5.) * .27 + puffs(p * 4.3 + 9.) * .14 + puffs(p * 8.7) * .07; }
+float billow(vec2 p) {
+  const float S[4] = float[4](1., 2.1, 4.3, 8.7), O[4] = float[4](0., 5., 9., 0.), W[4] = float[4](.52, .27, .14, .07);
+  float s = 0.;
+  for (int k = 0; k < uOne * 4; k++) s += puffs(p * S[k] + O[k]) * W[k];
+  return s;
+}
 // One bank of cloud: x runs round the horizon, y is elevation. Flat base, heaped top.
 float bank(vec2 p, float base, float tall, float scale, float seed, float cover) {
   float hump = vnoise(vec2(p.x * scale * .38 + seed, seed)) * .65 + vnoise(vec2(p.x * scale * 1.1 + seed, seed + 4.)) * .35;
@@ -34,7 +41,9 @@ vec4 layer(vec2 p, float base, float tall, float scale, float seed, float cover,
   float a = smoothstep(.20, .30, d);
   if (a <= 0.) return vec4(0.);
   vec2 to = normalize(uSunAt - p + vec2(0., .12));
-  float near = bank(p + to * .05 * 8. / scale, base, tall, scale, seed, cover), far = bank(p + to * .12 * 8. / scale, base, tall, scale, seed, cover);
+  float around[2];
+  for (int k = 0; k < uOne * 2; k++) around[k] = bank(p + to * (k == 0 ? .05 : .12) * 8. / scale, base, tall, scale, seed, cover);
+  float near = around[0], far = around[1];
   float light = smoothstep(-.18, .34, (d - near) * 1.1 + (d - far) * .6 + .06);
   float rise = smoothstep(base, base + tall, p.y);
   vec3 c = mix(darkC, midC, smoothstep(.12, .55, light + rise * .25));
@@ -49,18 +58,24 @@ vec4 paint(vec2 p) {
   // High feathers first, then three heaps, nearest last.
   float wisps = smoothstep(.50, .85, fbm(vec2(p.x * 2.1 + p.y * 1.6, p.y * 9. - p.x * .8) + vec2(0., fbm(p * 3.) * 1.6))) * smoothstep(.30, .55, p.y) * (1. - smoothstep(.95, 1.3, p.y));
   sum = vec4(mix(mid, hot, .75), wisps * .50 * smoothstep(3.49, 2.79, abs(p.x)));
-  vec4 l = layer(p, .085, .20, 5.5, 3.1, uCover.x, mix(hot, mid, .35), mix(mid, dark, .2), mix(dark, mid, .35)); sum = mix(sum, vec4(l.rgb, 1.), l.a * .85);
-  l = layer(p, .035, .34, 3.6, 11.7, uCover.y, hot, mid, dark); sum = mix(sum, vec4(l.rgb, 1.), l.a * .95);
-  l = layer(p, .42, .17, 4.2, 27.3, uCover.z, hot * 1.04, mid, dark); sum = mix(sum, vec4(l.rgb, 1.), l.a * .95);
+  const vec4 BANKS[3] = vec4[3](vec4(.085, .20, 5.5, 3.1), vec4(.035, .34, 3.6, 11.7), vec4(.42, .17, 4.2, 27.3));
+  for (int k = 0; k < uOne * 3; k++) {
+    vec4 b = BANKS[k];
+    vec4 l = k == 0 ? layer(p, b.x, b.y, b.z, b.w, uCover.x, mix(hot, mid, .35), mix(mid, dark, .2), mix(dark, mid, .35))
+      : layer(p, b.x, b.y, b.z, b.w, k == 1 ? uCover.y : uCover.z, k == 1 ? hot : hot * 1.04, mid, dark);
+    sum = mix(sum, vec4(l.rgb, 1.), l.a * (k == 0 ? .85 : .95));
+  }
   return sum;
 }
 void main() {
   vec2 p = vec2((vUv.x - .5) * 6.28318, vUv.y * 1.5708);
-  vec4 clouds = paint(p);
-  // Both ends of the painting run on past the south, one lies over the other.
+  // Both ends of the painting run on past the south, one lies over the other: the east end on top.
+  vec4 ends[2];
+  for (int k = 0; k < (abs(p.x) > 2.7 ? uOne * 2 : uOne); k++) ends[k] = paint(p - vec2(float(k) * sign(p.x) * 6.28318, 0.));
+  vec4 clouds = ends[0];
   if (abs(p.x) > 2.7) {
-    vec4 far = paint(p - vec2(sign(p.x) * 6.28318, 0.));
-    if (p.x < 0.) { vec4 near = clouds; clouds = far; far = near; }
+    vec4 far = ends[1];
+    if (p.x < 0.) { far = clouds; clouds = ends[1]; }
     clouds = vec4(mix(far.rgb, clouds.rgb, clouds.a / max(clouds.a + far.a * (1. - clouds.a), 1e-4)), clouds.a + far.a * (1. - clouds.a));
   }
   gl_FragColor = vec4(sqrt(max(clouds.rgb, 0.) * .5), clouds.a);
@@ -71,7 +86,7 @@ function paintClouds(renderer, mood, phone) {
   const target = new THREE.WebGLRenderTarget(phone ? 2816 : 4096, phone ? 704 : 1024, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, wrapS: THREE.RepeatWrapping });
   const sun = new THREE.Vector3(...mood.sun).normalize();
   const sunAt = new THREE.Vector2(Math.atan2(sun.x, -sun.z), Math.asin(sun.y));
-  const uniforms = { uSunAt: { value: sunAt } };
+  const uniforms = { uSunAt: { value: sunAt }, uOne: { value: 1 } };
   for (const key of ['hot', 'hotSun', 'mid', 'midSun', 'dark', 'darkSun', 'cover']) {
     uniforms['u' + key[0].toUpperCase() + key.slice(1)] = { value: new THREE.Vector3(...mood.clouds[key]) };
   }
