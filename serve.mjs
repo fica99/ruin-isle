@@ -13,8 +13,11 @@ createServer(async (request, response) => {
   try {
     const path = decodeURIComponent(new URL(request.url, 'http://x').pathname);
     const file = normalize(join(root, path.endsWith('/') ? path + 'index.html' : path));
-    if (!file.startsWith(root.endsWith(sep) ? root : root + sep) || !(await stat(file)).isFile()) throw new Error('not here');
-    response.writeHead(200, { 'Content-Type': types[extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    if (!file.startsWith(root.endsWith(sep) ? root : root + sep)) throw new Error('not here');
+    const info = await stat(file);
+    if (!info.isFile()) throw new Error('not here');
+    response.writeHead(200, { 'Content-Type': types[extname(file)] || 'application/octet-stream',
+      'Content-Length': info.size, 'Cache-Control': 'no-cache' });
     if (request.method === 'HEAD') response.end();
     else createReadStream(file).pipe(response);
   } catch {
