@@ -12,7 +12,7 @@ const ui = Object.fromEntries(['world', 'stick', 'strike', 'dash', 'jump', 'hud'
   'choices', 'paused', 'resume', 'restart', 'sound', 'result', 'again', 'facts', 'result-cards', 'bars', 'live', 'pause', 'skip'].map(id => [id, $(id)]));
 const params = new URLSearchParams(location.search), motion = matchMedia('(prefers-reduced-motion: reduce)');
 const fixedSeed = /^\d+$/.test(params.get('seed') ?? '') ? Number(params.get('seed')) >>> 0 : null;
-const level = Object.hasOwn(LEVELS, params.get('level')) ? params.get('level') : 'meadow';
+const level = 'meadow';                                    // the only place the view can show so far
 const stepNames = LEVELS[level].steps;
 const startStep = stepNames.includes(params.get('step')) ? params.get('step') : stepNames[0];
 const newSeed = () => crypto.getRandomValues(new Uint32Array(1))[0];

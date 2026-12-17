@@ -76,7 +76,46 @@ test('one dash in the air keeps the height and a second one waits for the ground
   assert.ok(land >= 0 && events.findIndex(e => e.type === 'dash') > land);
 });
 
-test.todo('the hole takes a walker and gives him back at the edge, a jumper crosses it with reach to spare');
+test('the hole takes a walker and gives him back at the edge, a jumper crosses it with reach to spare', () => {
+  const { temple } = LEVELS, lip = -97, far = -99.2;
+  function approach(z) {
+    const run = createRun({ level: 'temple' });
+    while (run.hero.z > z) step(run, { z: -1 });
+    return run;
+  }
+  function dropsAndReturns(run) {
+    const hearts = run.hero.hearts, events = [];
+    while (events.length < 2 && run.hero.z > far) {
+      events.push(...step(run, { z: -1 }).filter(e => e.type === 'fell' || e.type === 'back'));
+    }
+    assert.deepEqual(events.map(e => e.type), ['fell', 'back']);
+    assert.ok(run.hero.z >= lip && run.hero.z <= lip + 2);
+    assert.ok(!temple.hole(run.hero.x, run.hero.z, run));
+    assert.equal(run.hero.hearts, hearts);
+  }
+  dropsAndReturns(approach(lip + 2));
+
+  for (const [lead, rest] of [[1, false], [.3, true]]) {
+    const run = approach(lip + lead);
+    if (rest) step(run);
+    const before = run.hero.z;
+    const events = step(run, { z: -1, jump: true }).concat(advance(run, jump.air - 1, { z: -1 }));
+    assert.deepEqual(events.filter(e => ['jump', 'land', 'fell'].includes(e.type)).map(e => e.type), ['jump', 'land']);
+    assert.ok(run.hero.z < far);
+    if (rest) assert.ok(lip - far <= .65 * (before - run.hero.z));
+  }
+
+  for (const [x, z] of [[0, -1], [0, 1], [1, 0]]) {
+    const run = approach(lip + .3), start = run.hero.z;
+    advance(run, dash.time, { x, z, dash: true });
+    if (z < 0) {
+      assert.ok(run.hero.z >= lip && run.hero.z < lip + .12);
+      dropsAndReturns(run);
+    } else {
+      near(Math.hypot(run.hero.x, run.hero.z - start), dash.distance);
+    }
+  }
+});
 
 test('a low mark misses a jumper and hits a walker', () => {
   for (const jumping of [false, true]) {

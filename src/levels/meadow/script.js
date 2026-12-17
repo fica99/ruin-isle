@@ -202,6 +202,6 @@ function contact(run, shape, events) {
 }
 
 export const meadow = {
-  name: 'meadow', steps, rules: { jump: true, hearts: true, fire: false }, ...ground,
+  name: 'meadow', steps, rules: { jump: true, hearts: true, fire: false, push: .45 }, ...ground,
   start, setup, update, onChoose, aim, contact, story, solids, keep, kept
 };

@@ -280,17 +280,18 @@ function swordContact(run, firstActive, events) {
   const { hero, tuning } = run;
   if (hero.state !== 'strike' || hero.strikePhase !== 'active') return;
   const index = hero.strikeIndex, shape = swordShape(run);
+  const fire = levelOf(run).rules.fire && run.story.sword === 'burning' ? { fire: true } : undefined;
   if (firstActive) {
-    events.push({ type: 'swing', index, ...position(hero), ...facing(hero), reach: shape.r, half: shape.half });
+    events.push({ type: 'swing', index, ...position(hero), ...facing(hero), reach: shape.r, half: shape.half, ...fire });
     run.stats.strikes++;
   }
   levelOf(run).contact?.(run, shape, events);
   for (const e of run.enemies) {
     if (!hittable(e) || hero.touched.includes(e.id) || !touches(shape, e, e.radius) || !clearRay(run, shape, e)) continue;
     hero.touched.push(e.id);
-    const hit = { type: 'hit', id: e.id, enemyType: e.type, ...position(e), index, ...facing(hero) };
+    const hit = { type: 'hit', id: e.id, enemyType: e.type, ...position(e), index, ...facing(hero), ...fire };
     events.push(hit);
-    hit.damage = damage(run, e, tuning.sword.damage[index], events);
+    hit.damage = damage(run, e, tuning.sword.damage[index] * (fire ? tuning.fire.damage : 1), events, fire);
     hit.killed = !e.hp;
     run.freeze = Math.max(run.freeze, tuning.sword.freeze[index]);
     if (e.hp) {
@@ -367,14 +368,16 @@ function cardContacts(run, events) {
 
 function hurt(run, e, mark, events) {
   const { hero, tuning } = run;
-  if (hero.immune || ['dash', 'held', 'fallen'].includes(hero.state) || run.status !== 'play') return false;
+  if (!mark.forced && (hero.immune || ['dash', 'held', 'fallen'].includes(hero.state) || run.status !== 'play')) return false;
   const push = facingToward({ ...mark, ...facing(e) }, hero);
-  if (levelOf(run).rules.hearts) hero.hearts--;
+  const { rules } = levelOf(run);
+  if (rules.hearts) hero.hearts--;
   hero.immune = tuning.hero.immune;
   run.stats.hitsTaken++;
   run.lastHit = { type: e.type, move: e.move ?? e.type };
   events.push({ type: 'hurt', ...position(hero), ...push, by: e.type, cast: mark.cast });
-  groundOf(run).slide(hero, push.fx * .45, push.fz * .45, tuning.hero.radius, run.gates, run.solids);
+  // The scripted throw moves the hero from the point of impact.
+  if (!mark.forced) groundOf(run).slide(hero, push.fx * rules.push, push.fz * rules.push, tuning.hero.radius, run.gates, run.solids);
   if (!hero.hearts) down(run, events);
   return true;
 }
