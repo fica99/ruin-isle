@@ -92,9 +92,10 @@ def private_acl(path):
     match = re.search(rb'S-1-(?:\d+-)+\d+', sid)
     if not match:
         raise PlayError('Could not find the current Windows user SID.')
-    grant = '*' + match[0].decode() + (':(OI)(CI)F' if path.is_dir() else ':F')
-    result = subprocess.run(['icacls', str(path), '/inheritance:r', '/grant:r', grant,
-                             '/remove', '*S-1-5-18', '*S-1-5-32-544', '*S-1-3-4'],
+    # Other users lose access; the system and administrators keep theirs, so the folder can always be cleaned up.
+    rights = ':(OI)(CI)F' if path.is_dir() else ':F'
+    grants = [f'*{sid}{rights}' for sid in (match[0].decode(), 'S-1-5-18', 'S-1-5-32-544')]
+    result = subprocess.run(['icacls', str(path), '/inheritance:r', '/grant:r', *grants, '/remove', '*S-1-3-4'],
                             capture_output=True, text=True, creationflags=NO_WINDOW, timeout=10)
     if result.returncode:
         raise PlayError(f'Could not make {path} private: {result.stderr or result.stdout}')
