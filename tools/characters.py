@@ -1,6 +1,7 @@
 """Cuts the two KayKit characters down to what the game uses and gives them our colours.
 
 uv run --no-project --with pillow --with numpy python -I tools/characters.py <Rogue_Hooded.glb> <Skeleton_Warrior.glb> <public dir>
+Pass --hero-only as the fourth argument to leave the existing raider asset alone.
 """
 import io
 import json
@@ -13,7 +14,7 @@ from PIL import Image
 
 HERO_CLIPS = ['Idle', 'Running_A', '1H_Melee_Attack_Slice_Diagonal', '1H_Melee_Attack_Slice_Horizontal',
               '2H_Melee_Attack_Spin', '1H_Melee_Attack_Chop', 'Dodge_Forward', 'Hit_A', 'Death_A', 'Cheer', 'Interact',
-              'Walking_A', '2H_Melee_Idle']
+              'Walking_A', '2H_Melee_Idle', 'Jump_Start', 'Jump_Idle', 'Jump_Land']
 RAIDER_CLIPS = ['Skeletons_Awaken_Floor', 'Idle_Combat', 'Walking_D_Skeletons']
 HERO_PARTS = ['Rogue_ArmLeft', 'Rogue_ArmRight', 'Rogue_Body', 'Rogue_Head_Hooded', 'Rogue_LegLeft', 'Rogue_LegRight']
 RAIDER_PARTS = ['Skeleton_Warrior_ArmLeft', 'Skeleton_Warrior_ArmRight', 'Skeleton_Warrior_Body', 'Skeleton_Warrior_Cloak',
@@ -175,4 +176,5 @@ def trim(source, target, parts, clips, paint):
 if __name__ == '__main__':
     out = pathlib.Path(sys.argv[3])
     trim(sys.argv[1], out / 'hero.glb', HERO_PARTS, HERO_CLIPS, HERO_PAINT)
-    trim(sys.argv[2], out / 'raider.glb', RAIDER_PARTS, RAIDER_CLIPS, RAIDER_PAINT)
+    if sys.argv[4:] != ['--hero-only']:
+        trim(sys.argv[2], out / 'raider.glb', RAIDER_PARTS, RAIDER_CLIPS, RAIDER_PAINT)

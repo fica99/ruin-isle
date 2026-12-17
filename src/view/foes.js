@@ -1,9 +1,11 @@
 // How enemies look and move. The sim says what they do and when; here that becomes a pose you can read.
 import * as THREE from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { stone, toon, shared } from './light.js';
 import { bonesOf, shape, soften } from './hero.js';
 import { smoothstep } from '../geometry.js';
+import { fireCuts } from './effects.js';
 
 const ease = (value, goal, rate, dt) => value + (goal - value) * (1 - Math.exp(-rate * dt));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -95,25 +97,106 @@ outgoingLight += (uSunlight * vec3(1.5 / 1.42, 1.2 / 1.06, 1.1 / .68)) * smooths
   };
 }
 
-function makeRaider(source, parts) {
+const RAIDER_SHAPE = { leg: .96, legs: 1.42, arm: .95, arms: 1.22, body: .84, tall: 1.05, head: .74 };
+const SHADE_HEAD = burnHead + `
+uniform vec3 uFoot;
+uniform vec4 uCuts[3];
+uniform float uRising;
+`;
+const SHADE_VERTEX = `
+transformed.x += sin(transformed.y * 14. - uTime * 6.) * uGone * .23;
+transformed.y += uGone * (.80 + .65 * vnoise(position.xy * 6.));
+`;
+const SHADE_CLIP = `
+vec3 q = vAt - uFoot;
+float smoke = vnoise(q.xz * 4. + vec2(q.y * 4.8, -uTime * 1.65));
+float edge = 1. - abs(dot(n,v));
+if (q.y < (smoke - .13) * uRising * .31 || smoke < uGone * .94 + smoothstep(.71, 1., edge) * .21) discard;
+`;
+const SHADE_LIGHT = `
+outgoingLight += vec3(.14, .17, .31) * pow(edge, 2.) * (.25 + smoke * .7);
+for (int i = 0; i < 3; ++i) {
+  vec4 cut = uCuts[i];
+  float h = q.y - cut.x;
+  float across = dot(q.xz, cut.yz);
+  float vein = abs(h - across * .64 + (smoke - .5) * .06);
+  outgoingLight += vec3(2., .48, .053) * (1. - smoothstep(.012, .068, vein)) * smoothstep(.75, .23, abs(across)) * cut.w;
+}
+outgoingLight += vec3(.21, .032, .075) * uBurn * smoke;
+`;
+
+function makeSmokePool() {
+  const power = { value: 0 };
+  const material = toon({ key: 'shade-pool', head: 'uniform float uPower; varying vec2 vPool;',
+    uniforms: { uPower: power }, vertex: 'vPool = position.xz;',
+    albedo: `
+float radius = length(vPool), wisps = vnoise(vPool * 7. - uTime * .65);
+float skin = uPower * (1. - smoothstep(.42, 1.26, radius));
+if (wisps * .72 + hash1(gl_FragCoord.xy) * .2 > skin) discard;
+diffuseColor.rgb = vec3(.077, .056, .115) * (.65 + .75 * wisps);
+glow = vec3(.13, .14, .23) * smoothstep(.49,.8,wisps) * skin * .65;` });
+  const mesh = new THREE.Mesh(new THREE.CircleGeometry(1.26, 40).rotateX(-Math.PI / 2), material);
+  mesh.position.y = .065;
+  return { mesh, power };
+}
+
+function makeWisps(bones, uniforms) {
+  const at = [], index = [];
+  for (let w = 0; w < 5; w++) {
+    const side = w % 2 ? -1 : 1, x = side * (.18 + w * .025), start = at.length / 3;
+    for (let j = 0; j <= 8; j++) {
+      const t = j / 8, y = t * (.42 + .075 * w), z = -.10 - t * (.13 + w * .027);
+      const mid = x + side * t * .12, width = .083 * (1 - t) + .005;
+      at.push(mid - width, y, z, mid + width, y, z);
+      if (j) { const i = start + j * 2; index.push(i - 2, i, i - 1, i, i + 1, i - 1); }
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+  geometry.setIndex(index);
+  geometry.computeVertexNormals();
+  const mesh = new THREE.Mesh(geometry, toon({ key: 'shade-wisp', side: THREE.DoubleSide, head: SHADE_HEAD, uniforms,
+    vertex: SHADE_VERTEX + `
+transformed.x += position.y * sin(uTime * 5. - position.y * 11. + position.z * 13.) * .43;
+transformed.z += position.y * cos(uTime * 3.8 - position.y * 13.) * .48;`,
+    albedo: SHADE_CLIP + 'if (smoke < .30) discard; diffuseColor.rgb = vec3(.12,.095,.21) * smoke;',
+    after: SHADE_LIGHT }));
+  mesh.frustumCulled = false;
+  bones.chest.add(mesh);
+}
+
+function makeRaider(source, parts, shade = false) {
   const group = new THREE.Group(), inner = new THREE.Group(), model = clone(source.scene), uniforms = life();
-  const skin = toon({ key: 'raider', head: burnHead, uniforms, after: burn, map: source.map,
+  const cuts = shade ? Array.from({ length: 3 }, () => new THREE.Vector4()) : null;
+  if (shade) Object.assign(uniforms, { uFoot: { value: group.position }, uRising: { value: 0 }, uCuts: { value: cuts } });
+  const skin = shade ? toon({ key: 'shade', head: SHADE_HEAD, uniforms, vertex: SHADE_VERTEX,
+    albedo: SHADE_CLIP + 'diffuseColor.rgb = mix(vec3(.035, .025, .067), vec3(.135, .105, .24), smoke);',
+    after: SHADE_LIGHT }) : toon({ key: 'raider', head: burnHead, uniforms, after: burn, map: source.map,
     albedo: 'float lichen = vnoise(vAt.xy * 6. + vAt.z * 4.); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.22, .27, .09), smoothstep(.60, .78, lichen) * smoothstep(-.2, .6, n.y) * .8);' });
-  const eye = toon({ key: 'ember', color: 0xff7a3c, after: 'outgoingLight = vec3(2.6, .95, .30);' });
+  const eye = shade ? toon({ key: 'shade-eye', head: SHADE_HEAD + 'varying vec2 vEye;', uniforms,
+    vertex: 'vEye = position.xy;' + SHADE_VERTEX,
+    albedo: SHADE_CLIP + 'if (abs(vEye.y - 1.641 - (abs(vEye.x) - .17) * .25) > .023) discard;',
+    after: 'outgoingLight = vec3(2.3, .48, .085);' }) :
+    toon({ key: 'ember', color: 0xff7a3c, after: 'outgoingLight = vec3(2.6, .95, .30);' });
   model.traverse(o => {
     if (!o.isMesh) return;
     o.material = o.name.includes('Eyes') ? eye : skin;
-    o.castShadow = o.receiveShadow = true;
+    o.castShadow = !shade;
+    o.receiveShadow = true;
     o.frustumCulled = false;
   });
   inner.add(model);
   inner.scale.setScalar(.80);
   group.add(inner);
-  const bones = bonesOf(model), worn = stone({ moss: .8, head: burnHead, uniforms: life(), tint: 0xb9b09c });
+  const bones = bonesOf(model);
+  const blade = shade ? stone({ key: 'shade-blade', moss: 0, head: SHADE_HEAD, uniforms, vertex: SHADE_VERTEX,
+    albedo: SHADE_CLIP + 'diffuseColor.rgb = vec3(.033, .025, .055);',
+    after: 'outgoingLight += vec3(.74, .18, .048) * vStone.b * (.23 + pow(edge, 2.4));' }) :
+    stone({ moss: .8, head: burnHead, uniforms: life(), tint: 0xb9b09c });
   const add = (name, bone, place) => {
     const holder = new THREE.Group(), mesh = parts[name].clone();
-    mesh.material = worn;
-    mesh.castShadow = true;
+    mesh.material = blade;
+    mesh.castShadow = !shade;
     mesh.position.sub(new THREE.Vector3(...mesh.userData.origin));
     holder.add(mesh);
     place(holder);
@@ -121,10 +204,13 @@ function makeRaider(source, parts) {
     return holder;
   };
   add('r_blade', 'handslotr', h => h.scale.setScalar(1.32));
-  add('r_mask', 'head', h => { h.position.set(0, .12, 0); h.scale.setScalar(1.14); });
+  if (!shade) add('r_mask', 'head', h => { h.position.set(0, .12, 0); h.scale.setScalar(1.14); });
+  const pool = shade ? makeSmokePool() : null;
+  if (shade) { group.add(pool.mesh); makeWisps(bones, uniforms); }
   const mixer = new THREE.AnimationMixer(model), actions = {};
   for (const clip of source.clips) actions[clip.name] = mixer.clipAction(clip);
   let current = null;
+  let cutSlot = 0, lastCut = null;
   const play = (name, fade = .15, once = false) => {
     const next = actions[name];
     if (current === next) return next;
@@ -136,7 +222,12 @@ function makeRaider(source, parts) {
     return current = next;
   };
   return {
-    group, materials: [skin, worn], uniforms,
+    group, materials: [skin, blade], uniforms,
+    reset() {
+      if (!shade) return;
+      for (const cut of cuts) cut.w = 0;
+      cutSlot = 0; lastCut = null;
+    },
     update(e, dt, t) {
       const pace = Math.hypot(e.x - e.px, e.z - e.pz) * 60, k = e.stateTicks ? Math.min(1, t / e.stateTicks) : 0;
       let action, speed = 1;
@@ -147,18 +238,211 @@ function makeRaider(source, parts) {
         action.time = (e.state === 'tell' ? .40 * out(Math.min(1, k * 1.7)) : e.state === 'strike' ? .5 : lerp(.5, .95, Math.min(1, t / 26))) * length;
         if (e.state === 'tell' && k > .93) action.time = lerp(.40, .52, (k - .93) / .07) * length;
         speed = 0;
-      } else if (e.state === 'spawn') { action = play('Skeletons_Awaken_Floor', 0, true); action.time = Math.min(1, k) * action.getClip().duration * .98; speed = 0; }
-      else if (e.state === 'dead') { action = play('Death_A', .08, true); speed = 1.5; }
+      } else if (e.state === 'spawn' && !shade) { action = play('Skeletons_Awaken_Floor', 0, true); action.time = Math.min(1, k) * action.getClip().duration * .98; speed = 0; }
+      else if (e.state === 'dead' && !shade) { action = play('Death_A', .08, true); speed = 1.5; }
       else if (e.state === 'flinch') { action = play('Hit_A', .05, true); speed = 1.6; }
       else if (pace > .3) { action = play('Walking_D_Skeletons', .18); speed = .9 + pace * .22; }
       else action = play('Idle_Combat', .2);
       action.timeScale = speed;
       mixer.update(dt);
-      shape(bones, { leg: .96, legs: 1.42, arm: .95, arms: 1.22, body: .84, tall: 1.05, head: .74 });
+      shape(bones, RAIDER_SHAPE);
       inner.position.y = .20;
       inner.rotation.x = e.state === 'tell' ? -.10 * k : e.state === 'strike' || e.state === 'recover' ? .18 * Math.max(0, 1 - t / 30) : 0;
-      const sink = e.state === 'spawn' ? 0 : 0;
-      group.position.y += sink;
+      if (shade) {
+        const rising = e.state === 'spawn' ? 1 - smoothstep(0, .94, k) : 0;
+        uniforms.uRising.value = rising;
+        pool.power.value = e.state === 'spawn' ? Math.min(1, k * 12) * (1 - smoothstep(.50, 1, k)) : 0;
+        pool.mesh.visible = pool.power.value > 0;
+        inner.position.y -= 2.25 * rising;
+        if (e.state === 'dead') inner.position.y += k * k * .95;
+        for (const cut of cuts) cut.w = Math.max(0, cut.w - dt / 1.25);
+        const hit = fireCuts.get(e);
+        if (hit && hit !== lastCut) {
+          lastCut = hit;
+          cuts[cutSlot++ % cuts.length].set(.98 + .15 * hit.index, hit.fz, -hit.fx, 1);
+        }
+      }
+    }
+  };
+}
+
+const SHADOW_HEAD = /* glsl */`
+uniform vec3 uElbowL, uElbowR, uTipL, uTipR;
+uniform vec4 uHoles[4];
+uniform float uRise, uOpen, uBend, uHood;
+varying vec3 vProfile, vBody;
+varying float vPart;
+`;
+
+function shadowGeometry() {
+  const profile = (points, count) => new THREE.LatheGeometry(points.map(p => new THREE.Vector2(...p)), count);
+  const body = profile([[0, -.04], [1.99, .02], [1.82, .20], [1.18, .75], [1.02, 1.25], [1.07, 2.0], [1.43, 3.02],
+    [1.57, 3.64], [1.35, 4.02], [.91, 4.29], [.45, 4.45], [0, 4.47]], 32);
+  body.scale(1, 1, .70);
+  const hood = profile([[0, 3.87], [.67, 4.01], [.97, 4.36], [1.05, 4.92], [.91, 5.42], [.56, 5.8],
+    [.21, 6.01], [0, 6.06]], 32);
+  const p = hood.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i), z = p.getZ(i);
+    p.setZ(i, Math.min(.81, z) - smoothstep(5.1, 6.06, y) * .28);
+  }
+  hood.computeVertexNormals();
+  const sleeve = () => profile([[.66, 0], [.67, .12], [.61, .29], [.52, .45], [.40, .62], [.35, .77], [.24, .89],
+    [.13, .96], [.02, 1]], 16);
+  const core = new THREE.SphereGeometry(1, 14, 10).scale(.33, .58, .22).translate(0, 2.25, .82);
+  const pieces = [body, hood, sleeve(), sleeve(), core];
+  for (let i = 0; i < pieces.length; i++) {
+    const part = new Float32Array(pieces[i].attributes.position.count).fill(i);
+    pieces[i].setAttribute('aPart', new THREE.BufferAttribute(part, 1));
+  }
+  const geometry = mergeGeometries(pieces);
+  for (const piece of pieces) piece.dispose();
+  return geometry;
+}
+
+function makeShadow() {
+  const group = new THREE.Group();
+  const uniforms = { ...life(), uElbowL: { value: new THREE.Vector3() }, uElbowR: { value: new THREE.Vector3() },
+    uTipL: { value: new THREE.Vector3() }, uTipR: { value: new THREE.Vector3() },
+    uHoles: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
+    uRise: { value: 0 }, uBend: { value: 0 }, uHood: { value: 0 }, uOpen: { value: 0 } };
+  const skin = toon({ key: 'shadow', side: THREE.DoubleSide, head: SHADOW_HEAD, vertexHead: 'attribute float aPart;', uniforms,
+    vertex: /* glsl */`
+vProfile = position;
+vPart = aPart;
+if (aPart > 1.5 && aPart < 3.5) {
+  bool left = aPart < 2.5;
+  float s = left ? -1. : 1., t = position.y;
+  vec3 shoulder = vec3(s * 1.21, 3.65, .02);
+  vec3 elbow = left ? uElbowL : uElbowR, tip = left ? uTipL : uTipR;
+  vec3 mid = mix(shoulder, elbow, t), end = mix(elbow, tip, t);
+  vec3 d = normalize(end - mid);
+  vec3 across = normalize(cross(d, vec3(.12, .17, 1.)));
+  transformed = mix(mid, end, t) + across * position.x + cross(d, across) * position.z * mix(.94, .35, t);
+}
+if (aPart > .5 && aPart < 1.5) {
+  float peak = smoothstep(4.7, 6.06, transformed.y);
+  transformed.x *= mix(1., .79 - peak * .20, uHood);
+  transformed.y = mix(transformed.y, 4.26 + (transformed.y - 4.26) * .88 + peak * peak * .38, uHood);
+  transformed.z += peak * uHood * .18;
+}
+float sheet = vnoise(transformed.xy * 2.8 + vec2(transformed.z * 2., -uTime * .72));
+transformed.x += (sheet - .5) * .24 * (1. - smoothstep(.45, 1.55, transformed.y));
+transformed.xz += vec2(sin(uTime * 2. + transformed.y * 3.), cos(uTime * 1.3 - transformed.y * 2.)) * .065;
+transformed.z += uBend * pow(max(0., transformed.y / 6.), 2.) * 2.7;
+transformed.y *= mix(1., .72, uOpen);
+transformed.y -= (1. - uRise) * 6.01;
+vBody = transformed;`,
+    albedo: /* glsl */`
+if (vBody.y < .025) discard;
+float smoke = vnoise(vProfile.xy * 3.9 + vec2(vProfile.z * 4.2, -uTime * .91));
+float seam = vnoise(vProfile.xz * 7. + vProfile.y * 2. - uTime * .39);
+if (vPart > 1.5 && vPart < 3.5) {
+  n = normalize(cross(dFdx(vAt), dFdy(vAt)));
+}
+float edge = 1. - abs(dot(n, v));
+float shred = smoothstep(.61, 1., edge) * .61 + (1. - smoothstep(.04, .85, vBody.y)) * .34;
+if (smoke * .79 + .21 * hash1(gl_FragCoord.xy) < shred) discard;
+vec3 cold = mix(vec3(.045, .034, .095), vec3(.138, .118, .25), smoke);
+diffuseColor.rgb = cold;
+float front = smoothstep(.24, .61, vProfile.z);
+if (vPart > .5 && vPart < 1.5) {
+  float mask = front * (1. - smoothstep(.56, .87, abs(vProfile.x)));
+  diffuseColor.rgb *= 1. - mask * .84;
+  float x = abs(vProfile.x) - .36;
+  float y = vProfile.y - 4.88 - x * .30;
+  float eyes = (1. - smoothstep(.73, 1., abs(x) / .21 + abs(y) / .065)) * front;
+  glow += vec3(2.6, .58, .11) * eyes * mix(1., .24, uOpen);
+}
+if (vPart < .5 && front > .15) {
+  float aperture = length(vec2(vProfile.x / .55, (vProfile.y - 2.25) / .83)) + .15 * seam;
+  if (aperture < uOpen * .92) discard;
+  glow += vec3(1.18, .23, .05) * (1. - smoothstep(.0, .22, abs(aperture - uOpen * .91))) * uOpen;
+}
+if (vPart > 3.5) {
+  if (uOpen < .23) discard;
+  glow += vec3(2.1, .69, .13) * uOpen * (.63 + .37 * smoke);
+}
+if (vPart < .5) for (int i = 0; i < 4; ++i) {
+  vec4 hole = uHoles[i];
+  vec2 radial = normalize(vProfile.xz + vec2(.0001));
+  float gap = length(vec2((1. - dot(radial, hole.xz)) * 3.6, (vProfile.y - hole.y) * .72));
+  gap += (seam - .5) * .11;
+  if (hole.w > .001 && gap < hole.w * .25) discard;
+  glow += vec3(2.05, .48, .07) * hole.w * (1. - smoothstep(.012, .10, abs(gap - hole.w * .25)));
+}`,
+    after: 'outgoingLight += vec3(.13, .17, .31) * pow(edge, 1.95) * (.36 + smoke * .8);'
+  });
+  const mesh = new THREE.Mesh(shadowGeometry(), skin);
+  mesh.frustumCulled = false;
+  mesh.receiveShadow = true;
+  group.add(mesh);
+  const elbowL = uniforms.uElbowL.value, elbowR = uniforms.uElbowR.value;
+  const tipL = uniforms.uTipL.value, tipR = uniforms.uTipR.value, holes = uniforms.uHoles.value;
+  let focusX = 0, focusZ = 0, cast = null, lastCut = null, cutSlot = 0;
+  return {
+    group, materials: [skin], uniforms,
+    reset() { cast = lastCut = null; cutSlot = 0; for (const hole of holes) hole.w = 0; },
+    update(e, dt, tick, run) {
+      const k = Math.min(1, tick / (e.stateTicks || 1));
+      uniforms.uRise.value = e.state === 'wake' ? smoothstep(0, 1, tick / run.tuning.shadow.wake) : 1;
+      const tell = e.state === 'tell', strike = e.state === 'strike', recover = e.state === 'recover';
+      const attack = tell || strike || recover;
+      let bend = 0, hood = 0, open = 0;
+      const breathe = Math.sin(shared.uTime.value * 2.4) * .12;
+      elbowL.set(-2.1, 2.42, .18); elbowR.set(2.1, 2.42, .18);
+      tipL.set(-2.25, .91 + breathe, .8); tipR.set(2.25, .91 - breathe, .8);
+      if (tell && cast !== e.cast) {
+        cast = e.cast;
+        focusX = run.hero.x; focusZ = run.hero.z;
+        for (const mark of run.marks) if (mark.cast === cast) { focusX = mark.x; focusZ = mark.z; break; }
+      }
+      if (attack && e.move === 'slam') {
+        const raised = tell ? smoothstep(0, .45, k) * (1 - smoothstep(.90, 1, k)) : 0;
+        const down = tell ? smoothstep(.90, 1, k) : strike ? 1 : 1 - smoothstep(8, 41, tick);
+        const dx = focusX - e.x, dz = focusZ - e.z;
+        const z = Math.min(7, Math.max(1.4, dx * e.fx + dz * e.fz));
+        const x = Math.max(-2.2, Math.min(2.2, dx * e.fz - dz * e.fx));
+        bend = down * .58 - raised * .15;
+        elbowL.set(lerp(-2.1, x - 1.55, down), 2.42 + raised * 2.8 - down * .91, down * z * .58);
+        elbowR.set(lerp(2.1, x + 1.55, down), 2.42 + raised * 2.8 - down * .91, down * z * .58);
+        tipL.set(lerp(-2.25, x - .93, down), .91 + raised * 5.39 - down * .8, .8 + down * (z - .8));
+        tipR.set(lerp(2.25, x + .93, down), .91 + raised * 5.39 - down * .8, .8 + down * (z - .8));
+      } else if (attack && e.move === 'sweep') {
+        const extend = tell ? smoothstep(0, .31, k) : strike ? 1 : 1 - smoothstep(12, 46, tick);
+        const swing = tell ? smoothstep(.74, 1, k) * .72 : strike ? .74 : lerp(.74, 1, smoothstep(0, 14, tick));
+        const a = -2.18 + swing * 4.31, length = lerp(2.4, run.tuning.shadow.sweep.reach, extend);
+        elbowL.set(Math.sin(a - .37) * length * .60, lerp(2.42, .54, extend), Math.cos(a - .37) * length * .60);
+        tipL.set(Math.sin(a) * length, lerp(.91, .28, extend), Math.cos(a) * length);
+        tipR.set(lerp(2.25, 2.85, extend), .91 + extend * 2.75, .8 - extend * 1.73);
+        bend = extend * .34;
+      } else if (attack && e.move === 'last') {
+        const finish = 1 - smoothstep(9, 78, tick);
+        const reach = tell ? smoothstep(0, .62, k) : strike ? 1 : finish;
+        const close = tell ? smoothstep(.48, 1, k) : strike ? 1 : finish;
+        const h = run.hero, dx = h.x - e.x, dz = h.z - e.z;
+        const x = Math.max(-5, Math.min(5, dx * e.fz - dz * e.fx)), z = Math.max(1.4, dx * e.fx + dz * e.fz);
+        bend = reach * 1.18; hood = close;
+        const width = lerp(3.25, .31, close), forward = Math.min(z, 7.6);
+        elbowL.set(-2.1 - reach, 2.42 + reach * 1.18, forward * reach * .53);
+        elbowR.set(2.1 + reach, 2.42 + reach * 1.18, forward * reach * .53);
+        tipL.set(lerp(-2.25, x - width, reach), lerp(.91, 2.70 - close * 1.19, reach), lerp(.8, forward + .71, reach));
+        tipR.set(lerp(2.25, x + width, reach), lerp(.91, 2.70 - close * 1.19, reach), lerp(.8, forward + .71, reach));
+      } else if (e.state === 'tired') {
+        open = smoothstep(0, 14, tick) * (1 - smoothstep(e.stateTicks - 13, e.stateTicks, tick));
+        bend = open * .61;
+        tipL.set(-2.6, .22 + breathe, 1.05); tipR.set(2.6, .22 - breathe, 1.05);
+      }
+      uniforms.uOpen.value = open;
+      uniforms.uBend.value = bend;
+      uniforms.uHood.value = hood;
+      for (const hole of holes) hole.w = Math.max(0, hole.w - dt / 2.4);
+      const hit = fireCuts.get(e);
+      if (hit && hit !== lastCut) {
+        lastCut = hit;
+        const c = Math.cos(group.rotation.y), s = Math.sin(group.rotation.y);
+        holes[cutSlot++ % holes.length].set(hit.fz * s - hit.fx * c, 1.48 + .27 * hit.index, -hit.fx * s - hit.fz * c, 1);
+      }
     }
   };
 }
@@ -291,7 +575,7 @@ export function makeWarden(parts) {
 export async function makeFoes({ kinds, parts, files, clips, ground }, breathe) {
   const group = new THREE.Group(), live = new Map(), spare = {};
   let source;
-  if (kinds.raider || kinds.shade || kinds.shadow) {
+  if (kinds.raider || kinds.shade) {
     const raider = files.raider, geometries = new Set();
     let map;
     raider.scene.traverse(o => {
@@ -303,9 +587,7 @@ export async function makeFoes({ kinds, parts, files, clips, ground }, breathe) 
   const meshes = { ...parts };
   for (const file of Object.values(files)) file.scene.traverse(o => { if (o.isMesh) meshes[o.name] ??= o; });
   const make = { blob: makeBlob, raider: () => makeRaider(source, meshes), tusker: () => makeTusker(meshes), warden: () => makeWarden(meshes),
-    // Blockout stand-ins of the temple until their own bodies come.
-    shade: () => makeRaider(source, meshes),
-    shadow: () => { const f = makeRaider(source, meshes); f.group.children[0].scale.setScalar(3.2); return f; } };
+    shade: () => makeRaider(source, meshes, true), shadow: makeShadow };
   function makeBody(type) {
     const f = make[type]();
     f.type = type;
@@ -324,6 +606,7 @@ export async function makeFoes({ kinds, parts, files, clips, ground }, breathe) 
   const seen = new Set();
   function park(id, f) {
     f.group.visible = false;
+    f.reset?.();
     spare[f.type].push(f);
     live.delete(id);
   }
@@ -349,7 +632,7 @@ export async function makeFoes({ kinds, parts, files, clips, ground }, breathe) 
         f.group.position.set(x, ground(x, z) ?? f.group.position.y, z);
         f.group.rotation.y = f.yaw;
         f.x = x; f.z = z;
-        f.update(e, dt, e.stateTick + mix);
+        f.update(e, dt, e.stateTick + mix, run);
         f.uniforms.uBurn.value = ease(f.uniforms.uBurn.value, e.burn > 0 ? 1 : 0, 8, dt);
         f.uniforms.uGone.value = e.state === 'dead' ? smoothstep(e.type === 'warden' ? .55 : .35, 1, (e.stateTick + mix) / e.stateTicks) * 1.05 : 0;
         const flash = e.flash < 4 ? (e.type === 'warden' ? .42 : .9) : 0;

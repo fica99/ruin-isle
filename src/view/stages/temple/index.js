@@ -1,17 +1,30 @@
-// The night temple of the prologue. Grey blockout at true scale: the place is read from levels/temple/land.js.
+// The night temple of the prologue: stairs that crumble behind you, a court, a terrace over the sea, the door and the Shadow.
 import * as THREE from 'three';
 import { createRun, step } from '../../../sim.js';
 import { ground as land, SEA, SPOTS, STAIRS } from '../../../levels/temple/land.js';
 import { makeSky } from '../../sky.js';
+import { makeShaft } from '../../effects.js';
+import { air } from '../../mood.js';
+import { makeFires } from './fire.js';
+import { makeStorm } from './storm.js';
+import { layout } from './layout.js';
 import { camera } from './camera.js';
 import { mood } from './mood.js';
 
-export const files = ['raider'];
+export const files = ['temple', 'raider'];
 export const foes = { shade: 2, shadow: 1 };
-
-const RISE = .16;
-// [z from, z to, y from, y to, half width]
-const FLIGHTS = [[-10, -46, 0, 13, 3.6], [-56, -92, 13, 26, 3.6], [-108, -124, 26, 32, 3.6]];
+// The island far to the south-east, seen from the terrace: where its four fires burn. [x, z, height of the fire's foot]
+const ISLAND = [[150, 70, 14], [235, 10, 22], [300, 115, 18], [190, 175, 9]];
+// The temple's four lights, in the order they die: the left tower, the right tower, the dome, the door.
+const LIGHTS = [[38, 63.6, -158, 7, 120], [66, 63.6, -158, 7, 120], [52, 61.6, -168, 10, 160], [52, 33.6, -152.4, 6, 12]];
+// Rain, sea and the sky's reflection on stone that faces up: wet, it catches the cold light and every flash.
+const WET = /* glsl */`
+float wet = smoothstep(.55, .95, n.y) * (.55 + .45 * vnoise(vAt.xz * .8));
+vec3 sky = skyColor(normalize(reflect(-v, n) + vec3(0., .05, 0.)));
+outgoingLight += sky * wet * (.10 + .55 * pow(1. - max(dot(n, v), 0.), 4.)) * ao;`;
+export const PIECES = ['court', 'doorcourt', 'front', 'tower_left', 'tower_right', 'dome', 'lip'];
+const METRES = STAIRS.south - STAIRS.lip;
+const NIGHT = 0x9aa3b8;                                 // the stone's own colour under a cold night
 
 function picture(name, ticks, at, to, lens = 48) {
   const run = createRun({ seed: 7, level: 'temple', step: name });
@@ -19,93 +32,112 @@ function picture(name, ticks, at, to, lens = 48) {
   return { run, at, to, lens };
 }
 
-function makeStairs(stone) {
-  const steps = [];
-  for (const [z0, z1, y0, y1, half] of FLIGHTS) {
-    const count = Math.round((y1 - y0) / RISE), run = (z1 - z0) / count;
-    for (let i = 0; i < count; i++) steps.push({ z: z0 + run * (i + .5), y: y0 + RISE * (i + 1), depth: Math.abs(run), half, crumbles: z0 === STAIRS.south });
-  }
-  const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), stone, steps.length), m = new THREE.Matrix4();
-  steps.forEach((s, i) => {
-    // Each step reaches down to the one below: no light through the flight.
-    const tall = RISE * 3 + 1;
-    m.compose(new THREE.Vector3(0, s.y - tall / 2, s.z), new THREE.Quaternion(), new THREE.Vector3(s.half * 2, tall, s.depth + .02));
-    mesh.setMatrixAt(i, m);
+const turn = new THREE.Euler(0, 0, 0, 'YXZ'), q = new THREE.Quaternion(), p = new THREE.Vector3(), size = new THREE.Vector3(), m = new THREE.Matrix4();
+function instances(geometry, material, list, shadows = true) {
+  const mesh = new THREE.InstancedMesh(geometry, material, list.length);
+  list.forEach((s, i) => {
+    turn.set(s.tilt, s.yaw, s.roll ?? 0);
+    mesh.setMatrixAt(i, m.compose(p.set(s.x, s.y, s.z), q.setFromEuler(turn), size.set(s.sx, s.sy, s.sz)));
   });
-  mesh.castShadow = mesh.receiveShadow = true;
-  return { mesh, steps };
-}
-
-function slab(stone, x0, x1, z0, z1, top, depth = 3) {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, depth, z1 - z0), stone);
-  mesh.position.set((x0 + x1) / 2, top - depth / 2, (z0 + z1) / 2);
-  mesh.castShadow = mesh.receiveShadow = true;
+  mesh.castShadow = shadows;
+  mesh.receiveShadow = true;
+  mesh.computeBoundingSphere();
   return mesh;
 }
-function disc(stone, x, z, radius, top, depth = 3) {
-  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, depth, 48), stone);
-  mesh.position.set(x, top - depth / 2, z);
-  mesh.castShadow = mesh.receiveShadow = true;
-  return mesh;
-}
+const byPiece = list => list.reduce((all, s) => ((all[s.piece] ??= []).push(s), all), {});
 
-export async function build(kit, _files, breathe) {
-  const { renderer, toon } = kit;
-  const group = new THREE.Group();
-  const grey = toon({ key: 'temple-grey', color: 0x8a8f99 }), dark = toon({ key: 'temple-dark', color: 0x5a6070 });
-  const { fight, terraceStart, terraceEnd, doorCourt, door } = SPOTS;
-  const stairs = makeStairs(grey);
-  group.add(stairs.mesh);
-  group.add(
-    slab(grey, -5.5, 5.5, -10, 10, 0),
-    slab(grey, -4.6, 4.6, -56, -46, 13),
-    slab(grey, -4.2, 4.2, -97, -92, 26),
-    slab(grey, -4.2, 4.2, -108, -99.2, 26),
-    slab(grey, -3.6, 3.6, -128, -124, 32),
-    disc(grey, fight.x, fight.z, 10, 32),
-    slab(grey, terraceStart.x - 2, terraceEnd.x + 4, terraceStart.z - 3.2, terraceStart.z + 3.2, 33.5, 4),
-    disc(grey, doorCourt.x, doorCourt.z, 12, 33.5),
-    slab(grey, door.x - 2.5, door.x + 2.5, -153, -148, 33.5)
-  );
-  await breathe();
-  // The temple front with its door, two towers and a dome behind.
-  const front = new THREE.Group();
-  front.add(slab(dark, door.x - 16, door.x - 2.5, door.z - 2, door.z, 33.5 + 14, 14));
-  front.add(slab(dark, door.x + 2.5, door.x + 16, door.z - 2, door.z, 33.5 + 14, 14));
-  front.add(slab(dark, door.x - 2.5, door.x + 2.5, door.z - 2, door.z, 33.5 + 14, 6));
-  for (const side of [-1, 1]) {
-    const tower = new THREE.Mesh(new THREE.CylinderGeometry(3, 3.6, 30, 12), dark);
-    tower.position.set(door.x + side * 13, 33.5 + 15, door.z - 5);
-    front.add(tower);
+// Each block of flight 2 drops from the tick its metre was lost: a function of story.lost alone, so a restored run looks the same.
+const CRUMBLE_HEAD = `attribute float aMetre; attribute float aSeed; uniform float uLost[${METRES}]; uniform float uTick;\n`;
+const CRUMBLE = /* glsl */`
+float lostAt = uLost[int(aMetre)], fallen = max(0., uTick - lostAt - aSeed * 14.) / 60.;
+if (fallen > 0.) {
+  float spin = fallen * (1.4 + aSeed * 2.2);
+  transformed.yz = mat2(cos(spin), -sin(spin), sin(spin), cos(spin)) * transformed.yz;
+  transformed.x += (aSeed - .5) * fallen * 2.;
+  transformed.y -= 4.9 * fallen * fallen + fallen * .6;
+  if (fallen > 2.6) transformed *= 0.;
+}`;
+
+export async function build(kit, { temple: file }, breathe) {
+  const { renderer, stone, toon } = kit;
+  const group = new THREE.Group(), parts = {};
+  file.scene.traverse(o => { if (o.isMesh) parts[o.name] = o; });
+  const rock = stone({ tint: NIGHT, moss: .06, key: 'temple', after: WET });
+  const lost = new Array(METRES).fill(1e9), uniforms = { uLost: { value: lost }, uTick: { value: 0 } };
+  const falling = stone({ tint: NIGHT, moss: .06, key: 'temple-crumble', after: WET, vertexHead: CRUMBLE_HEAD, vertex: CRUMBLE, uniforms });
+
+  for (const name of PIECES) {
+    const mesh = parts[name];
+    mesh.material = rock;
+    mesh.castShadow = mesh.receiveShadow = true;
+    group.add(mesh);
   }
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(9, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), dark);
-  dome.position.set(door.x, 33.5 + 14, door.z - 12);
-  front.add(dome);
-  group.add(front);
-  // The cliff under all of it, down to the sea.
-  const rock = toon({ key: 'temple-rock', color: 0x3c4150 });
-  group.add(slab(rock, -14, 70, -170, -125, 31.9, 40), slab(rock, -12, 12, -125, -100, 25.9, 34));
-  const sea = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), toon({ key: 'temple-sea', color: 0x0d2230 }));
+  const placed = layout();
+  for (const list of [placed.steps, placed.flags, placed.walls, placed.copes, placed.rocks, placed.braziers, placed.posts]) {
+    for (const [piece, stones] of Object.entries(byPiece(list))) group.add(instances(parts[piece].geometry, rock, stones, piece !== 'k_rock0' && list !== placed.flags));
+    await breathe();
+  }
+  for (const [piece, stones] of Object.entries(byPiece(placed.crumbling))) {
+    const geometry = parts[piece].geometry.clone();
+    geometry.setAttribute('aMetre', new THREE.InstancedBufferAttribute(new Float32Array(stones.map(s => s.metre)), 1));
+    geometry.setAttribute('aSeed', new THREE.InstancedBufferAttribute(new Float32Array(stones.map((s, i) => (i * .618) % 1)), 1));
+    const mesh = instances(geometry, falling, stones, false);
+    mesh.frustumCulled = false;                          // the blocks leave their bounds as they fall
+    group.add(mesh);
+  }
+  await breathe();
+
+  // Far island: the kit's rocks, very large and low.
+  const far = [];
+  ISLAND.forEach(([x, z, y], i) => {
+    for (let k = 0; k < 5; k++) {
+      const a = k * 2.4 + i, r = 18 + k * 9;
+      far.push({ piece: `k_rock${(i + k) % 3}`, x: x + Math.cos(a) * r, y: SEA + y * (.4 + .12 * k) - 4, z: z + Math.sin(a) * r, sx: 30 + k * 6, sy: y * (.55 - k * .06), sz: 26 + k * 5, yaw: a, tilt: 0 });
+    }
+  });
+  for (const [piece, stones] of Object.entries(byPiece(far))) group.add(instances(parts[piece].geometry, rock, stones, false));
+
+  // Fires: braziers, the island's four with their reflections, the smoke of each that dies.
+  const flames = [
+    ...placed.braziers.map(b => ({ x: b.x, y: b.y + 1.12, z: b.z, size: .9 })),
+    ...ISLAND.map(([x, z, y]) => ({ x, y: SEA + y, z, size: 13 })),
+    ...ISLAND.map(([x, z]) => ({ x, y: SEA + .15, z, size: 9, kind: 1 })),
+    ...ISLAND.map(([x, z, y]) => ({ x, y: SEA + y + 8, z, size: 26, kind: 2, life: 0 }))
+  ];
+  const fires = makeFires(flames), first = placed.braziers.length, island = ISLAND.length;
+  group.add(fires.mesh);
+  const beams = LIGHTS.map(([x, y, z, width, tall]) => {
+    const beam = makeShaft(0xffb060, width, tall, .5);
+    beam.mesh.position.set(x, y, z);
+    beam.uniforms.uPower.value = 2;
+    group.add(beam.mesh);
+    return beam;
+  });
+
+  const sea = new THREE.Mesh(new THREE.PlaneGeometry(2400, 2400), toon({ key: 'temple-sea', color: 0x0b1c28 }));
   sea.rotation.x = -Math.PI / 2;
   sea.position.y = SEA;
   group.add(sea);
   const sky = makeSky(renderer, mood, kit.phone);
   group.add(sky.dome);
+  group.updateMatrixWorld(true);
+  group.traverse(o => { o.matrixAutoUpdate = o.matrixWorldAutoUpdate = false; });
+  const storm = makeStorm(kit.cue);
+  group.add(storm.group);
+  // The mood as built, so that each dead fire can take one step colder from it.
+  const base = Object.fromEntries(['sunlight', 'skylight', 'horizonSun', 'middleSun'].map(key => ['u' + key[0].toUpperCase() + key.slice(1), new THREE.Vector3(...mood[key])]));
+  const colder = new THREE.Vector3();
+  let cold = 0, coldShown = -1;
+  const burn = new Float32Array(island), lights = new Float32Array(LIGHTS.length);
 
-  // Crumbling: every step of flight 2 that lies inside the lost part drops away.
-  const fallen = stairs.steps.map(s => s.crumbles);
-  const hidden = new THREE.Matrix4().makeScale(0, 0, 0), shown = [];
-  for (let i = 0; i < stairs.steps.length; i++) { const a = new THREE.Matrix4(); stairs.mesh.getMatrixAt(i, a); shown.push(a); }
-  let edge = null, shown_run = null;
-  function crumble(run) {
-    const at = run.story?.crumble ?? STAIRS.south;
-    if (at === edge) return;
-    edge = at;
-    stairs.steps.forEach((s, i) => {
-      if (!fallen[i]) return;
-      stairs.mesh.setMatrixAt(i, s.z > at && s.z < STAIRS.south ? hidden : shown[i]);
-    });
-    stairs.mesh.instanceMatrix.needsUpdate = true;
+  let shown = null, count = 0;
+  function readLost(run) {
+    const list = run.story?.lost ?? [];
+    if (list.length === count && run === shown) return;
+    shown = run;
+    count = list.length;
+    lost.fill(1e9);
+    for (let i = 0; i < list.length && i < METRES; i++) lost[i] = list[i];
   }
 
   const views = [
@@ -114,11 +146,42 @@ export async function build(kit, _files, breathe) {
     picture('shadow', 120, [44, 37, -130], [52, 38, -146], 50)
   ];
   return {
-    name: 'temple', group, mood, camera, views,
-    ground: (x, z) => shown_run && land.hole(x, z, shown_run) ? null : land.height(x, z),
-    reset(run) { shown_run = run; edge = null; crumble(run); },
-    dispose() { sky.dispose(); },
+    name: 'temple', group, mood, camera, views, reach: 40,
+    ground: (x, z) => shown && land.hole(x, z, shown) ? null : land.height(x, z),
+    reset(run) {
+      shown = null;
+      readLost(run);
+      for (let i = 0; i < island; i++) burn[i] = run.story?.fires?.[i] ?? 1;
+      for (let i = 0; i < lights.length; i++) lights[i] = run.story?.lights?.[i] ?? 1;
+      coldShown = -1;
+    },
+    dispose() { sky.dispose(); fires.dispose(); storm.dispose(); for (const mesh of group.children) if (mesh.isInstancedMesh && mesh.material === falling) mesh.geometry.dispose(); },
     event() {},
-    update(run) { shown_run = run; crumble(run); }
+    update(run, frame) {
+      readLost(run);
+      uniforms.uTick.value = run.tick + (frame.mix ?? 1);
+      const { story } = run, dt = frame.real, life = fires.values;
+      // A dying fire sinks in a second and a half and leaves smoke for a few more.
+      for (let i = 0; i < island; i++) {
+        const want = story.fires?.[i] ?? 1;
+        burn[i] = want ? 1 : Math.max(0, burn[i] - dt / 1.5);
+        life[first + i] = burn[i];
+        life[first + island + i] = burn[i] * (.7 + .3 * Math.sin(frame.time * 9 + i));
+        life[first + island * 2 + i] = want ? 0 : Math.min(1, burn[i] * 3) * .4 + Math.max(0, 1 - Math.abs(1 - burn[i] - .3) * 1.3) * .8;
+      }
+      fires.changed();
+      for (let i = 0; i < lights.length; i++) {
+        lights[i] = story.lights?.[i] ? 1 : Math.max(0, lights[i] - dt / .6);
+        beams[i].uniforms.uPower.value = 2 * lights[i] * lights[i];
+      }
+      cold = (story.fires ?? []).filter(f => !f).length;
+      if (cold !== coldShown) {
+        coldShown = cold;
+        const k = 1 - cold * .07;
+        // Each one takes some light and some warmth: the blue stays, the rest goes.
+        for (const key in base) air[key].value.copy(base[key]).multiplyScalar(k).multiply(colder.set(1 - cold * .05, 1 - cold * .03, 1));
+      }
+      storm.update(frame, frame.calm, frame.camera);
+    }
   };
 }

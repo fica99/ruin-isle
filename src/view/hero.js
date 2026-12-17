@@ -1,10 +1,60 @@
 // The hero: a KayKit rig with our own proportions, a cape and a scarf that hang on real cloth, and a blade that leaves light.
 import * as THREE from 'three';
-import { stone, toon, shared } from './light.js';
+import { NOISE, stone, toon, shared } from './light.js';
+import { bladePoses, heroCues } from './effects.js';
+import { levelOf } from '../levels/index.js';
 
 const ease = (value, goal, rate, dt) => value + (goal - value) * (1 - Math.exp(-rate * dt));
 export const HERO_SCALE = .74;
 const SIDES = ['l', 'r'], PROPORTIONS = { leg: .98, legs: 1.34, arm: .96, arms: 1.12, body: .86, tall: 1.06, head: .70 };
+
+function makeFlame() {
+  const at = [], uv = [], indices = [];
+  for (let plane = 0; plane < 3; plane++) {
+    const a = plane * Math.PI / 3, first = at.length / 3;
+    for (let i = 0; i <= 14; i++) {
+      const y = i / 14;
+      for (let j = -1; j <= 1; j++) {
+        at.push(Math.cos(a) * j, y, Math.sin(a) * j);
+        uv.push(j, y);
+      }
+      if (i) for (let k = 0; k < 2; k++) {
+        const v = first + i * 3 + k;
+        indices.push(v - 3, v, v - 2, v - 2, v, v + 1);
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geometry.setIndex(indices);
+  const mesh = new THREE.Mesh(geometry, new THREE.ShaderMaterial({
+    uniforms: { uTime: shared.uTime }, side: THREE.DoubleSide,
+    vertexShader: `uniform float uTime; varying vec2 vFlame;
+void main() {
+  vFlame = uv;
+  float y = position.y, beat = sin(y * 12. - uTime * 14.);
+  float w = mix(.14, .30, smoothstep(.02, .25, y)) * (1. - smoothstep(.55, 1.06, y));
+  vec3 p = vec3(position.x * w, .17 + y * 1.39, position.z * w);
+  p.x += beat * y * y * .18;
+  p.z += sin(y * 18. - uTime * 11.) * y * .095;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.);
+}`,
+    fragmentShader: `uniform float uTime; varying vec2 vFlame;
+${NOISE}
+void main() {
+  float y = vFlame.y, x = abs(vFlame.x);
+  float grain = vnoise(vec2(vFlame.x * 3.5, y * 9. - uTime * 4.));
+  float tongue = .32 + grain * .69;
+  if (x > tongue || y > .85 + grain * .14) discard;
+  vec3 c = mix(vec3(1.65, .19, .018), vec3(1.8, .69, .05), 1. - smoothstep(.3, 1., x / tongue));
+  float core = (1. - smoothstep(.12, .45, x)) * (1. - smoothstep(.52, .84, y));
+  gl_FragColor = vec4(mix(c, vec3(2.6, 2.24, 1.32), core), 1.);
+}`
+  }));
+  mesh.frustumCulled = mesh.visible = false;
+  return mesh;
+}
 
 /** Longer legs, smaller head, narrower body: the toy becomes a traveller. Call after the mixer. */
 export function shape(bones, s) {
@@ -78,6 +128,13 @@ class Cloth {
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     this.fresh = true;
   }
+  tie(a, b, length) {
+    const { at, columns } = this;
+    const dx = at[b] - at[a], dy = at[b + 1] - at[a + 1], dz = at[b + 2] - at[a + 2], d = Math.hypot(dx, dy, dz) || 1e-5;
+    const push = (d - length) / d, fa = a < columns * 3 ? 0 : b < columns * 3 ? 1 : .5, fb = b < columns * 3 ? 0 : a < columns * 3 ? 1 : .5;
+    at[a] += dx * push * fa; at[a + 1] += dy * push * fa; at[a + 2] += dz * push * fa;
+    at[b] -= dx * push * fb; at[b + 1] -= dy * push * fb; at[b + 2] -= dz * push * fb;
+  }
   step(dt, force, body, floor, carry) {
     const { at, was, columns, rows, pins } = this, n = columns * rows;
     if (this.fresh) {
@@ -99,19 +156,13 @@ class Cloth {
       }
     }
     for (let i = 0; i < columns; i++) { at[i * 3] = pins[i].x; at[i * 3 + 1] = pins[i].y; at[i * 3 + 2] = pins[i].z; }
-    const tie = (a, b, length) => {
-      const dx = at[b] - at[a], dy = at[b + 1] - at[a + 1], dz = at[b + 2] - at[a + 2], d = Math.hypot(dx, dy, dz) || 1e-5;
-      const push = (d - length) / d, fa = a < columns * 3 ? 0 : b < columns * 3 ? 1 : .5, fb = b < columns * 3 ? 0 : a < columns * 3 ? 1 : .5;
-      at[a] += dx * push * fa; at[a + 1] += dy * push * fa; at[a + 2] += dz * push * fa;
-      at[b] -= dx * push * fb; at[b + 1] -= dy * push * fb; at[b + 2] -= dz * push * fb;
-    };
     for (let pass = 0; pass < 5; pass++) {
       for (let j = 1; j < rows; j++) for (let i = 0; i < columns; i++) {
         const k = (j * columns + i) * 3, wide = this.gapX * (1 + j / rows * this.flare);
-        tie(k - columns * 3, k, this.gapY);
-        if (i) tie(k - 3, k, wide);
-        for (const [cx, cy, cz, r] of body) {
-          const dx = at[k] - cx, dy = (at[k + 1] - cy) * .55, dz = at[k + 2] - cz, d = Math.hypot(dx, dy, dz);
+        this.tie(k - columns * 3, k, this.gapY);
+        if (i) this.tie(k - 3, k, wide);
+        for (const ball of body) {
+          const dx = at[k] - ball[0], dy = (at[k + 1] - ball[1]) * .55, dz = at[k + 2] - ball[2], d = Math.hypot(dx, dy, dz), r = ball[3];
           if (d < r && d > 1e-4) { at[k] += dx / d * (r - d); at[k + 1] += dy / d * (r - d); at[k + 2] += dz / d * (r - d); }
         }
         if (floor !== null && at[k + 1] < floor) at[k + 1] = floor;
@@ -124,7 +175,12 @@ class Cloth {
 
 export async function makeHero(gltf, blade, ground, breathe) {
   const group = new THREE.Group(), model = gltf.scene, inner = new THREE.Group();
-  const material = toon({ key: 'hero', map: null });
+  const fade = { value: 1 }, broken = { value: 0 }, bladeCut = { value: 0 }, night = { value: 0 };
+  const material = toon({ key: 'hero', map: null, fade: true, head: 'uniform float uHeroNight;',
+    uniforms: { uFade: fade, uHeroNight: night },
+    albedo: `vec3 dye = diffuseColor.rgb;
+float rust = smoothstep(.055, .27, dye.r - dye.g) * (1. - smoothstep(.45, .75, dye.g));
+diffuseColor.rgb = mix(dye, dye * vec3(.62, .92, 1.24) + vec3(.018, .023, .055), rust * uHeroNight);` });
   const meshes = [], geometry = new Set(), originals = new Set();
   model.traverse(o => { if (o.isMesh) meshes.push(o); });
   for (const o of meshes) {
@@ -142,14 +198,32 @@ export async function makeHero(gltf, blade, ground, breathe) {
   group.add(inner);
   const bones = bonesOf(model), flash = material.userData.uniforms.uFlash;
 
-  const sword = blade.clone(), steel = stone({ moss: 0, carve: { value: 0 }, albedo: /* glsl */`
+  const sword = blade.clone(), steel = stone({ moss: 0, carve: { value: 0 }, fade: true,
+    head: 'uniform float uHot, uBroken, uBladeCut; varying vec2 vSword;\n', vertex: 'vSword = position.xy;',
+    uniforms: { uHot: { value: 0 }, uBroken: broken, uFade: fade, uBladeCut: bladeCut }, albedo: /* glsl */`
+float breakAt = uBladeCut + .67 * abs(vSword.x - .023);
+if (uBroken > .5 && vSword.y > breakAt) discard;
 diffuseColor.rgb = vStone.b > .5 ? vec3(.80, .84, .82) : mix(vec3(.28, .17, .12), vec3(.86, .60, .26), vStone.g);
-glow = vStone.b * vec3(1.15, .98, .58) * (.22 + uHot * 1.4);`, head: 'uniform float uHot;\n', uniforms: { uHot: { value: 0 } } });
+if (uBroken > .5 && vSword.y > breakAt - .045) diffuseColor.rgb = vec3(.36, .37, .43);
+glow = vStone.b * vec3(1.15, .98, .58) * (.22 + uHot * 1.4) * (1. - uBroken);` });
   sword.material = steel;
   sword.castShadow = true;
   const hand = new THREE.Group();
   hand.add(sword);
   sword.position.sub(new THREE.Vector3(...sword.userData.origin));
+  bladeCut.value = (.255 - sword.position.y) / sword.scale.y;
+  const breakFace = new THREE.BufferGeometry();
+  breakFace.setAttribute('position', new THREE.Float32BufferAttribute([
+    -.085, .324, 0, .017, .255, .028, .085, .301, 0, .017, .255, -.028
+  ], 3));
+  breakFace.setIndex([0, 1, 3, 1, 2, 3]);
+  breakFace.computeVertexNormals();
+  const fracture = new THREE.Mesh(breakFace, toon({ key: 'fracture', side: THREE.DoubleSide,
+    color: 0x828da8, fade: true, uniforms: { uFade: fade } }));
+  fracture.visible = false;
+  hand.add(fracture);
+  const flame = makeFlame();
+  hand.add(flame);
   hand.scale.setScalar(1.18);
   hand.rotation.set(0, 0, 0);
   bones.handslotr.add(hand);
@@ -157,9 +231,13 @@ glow = vStone.b * vec3(1.15, .98, .58) * (.22 + uHot * 1.4);`, head: 'uniform fl
   const wool = /* glsl */`
 float weave = vnoise(vUv2 * vec2(40., 60.)) * .12, hem = smoothstep(.885, .895, vUv2.y) * step(vUv2.y, .95) + smoothstep(.012, .006, abs(vUv2.y - .80 - .018 * abs(fract(vUv2.x * 9.) * 2. - 1.)));
 diffuseColor.rgb *= .88 + weave + .10 * vUv2.y; diffuseColor.rgb = mix(diffuseColor.rgb, uHem, hem);
+float rust = smoothstep(.01, .14, diffuseColor.r - diffuseColor.g);
+diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(.44, .81, 1.1) + vec3(.025, .031, .072), uHeroNight * rust);
 ao = mix(.62, 1., smoothstep(0., .4, vUv2.y));`;
   const fabric = (color, hem) => {
-    const m = toon({ key: 'cloth', color, side: THREE.DoubleSide, vertexHead: 'varying vec2 vUv2;\n', vertex: 'vUv2 = uv;', albedo: wool, uniforms: { uHem: { value: new THREE.Color(hem) }, uFlash: flash } });
+    const m = toon({ key: 'cloth', color, fade: true, side: THREE.DoubleSide, head: 'uniform float uHeroNight;',
+      vertexHead: 'varying vec2 vUv2;\n', vertex: 'vUv2 = uv;', albedo: wool,
+      uniforms: { uHem: { value: new THREE.Color(hem) }, uFlash: flash, uFade: fade, uHeroNight: night } });
     const compile = m.onBeforeCompile;
     m.onBeforeCompile = shader => { compile(shader); shader.fragmentShader = 'varying vec2 vUv2; uniform vec3 uHem;\n' + shader.fragmentShader; };
     return m;
@@ -167,7 +245,7 @@ ao = mix(.62, 1., smoothstep(0., .4, vUv2.y));`;
   const cape = new Cloth(9, 9, .082, .100, fabric(0x9e3524, 0xd99a48));
   const scarfs = [new Cloth(3, 10, .052, .082, fabric(0x1f8f8c, 0xf0dcae)), new Cloth(3, 8, .048, .078, fabric(0x24a09a, 0xf0dcae))];
   // A rolled scarf round the neck.
-  const collar = new THREE.Mesh(new THREE.TorusGeometry(.205, .075, 8, 22).rotateX(Math.PI / 2), toon({ key: 'collar', color: 0x1f8f8c, uniforms: { uFlash: flash } }));
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(.205, .075, 8, 22).rotateX(Math.PI / 2), toon({ key: 'collar', color: 0x1f8f8c, fade: true, uniforms: { uFlash: flash, uFade: fade } }));
   collar.scale.set(1, 1.05, .94);
   collar.castShadow = true;
   // A short mantle over the shoulders: the cape hangs out from under it.
@@ -179,13 +257,12 @@ ao = mix(.62, 1., smoothstep(0., .4, vUv2.y));`;
   const mixer = new THREE.AnimationMixer(model), actions = {};
   for (const clip of gltf.animations) actions[clip.name] = mixer.clipAction(clip);
   let current = null;
-  function play(name, { fade = .12, speed = 1, once = false, from = 0, again = false } = {}) {
+  function play(name, fade = .12, speed = 1, once = false, again = false) {
     const next = actions[name];
     if (current === next && !again) { next.timeScale = speed; return; }
     next.reset();
     next.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat);
     next.clampWhenFinished = once;
-    next.time = from;
     next.timeScale = speed;
     next.play();
     if (current && current !== next) next.crossFadeFrom(current, fade, false);
@@ -198,13 +275,18 @@ ao = mix(.62, 1., smoothstep(0., .4, vUv2.y));`;
     { clip: '1H_Melee_Attack_Slice_Horizontal', hit: .42, end: .80 },
     { clip: '2H_Melee_Attack_Spin', hit: .42, end: .95 }
   ];
-  const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), q = new THREE.Quaternion(), speed = new THREE.Vector3(), last = new THREE.Vector3();
+  const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), speed = new THREE.Vector3(), last = new THREE.Vector3();
+  const pose = { tip: new THREE.Vector3(), light: new THREE.Vector3(), rotation: new THREE.Quaternion() };
+  const fallingArms = [bones.upperarml, bones.upperarmr], ankles = [bones.upperlegl, bones.upperlegr];
+  const posedBones = [...fallingArms, ...ankles], saved = posedBones.map(() => new THREE.Quaternion());
+  const axis = new THREE.Vector3(1, 0, 0);
   const body = [[0, 0, 0, .285], [0, 0, 0, .29]], neckBall = [0, 0, 0, .24], scarfBody = [neckBall, ...body];
   let yaw = null, strike = -1, lean = 0, run_ = 0, state = '', hot = 0, hit = 0, cheer = 0, bank = 0;
   let fx, fz, time;
+  let posed = false, held = false, landing = 0, squash = 0, returning = 0;
   const capeWind = (a, row, k) => {
     const g = Math.sin(time * 2.1 + k * .13) * .5 + Math.sin(time * 5.3 + k * .31) * .3;
-    return a === 0 ? (.86 * (1.9 + g * 2.6) - fx * run_ * 1.6) * row : a === 1 ? -12.5 + g * 1.2 * row : (.51 * (1.9 + g * 2.6) - fz * run_ * 1.6) * row;
+    return a === 0 ? (.86 * (1.9 + g * 2.6) - fx * run_ * 1.6) * row : a === 1 ? (held ? 31 : -12.5) + g * 1.2 * row : (.51 * (1.9 + g * 2.6) - fz * run_ * 1.6) * row;
   };
   const scarfWind = scarfs.map((_, n) => (a, row) => {
     const g = Math.sin(time * 3.3 + row * 4 + n * 2) * .8 + Math.sin(time * 7.1 + row * 7) * .4;
@@ -216,11 +298,34 @@ ao = mix(.62, 1., smoothstep(0., .4, vUv2.y));`;
     hurt() { hit = .34; },
     cheer() { cheer = 2.2; },
     stopCheer() { cheer = 0; },
-    reset() { cape.fresh = true; for (const s of scarfs) s.fresh = true; yaw = null; cheer = hit = 0; },
+    reset() {
+      cape.fresh = true; for (const s of scarfs) s.fresh = true;
+      yaw = null; state = ''; cheer = hit = landing = squash = returning = 0;
+      shared.uFire.value.w = 0;
+    },
     /** where the sword tip is, for sparks */
     tip(out) { return hand.localToWorld(out.set(0, 1.2, 0)); },
     update(run, x, y, z, dt, real, fast) {
-      const h = run.hero, goal = Math.atan2(h.fx, h.fz);
+      const h = run.hero;
+      const fire = levelOf(run).rules.fire, fallen = h.state === 'fallen';
+      night.value = fire ? 1 : 0;
+      held = h.state === 'held';
+      const goal = Math.atan2(h.fx, h.fz) + (held ? Math.PI : 0);
+      const age = h.stateTick + fast;
+      group.visible = world.visible = !fallen || age < 18;
+      const cue = heroCues.get(h);
+      if (cue) {
+        heroCues.delete(h);
+        if (cue.type === 'land') {
+          squash = cue.hard ? .23 : .11; landing = .20;
+          if (actions.Jump_Land && h.state !== 'strike') play('Jump_Land', .05, 1.65, true, true);
+        } else if (cue.type === 'back') {
+          returning = .19;
+          cape.fresh = true; for (const s of scarfs) s.fresh = true;
+        }
+      }
+      fade.value = Math.max(0, (1 - returning / .19) * (fallen ? Math.min(1, (18 - age) / 8) : 1));
+      returning = Math.max(0, returning - dt); landing = Math.max(0, landing - dt);
       if (yaw === null) { yaw = goal; last.set(x, y, z); }
       let d = (goal - yaw) % (Math.PI * 2);
       if (d > Math.PI) d -= Math.PI * 2;
@@ -230,7 +335,7 @@ ao = mix(.62, 1., smoothstep(0., .4, vUv2.y));`;
       bank = ease(bank, dt > 0 ? Math.max(-.30, Math.min(.30, -turned / dt * .035)) : bank, 9, dt);
       group.position.set(x, y, z);
       group.rotation.y = yaw;
-      const pace = Math.hypot(h.vx, h.vz);
+      const pace = Math.hypot(h.vx, h.vz), air = h.air > 0;
       run_ = ease(run_, h.state === 'move' ? Math.min(1, pace / 5.5) : 0, 14, dt);
       lean = ease(lean, h.state === 'dash' ? .42 : run_ * .13, 12, dt);
       hit = Math.max(0, hit - dt);
@@ -238,8 +343,9 @@ ao = mix(.62, 1., smoothstep(0., .4, vUv2.y));`;
       if (h.state === 'strike') {
         // The sim owns the timing; the clip is bent so that its cut falls on the active ticks.
         const s = strikes[h.strikeIndex], action = actions[s.clip], length = action.getClip().duration;
-        const sword = run.tuning.sword, [windup, active, rest] = (run.cards.includes('quick') ? sword.quick : sword.times)[h.strikeIndex], t = h.stateTick;
-        if (strike !== h.strikeIndex || state !== 'strike' || t < (action.userData ?? 0)) play(s.clip, { fade: .05, once: true, again: true, speed: 0 });
+        const sword = run.tuning.sword, timing = (run.cards.includes('quick') ? sword.quick : sword.times)[h.strikeIndex], t = h.stateTick;
+        const windup = timing[0], active = timing[1], rest = timing[2];
+        if (strike !== h.strikeIndex || state !== 'strike' || t < (action.userData ?? 0)) play(s.clip, .05, 0, true, true);
         action.userData = t;
         strike = h.strikeIndex;
         const a = s.hit - .20, b = s.hit + .16, f = t + fast;
@@ -247,24 +353,59 @@ ao = mix(.62, 1., smoothstep(0., .4, vUv2.y));`;
         action.time = k * length;
       } else {
         strike = -1;
-        if (h.state === 'down') play('Death_A', { fade: .08, once: true, speed: 1.25 });
-        else if (h.state === 'dash') play('Dodge_Forward', { fade: .04, once: true, speed: 1.5, again: state !== 'dash' });
-        else if (hit > .05) play('Hit_A', { fade: .04, once: true, speed: 1.5 });
-        else if (cheer > 0) play('Cheer', { fade: .18 });
-        else if (run_ > .12) play('Running_A', { fade: .14, speed: .65 + run_ * .62 });
-        else play('Idle', { fade: .22 });
+        if (h.state === 'down') play('Death_A', .08, 1.25, true);
+        else if (h.state === 'dash') play('Dodge_Forward', .04, 1.5, true, state !== 'dash');
+        else if (fallen || held) play('Idle');
+        else if (air && actions.Jump_Start && actions.Jump_Idle) {
+          if (h.vy > 0 && h.air < 13) play('Jump_Start', .05, 1, true);
+          else play('Jump_Idle', .10);
+        }
+        else if (landing > 0 && actions.Jump_Land) play('Jump_Land', .05, 1.65, true);
+        else if (hit > .05) play('Hit_A', .04, 1.5, true);
+        else if (cheer > 0) play('Cheer', .18);
+        else if (run_ > .12) play('Running_A', .14, .65 + run_ * .62);
+        else play('Idle', .22);
       }
       state = h.state;
+      if (posed) for (let i = 0; i < posedBones.length; i++) posedBones[i].quaternion.copy(saved[i]);
       mixer.update(dt);
       shape(bones, PROPORTIONS);
-      inner.position.y = .165;                               // the longer legs need room
-      inner.rotation.x = lean;
-      inner.rotation.z = bank;
+      posed = fallen || held || air && !actions.Jump_Idle && h.state === 'move';
+      if (posed) {
+        for (let i = 0; i < posedBones.length; i++) {
+          const bone = posedBones[i];
+          saved[i].copy(bone.quaternion);
+          if (i < 2 && (fallen || held)) {
+            bone.rotateZ(i ? -2.15 : 2.15);
+            bone.rotateX(held ? -.4 : -.72);
+          } else bone.rotateX(i % 2 ? -.60 : .32);
+        }
+      }
+      const drop = held ? Math.max(0, age - run.tuning.temple.fall.push) : 0;
+      const tumble = held ? -.92 * Math.min(1, age / 22) - drop * .018 : lean;
+      inner.position.y = .165 - squash * .25;                // the longer legs need room
+      inner.scale.set(HERO_SCALE * (1 + squash * .36), HERO_SCALE * (1 - squash), HERO_SCALE * (1 + squash * .36));
+      squash = ease(squash, 0, 19, dt);
+      inner.rotation.x = tumble;
+      inner.rotation.z = bank + (held ? .20 * Math.sin(age / 29) : 0);
+      broken.value = fire && run.story.sword === 'broken' ? 1 : 0;
+      fracture.visible = !!broken.value;
+      sword.castShadow = !broken.value;
+      flame.visible = fire && run.story.sword === 'burning' && group.visible && !fallen;
       hot = ease(hot, h.state === 'strike' && h.strikePhase !== 'recovery' ? 1 : 0, 14, dt);
       steel.userData.uniforms.uHot.value = hot;
       const blink = h.immune > 0 && h.state !== 'down' && h.immune % 12 < 6;
       flash.value = ease(flash.value, hit > .22 ? .85 : blink ? .22 : 0, 26, real);
       group.updateMatrixWorld(true);
+      const uFire = shared.uFire.value;
+      if (flame.visible) {
+        hand.localToWorld(pose.tip.set(0, 1.2, 0));
+        hand.localToWorld(pose.light.set(0, .74, 0));
+        hand.getWorldQuaternion(pose.rotation);
+        if (bladePoses.get(h) !== pose) bladePoses.set(h, pose);
+        const t = shared.uTime.value;
+        uFire.set(pose.light.x, pose.light.y, pose.light.z, 1.24 + Math.sin(t * 17) * .105 + Math.sin(t * 29.8) * .055);
+      } else uFire.w = 0;
 
       // Cloth: pinned at the shoulders, dragged by how you move, stirred by the wind.
       speed.set(x, y, z).sub(last);
@@ -278,7 +419,7 @@ ao = mix(.62, 1., smoothstep(0., .4, vUv2.y));`;
         bones.head.getWorldPosition(v3);
         fx = Math.sin(yaw); fz = Math.cos(yaw);
         const sx = fz, sz = -fx;
-        const neck = v3.y + .02, floor = ground(x, z), hem = floor === null ? null : floor + .05;
+        const neck = v3.y + .02, floor = held || fallen ? null : ground(x, z), hem = floor === null ? null : floor + .05;
         for (let i = 0; i < cape.pins.length; i++) {
           const s = (i / 8 - .5) * 2, back = -.10 - .115 * (1 - s * s);
           cape.pins[i].set(v3.x + sx * s * .285 + fx * back, neck - .075 - .05 * s * s, v3.z + sz * s * .285 + fz * back);
@@ -293,9 +434,9 @@ ao = mix(.62, 1., smoothstep(0., .4, vUv2.y));`;
           scarf.step(dt, scarfWind[n], scarfBody, hem, speed);
         }
         collar.position.set(v3.x, neck - .03, v3.z);
-        collar.rotation.set(lean * .8, yaw, 0, 'YXZ');
+        collar.rotation.set(tumble * .8, yaw, 0, 'YXZ');
         mantle.position.set(v3.x, neck - .07, v3.z);
-        mantle.rotation.set(lean * .9, yaw, bank, 'YXZ');
+        mantle.rotation.set(tumble * .9, yaw, bank, 'YXZ');
         mantle.scale.set(1, 1, .86);
       }
     }

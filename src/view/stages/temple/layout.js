@@ -1,0 +1,115 @@
+// Where every stone of the kit in temple.glb stands. Pure: no three.js, so the test that compares picture and level reads it too.
+// Numbers are those of src/levels/temple/land.js; the level is the law, the stones follow it.
+import { SPOTS, STAIRS, ground } from '../../../levels/temple/land.js';
+
+export const RISE = .18;
+// [z from, z to, y from, y to, half width]
+export const FLIGHTS = [[-10, -46, 0, 13, 3.6], [-56, -92, 13, 26, 3.6], [-108, -124, 26, 32, 3.6]];
+// [x from, x to, z from, z to]: the parts paved with flagstones; their floor is the level's height
+export const FLOORS = [[-5.5, 5.5, -10, 10], [-4.6, 4.6, -56, -46], [-4.2, 4.2, -97, -92], [-4.2, 4.2, -108, -99.2],
+  [-3.6, 3.6, -128, -124], [9, 41, -138.2, -131.8]];
+const STONE = 1.2;                                   // width of a step stone
+
+function random(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** One stone: which piece, where its origin stands, its size factors and turn. `metre` only for the stones that crumble. */
+const stone = (piece, x, y, z, sx = 1, sy = 1, sz = 1, yaw = 0, tilt = 0) => ({ piece, x, y, z, sx, sy, sz, yaw, tilt });
+
+/** The treads: their tops lie on the level's slope at the middle of each tread, so feet are never more than half a rise off. */
+export function treads() {
+  const out = [];
+  for (const [z0, z1, y0, y1, half] of FLIGHTS) {
+    const count = Math.round((y1 - y0) / RISE), depth = (z1 - z0) / count;
+    for (let i = 0; i < count; i++) out.push({ z: z0 + depth * (i + .5), y: y0 + (y1 - y0) * (i + .5) / count, depth: Math.abs(depth), half, crumbles: z0 === STAIRS.south });
+  }
+  return out;
+}
+
+export function layout() {
+  const r = random(1947), steps = [], crumbling = [], flags = [], walls = [], copes = [], rocks = [], braziers = [], posts = [];
+  const pick = n => Math.floor(r() * n);
+  for (const t of treads()) {
+    const n = Math.round(t.half * 2 / STONE), w = t.half * 2 / n;
+    for (let k = 0; k < n; k++) {
+      const s = stone(`k_step${pick(3)}`, -t.half + w * (k + .5) + (r() - .5) * .03, t.y - r() * .015, t.z + (r() - .5) * .02,
+        w / STONE * (.985 + r() * .01), 1, t.depth / .5 * 1.01, (r() - .5) * .02);
+      if (t.crumbles) crumbling.push({ ...s, metre: Math.min(Math.floor(STAIRS.south - t.z), STAIRS.south - STAIRS.lip - 1) });
+      else steps.push(s);
+    }
+  }
+  for (const [x0, x1, z0, z1] of FLOORS) {
+    const nx = Math.round(x1 - x0), nz = Math.round(z1 - z0), w = (x1 - x0) / nx, d = (z1 - z0) / nz;
+    for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) {
+      const x = x0 + w * (i + .5), z = z0 + d * (k + .5);
+      flags.push(stone(`k_flag${pick(3)}`, x, ground.height(x, z) - r() * .02, z, w * .985, 1, d * .985, (r() - .5) * .03));
+    }
+  }
+  // Cheeks along both sides of each flight and landing: two courses that follow the slope, a coping on top.
+  const LANDINGS = [[10, -10, 0, 0, 5.5], [-46, -56, 13, 13, 4.6], [-92, -97, 26, 26, 4.2], [-99.2, -108, 26, 26, 4.2], [-124, -128, 32, 32, 3.6]];
+  for (const [z0, z1, y0, y1, half] of [...FLIGHTS, ...LANDINGS]) {
+    const length = Math.abs(z1 - z0), slope = (y1 - y0) / length, n = Math.round(length / 1.1), tilt = Math.atan(slope);
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < n; i++) {
+        const z = z0 - length * (i + .5) / n, y = y0 + slope * (z0 - z), x = side * (half + .5);
+        const along = length / n / .9 * 1.02;
+        walls.push(stone(`k_wall${pick(3)}`, x + (r() - .5) * .05, y - 1.15, z, .8 + r() * .05, 1, along, (r() - .5) * .03));
+        walls.push(stone(`k_wall${pick(3)}`, x + (r() - .5) * .05, y - .55, z, .8 + r() * .05, .95 + r() * .1, along, (r() - .5) * .03));
+        copes.push(stone('k_cope', x, y + .05, z, .82, 1, along * .9 / 1.1, 0, tilt));
+      }
+    }
+  }
+  // The mountain the stairs are cut into: broken rock on both sides, rising with them.
+  for (const [z0, z1, y0, y1, half] of FLIGHTS) {
+    const length = Math.abs(z1 - z0), n = Math.round(length / 3.2), last = z1 === -124;
+    for (const side of [-1, 1]) for (let i = 0; i < n; i++) {
+      const z = z0 - length * (i + r()) / n, y = y0 + (y1 - y0) * (z0 - z) / length, size = 1.6 + r() * 1.8;
+      rocks.push(stone(`k_rock${pick(3)}`, side * (half + 1.4 + size + r() * 1.5), y - size * .7 + r() * .6, z, size * (1 + r() * .6), size * (.6 + r() * .5), size * (1 + r() * .5), r() * 6.3));
+      // The last flight stands free on its east side: the eye must see past it to the sea from the terrace.
+      if (!(last && side > 0)) rocks.push(stone(`k_rock${pick(3)}`, side * (half + 6 + size * 2 + r() * 4), y - 3 - r() * 3 + size, z, size * 2.2, size * 2, size * 2, r() * 6.3));
+    }
+  }
+  // Cliffs from the high floors down into the sea, along every edge that has no wall.
+  const cliff = (x, z, top, out) => {
+    for (let y = top - 3, k = 0; y > -10; k++) {
+      const size = 5 + r() * 3 + k * 1.5;
+      rocks.push(stone(`k_rock${pick(3)}`, x + out[0] * (k * 1.2 + r()), y - size * .5, z + out[1] * (k * 1.2 + r()), size * 1.1, size * .9, size, r() * 6.3));
+      y -= size * 1.3;
+    }
+  };
+  for (let a = 0; a < 6.28; a += .5) {
+    if (Math.sin(a) > .55 || Math.cos(a) > .8) continue;         // where the terrace leaves and the stairs come in
+    cliff(SPOTS.fight.x + Math.sin(a) * 10.5, SPOTS.fight.z + Math.cos(a) * 10.5, 32, [Math.sin(a), Math.cos(a)]);
+  }
+  for (let a = 0; a < 6.28; a += .45) {
+    if (Math.sin(a) < -.6 || Math.cos(a) < -.75) continue;
+    cliff(SPOTS.doorCourt.x + Math.sin(a) * 12.5, SPOTS.doorCourt.z + Math.cos(a) * 12.5, 33.5, [Math.sin(a), Math.cos(a)]);
+  }
+  for (let x = 12; x < 41; x += 5) cliff(x, -131, ground.height(x, -135), [0, 1]);
+  for (let x = 12; x < 41; x += 6) rocks.push(stone(`k_rock${pick(3)}`, x, 31 + r() * 2, -142 - r() * 3, 6, 4 + r() * 3, 5, r() * 6.3));
+  // Braziers on the landings and round the courts.
+  // They stand on the cheeks and rims, never where the level lets you walk.
+  const rim = (c, radius, a) => [c.x + Math.sin(a) * radius, c.z + Math.cos(a) * radius];
+  const spots = [[-5.1, -47.5], [5.1, -47.5], [-4.75, -93.2], [4.75, -93.2], [-4.1, -125.4], [4.1, -125.4],
+    rim(SPOTS.fight, 10.4, -2.2), rim(SPOTS.fight, 10.4, 2.6), rim(SPOTS.doorCourt, 12.4, -.9), rim(SPOTS.doorCourt, 12.4, 2.2),
+    rim(SPOTS.doorCourt, 12.4, -2.75), rim(SPOTS.doorCourt, 12.4, 2.75)];
+  for (const [x, z] of spots) {
+    const y = ground.height(x, z);
+    braziers.push(stone('k_brazier', x, y, z, 1, 1, 1, r() * 6.3));
+  }
+  // The terrace's open parapet over the sea, and its rail.
+  const { terraceStart: a, terraceEnd: b } = SPOTS;
+  for (let x = a.x + 1.2; x <= b.x + .5; x += 2.6) {
+    const y = ground.height(x, a.z), rail = Math.atan(1.5 / (b.x - a.x));
+    posts.push(stone('k_post', x, y - .02, a.z + 3.55, 1, 1, 1, (r() - .5) * .05));
+    if (x + 2.6 <= b.x + .5) copes.push({ ...stone('k_cope', x + 1.3, y + 1.06 + rail * 1.3, a.z + 3.55, 2.6 / 1.3, .7, .42, 0), roll: rail });
+  }
+  return { steps, crumbling, flags, walls, copes, rocks, braziers, posts };
+}
