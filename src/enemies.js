@@ -1,5 +1,5 @@
 import { clamp } from './geometry.js';
-import { PLACES, raycast, settle, slide } from './levels/meadow/land.js';
+import { groundOf } from './levels/ground.js';
 
 export const radians = degrees => degrees * Math.PI / 180;
 export const distance = (a, b) => Math.hypot(b.x - a.x, b.z - a.z);
@@ -23,7 +23,7 @@ export function clearRay(run, a, b, skip, padding = 0) {
   const length = distance(a, b) - padding;
   if (length <= 1e-8) return true;
   const { fx, fz } = facingToward(a, b);
-  return raycast(a.x, a.z, fx, fz, length, run.gates, skip) === length &&
+  return groundOf(run).raycast(a.x, a.z, fx, fz, length, run.gates, skip) === length &&
     run.solids.every(c => rayDisc(a.x, a.z, fx, fz, length, c, c.r) >= length);
 }
 
@@ -49,13 +49,14 @@ function state(e, name, ticks = 0) {
   Object.assign(e, { state: name, stateTick: 0, stateTicks: ticks });
 }
 
-export function addEnemy(run, type, point, initial, events) {
+export function addEnemy(run, type, point, initial, events, { leashed = false } = {}) {
   const { hp, radius } = run.tuning[type];
   const e = {
     id: run.nextId++, type, ...position(point), px: point.x, pz: point.z, fx: 0, fz: 1,
     radius, hp, maxHp: hp, home: position(point), burn: 0, burnAt: 0, stormAt: 0,
     flash: 1000, flinchAt: 0, protectedTell: false, request: null, impact: null, avoidUntil: 0
   };
+  if (leashed) e.leashed = true;
   state(e, initial, initial === 'wake' ? run.tuning.warden.wake : initial === 'spawn' ? run.tuning.enemy.spawn : 0);
   if (type === 'warden') Object.assign(e, { move: 'slam', moveIndex: 0 });
   run.enemies.push(e);
@@ -96,21 +97,21 @@ export function flinch(run, e, fx, fz, events) {
 
 function moveEnemy(run, e, dx, dz) {
   const leash = run.tuning.enemy.leash;
-  if (e.type === 'blob' && e.home.z > PLACES.puzzleLine) {
+  if (e.leashed) {
     const x = e.x + dx - e.home.x, z = e.z + dz - e.home.z, gap = Math.hypot(x, z);
     if (gap > leash) {
       dx += x * (leash / gap - 1);
       dz += z * (leash / gap - 1);
     }
   }
-  slide(e, dx, dz, e.radius, run.gates, run.solids);
+  groundOf(run).slide(e, dx, dz, e.radius, run.gates, run.solids);
 }
 
 function chargeLength(run, e) {
   const { reach } = run.tuning.tusker;
   const point = position(e);
   for (let length = .1; length <= reach + 1e-8; length += .1) {
-    slide(point, e.fx * .1, e.fz * .1, e.radius, run.gates, run.solids);
+    groundOf(run).slide(point, e.fx * .1, e.fz * .1, e.radius, run.gates, run.solids);
     if (point.hit && distance(point, { x: e.x + length * e.fx, z: e.z + length * e.fz }) > 1e-6) {
       return clamp((point.x - e.x) * e.fx + (point.z - e.z) * e.fz, 0, length);
     }
@@ -150,7 +151,7 @@ function hasEscape(run, marks) {
     const point = position(hero), angle = i * Math.PI / 8;
     for (let tick = 0; tick < ticks; tick++) {
       const speed = tuning.hero.speed / 60 * Math.min((tick + .5) / tuning.hero.ramp, 1);
-      slide(point, Math.sin(angle) * speed, Math.cos(angle) * speed, radius, run.gates, run.solids);
+      groundOf(run).slide(point, Math.sin(angle) * speed, Math.cos(angle) * speed, radius, run.gates, run.solids);
     }
     if (marks.every(mark => !touches(mark, point, radius))) return true;
   }
@@ -221,6 +222,7 @@ export function moveEnemies(run, events) {
 }
 
 export function separateBodies(run) {
+  const { settle } = groundOf(run);
   const { hero, tuning } = run;
   const bodies = run.enemies.filter(body);
   const fixed = e => ['tell', 'strike', 'sleep', 'spawn'].includes(e.state);

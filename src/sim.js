@@ -1,116 +1,77 @@
-import { clamp } from './geometry.js';
-import { PLACES, raycast, slide } from './levels/meadow/land.js';
+import { groundOf } from './levels/ground.js';
+import { LEVELS, levelOf } from './levels/index.js';
+import { CARDS } from './cards.js';
 import { TUNING } from './tuning.js';
-import { deal } from './cards.js';
-import { initialMirrors, trace } from './levels/meadow/puzzle.js';
 import {
-  addEnemy, body, clearRay, damage, distance, enemyImpacts, facing, facingToward,
+  body, clearRay, damage, distance, enemyImpacts, facing, facingToward,
   flinch, hittable, moveEnemies, position, radians, rayDisc, separateBodies, touches
 } from './enemies.js';
 
 export const DT = 1 / 60;
-const steps = ['grass', 'puzzle', 'court', 'warden', 'end'];
-const reached = (name, target) => steps.indexOf(name) >= steps.indexOf(target);
-const rosters = [['blob', 'blob', 'blob', 'raider'], ['blob', 'raider', 'tusker']];
-const clock = keys => Object.fromEntries(keys.map(key => [key, 0]));
 
-function heroAt(run) {
-  const place = PLACES[run.stepName] ?? (run.stepName === 'grass' ? PLACES.start : PLACES.warden);
+function heroAt(run, from) {
+  const place = levelOf(run).start(run.stepName, from);
   const maxHearts = run.tuning.hero.hearts + (run.cards.includes('heart') ? run.tuning.cards.heart : 0);
   return {
     ...place, px: place.x, pz: place.z, vx: 0, vz: 0, hearts: maxHearts, maxHearts, immune: 0,
     state: 'move', stateTick: 0, strikeIndex: 0, strikePhase: 'windup', dashCooldown: 0, ramp: 0,
-    touched: [], mirrorTurned: false, windSent: false, dashSafe: position(place)
+    touched: [], windSent: false, dashSafe: position(place)
   };
 }
 
-function solids(run) {
-  run.solids = [];
-  if (!reached(run.stepName, 'warden') || run.enemies.some(e => e.state === 'wake')) {
-    run.solids.push({ ...PLACES.statue, r: 1, name: 'statue' });
-  }
-  if (['rising', 'shut'].includes(run.chests.big)) run.solids.push({ ...PLACES.bigChest, r: .9 });
-}
-
-function spawnWave(run, index, events) {
-  run.wave = index;
-  run.stageAt = null;
-  events.push({ type: 'wave', index });
-  const farEnough = PLACES.spawns.filter(p => distance(p, run.hero) >= 4);
-  rosters[index - 1].forEach((type, i) => addEnemy(run, type, farEnough[i], 'spawn', events));
-}
-
-function resetEncounter(run, events) {
-  run.hero = heroAt(run);
+function resetEncounter(run, events, from) {
+  run.hero = heroAt(run, from);
   run.enemies = [];
   run.marks = [];
   run.projectiles = [];
   run.buttons = { strike: false, dash: false };
   run.buffer = { strike: false, dash: false };
   run.lastImpact = -run.tuning.enemy.gap;
-  run.stageAt = null;
-  run.wave = 0;
   run.freeze = 0;
   run.offer = null;
-  if (run.stepName === 'grass') {
-    for (const blob of PLACES.blobs) addEnemy(run, 'blob', blob, 'sleep', events);
-  } else if (run.stepName === 'court') {
-    if (run.chests.big !== 'open' && run.chests.big !== 'gone') run.chests.big = 'hidden';
-    spawnWave(run, 1, events);
-  } else if (run.stepName === 'warden') {
-    addEnemy(run, 'warden', PLACES.statue, 'wake', events);
-    events.push({ type: 'wake' });
-  }
-  solids(run);
+  levelOf(run).setup(run, run.stepName, events);
+  run.solids = levelOf(run).solids?.(run) ?? [];
 }
 
-export function createRun({ seed = 1, step = 'grass', firstVisit = false, tuning = TUNING } = {}) {
-  const solved = reached(step, 'court');
-  const cards = solved ? [deal(seed, [])[0]] : [];
-  if (reached(step, 'warden')) cards.push(deal(seed, cards)[0]);
-  const mirrors = solved ? { A: 7, B: 3 } : initialMirrors(seed, firstVisit);
-  const gates = { front: solved ? 'open' : 'shut', court: 'shut', far: step === 'end' ? 'open' : 'shut' };
+export function checkpoint(run) {
+  const { level, seed, stepName, cards } = run;
+  return { v: 1, level, seed, step: stepName, cards: [...cards], ...levelOf(run).keep?.(run) };
+}
+
+export function readCheckpoint(value) {
+  try {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const { v, level, seed, step, cards } = value;
+    if (v !== 1 || typeof level !== 'string' || !Object.hasOwn(LEVELS, level) ||
+      !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff || !Array.isArray(cards) || cards.length > CARDS.length) return null;
+    const levelSpec = LEVELS[level];
+    if (!levelSpec.steps.includes(step)) return null;
+    const owned = [...cards];
+    if (owned.some(id => !CARDS.some(card => card.id === id)) || new Set(owned).size !== owned.length) return null;
+    const kept = levelSpec.kept?.({ ...value, step, cards: owned });
+    if (kept === null) return null;
+    return { v, level, seed, step, cards: owned, ...kept };
+  } catch {
+    return null;
+  }
+}
+
+export function createRun({ seed = 1, level = 'meadow', step, from, firstVisit = false, tuning = TUNING, checkpoint } = {}) {
+  const saved = readCheckpoint(checkpoint);
+  if (saved) {
+    ({ seed, level, step } = saved);
+    from = undefined;
+    firstVisit = false;
+  }
+  const levelSpec = LEVELS[level];
   const run = {
-    seed, tuning, tick: 0, status: 'play', stepName: step, stepTick: 0, nextId: 1, reducedMotion: false,
-    gates, gateTick: clock(['front', 'court', 'far']), mirrors, mirrorTick: clock(['A', 'B']),
-    beam: trace(mirrors, gates), solved,
-    chests: { small: solved ? 'open' : 'shut', big: reached(step, 'warden') ? 'gone' : 'hidden' },
-    chestTick: clock(['small', 'big']), cards, lastHit: null,
+    level, seed, tuning, tick: 0, status: 'play', stepName: step ?? levelSpec.steps[0], stepTick: 0,
+    nextId: 1, reducedMotion: false, pace: 1, gates: {}, gateTick: {}, cards: saved?.cards ?? [], lastHit: null,
     stats: { ticks: 0, hitsTaken: 0, deaths: 0, strikes: 0 }, downTick: 0
   };
-  resetEncounter(run, []);
+  run.story = levelSpec.story?.(run, { from, firstVisit, checkpoint: saved }) ?? {};
+  resetEncounter(run, [], from);
   return run;
-}
-
-function gate(run, name, value, events) {
-  if (run.gates[name] === value) return;
-  run.gates[name] = value;
-  run.gateTick[name] = 0;
-  run.beam = trace(run.mirrors, run.gates);
-  if (value !== 'opening') events.push({ type: 'gate', name, open: value === 'open' });
-}
-
-function changeStep(run, name, events) {
-  run.stepName = name;
-  run.stepTick = 0;
-  events.push({ type: 'step', name });
-}
-
-function heal(run, amount, events) {
-  const { hero } = run;
-  const restored = Math.min(amount, hero.maxHearts - hero.hearts);
-  hero.hearts += restored;
-  if (restored) events.push({ type: 'heal', amount: restored });
-}
-
-function openChest(run, which, point, events) {
-  run.chests[which] = 'open';
-  run.chestTick[which] = 0;
-  run.status = 'choosing';
-  run.offer = deal(run.seed, run.cards);
-  run.buffer = { strike: false, dash: false };
-  solids(run);
-  events.push({ type: 'chest', which, ...position(point) }, { type: 'offer' });
 }
 
 export function choose(run, index) {
@@ -119,78 +80,11 @@ export function choose(run, index) {
   run.cards.push(id);
   run.offer = null;
   run.status = 'play';
-  if (id === 'heart') {
-    run.hero.maxHearts += run.tuning.cards.heart;
-    heal(run, run.tuning.cards.heart, events);
-  }
-  if (run.cards.length === 1) gate(run, 'court', 'open', events);
-  else {
-    run.chests.big = 'gone';
-    run.chestTick.big = 0;
-    run.stageAt = run.tick + run.tuning.stage.wakePause;
-  }
-  solids(run);
+  const level = levelOf(run);
+  level.onChoose?.(run, id, events);
+  run.solids = level.solids?.(run) ?? [];
+  events.push({ type: 'checkpoint' });
   return events;
-}
-
-function progress(run, events) {
-  const { hero, tuning } = run, stage = tuning.stage;
-  if (run.stepName === 'grass' && hero.z < PLACES.puzzleLine) changeStep(run, 'puzzle', events);
-  if (run.gates.front === 'opening' && run.gateTick.front >= stage.gate) gate(run, 'front', 'open', events);
-  if (run.stepName === 'puzzle') {
-    if (run.gates.front === 'open' && run.chests.small === 'shut' && distance(hero, PLACES.chest) <= stage.chestReach) {
-      openChest(run, 'small', PLACES.chest, events);
-    } else if (run.cards.length && hero.z < PLACES.courtLine) {
-      changeStep(run, 'court', events);
-      gate(run, 'court', 'shut', events);
-      run.enemies = [];
-      run.marks = [];
-      run.projectiles = [];
-      run.lastImpact = -tuning.enemy.gap;
-      heal(run, hero.maxHearts, events);
-      spawnWave(run, 1, events);
-    }
-  } else if (run.stepName === 'court') {
-    if (run.wave > 0 && !run.enemies.some(body)) {
-      events.push({ type: 'waveClear', index: run.wave });
-      if (run.wave === 1) {
-        run.wave = 0;
-        heal(run, 1, events);
-        run.stageAt = run.tick + stage.wavePause;
-      } else {
-        run.wave = 0;
-        if (run.chests.big === 'gone') run.stageAt = run.tick + stage.wakePause;
-        else {
-          run.chests.big = 'rising';
-          run.chestTick.big = 0;
-          solids(run);
-          slide(hero, 0, 0, tuning.hero.radius, run.gates, run.solids);
-        }
-      }
-    }
-    if (run.stageAt === run.tick) {
-      if (run.chests.big === 'hidden') spawnWave(run, 2, events);
-      else {
-        changeStep(run, 'warden', events);
-        run.stageAt = null;
-        run.projectiles = [];
-        heal(run, hero.maxHearts, events);
-        addEnemy(run, 'warden', PLACES.statue, 'wake', events);
-        events.push({ type: 'wake' });
-      }
-    }
-    if (run.chests.big === 'rising' && run.chestTick.big >= stage.chestRise) run.chests.big = 'shut';
-    if (run.chests.big === 'shut' && distance(hero, PLACES.bigChest) <= stage.chestReach) {
-      openChest(run, 'big', PLACES.bigChest, events);
-    }
-  } else if (run.stepName === 'warden' && run.enemies.some(e => e.type === 'warden' && e.state === 'dead')) {
-    gate(run, 'far', 'open', events);
-    changeStep(run, 'end', events);
-  } else if (run.stepName === 'end' && run.stepTick >= stage.win) {
-    run.status = 'won';
-    events.push({ type: 'won' });
-  }
-  solids(run);
 }
 
 function readButtons(run, input) {
@@ -211,17 +105,10 @@ function swordShape(run) {
   };
 }
 
-function nearestMirror(run, shape) {
-  const reach = { ...shape, r: shape.r + .35 };
-  return [['A', PLACES.mirrorA], ['B', PLACES.mirrorB]]
-    .filter(([name, point]) => touches(reach, point, .62) && clearRay(run, shape, point, ['mirror' + name]))
-    .sort((a, b) => distance(shape, a[1]) - distance(shape, b[1]))[0];
-}
-
 function startStrike(run, index, events) {
   const { hero, tuning } = run, spec = tuning.sword;
   Object.assign(hero, { state: 'strike', stateTick: 0, strikeIndex: index, strikePhase: 'windup',
-    ramp: 0, touched: [], mirrorTurned: false, windSent: false });
+    ramp: 0, touched: [], windSent: false });
   let best = spec.aimRange + 1e-9, target;
   const shape = swordShape(run);
   for (const e of run.enemies) {
@@ -234,14 +121,15 @@ function startStrike(run, index, events) {
   if (target) {
     const aim = facingToward(hero, target);
     const projected = direction => {
-      const point = slide(position(hero), direction.fx * spec.advance, direction.fz * spec.advance,
+      const point = groundOf(run).slide(position(hero), direction.fx * spec.advance, direction.fz * spec.advance,
         tuning.hero.radius, run.gates, run.solids);
       return { ...shape, ...position(point), ...direction };
     };
-    const intended = !run.solved && nearestMirror(run, projected(facing(hero)));
-    if (!intended || nearestMirror(run, projected(aim))?.[0] === intended[0]) Object.assign(hero, aim);
+    const { aim: levelAim } = levelOf(run);
+    const intended = levelAim?.(run, projected(facing(hero)));
+    if (!intended || levelAim(run, projected(aim)) === intended) Object.assign(hero, aim);
   }
-  slide(hero, hero.fx * spec.advance, hero.fz * spec.advance, tuning.hero.radius, run.gates, run.solids);
+  groundOf(run).slide(hero, hero.fx * spec.advance, hero.fz * spec.advance, tuning.hero.radius, run.gates, run.solids);
   run.buffer.strike = false;
   events.push({ type: 'windup', index });
 }
@@ -279,32 +167,14 @@ function moveHero(run, input, events) {
   if (hero.state === 'dash' && !hero.dashBlocked) {
     const stride = tuning.dash.distance / tuning.dash.time;
     const intended = { x: hero.x + hero.fx * stride, z: hero.z + hero.fz * stride };
-    slide(hero, hero.fx * stride, hero.fz * stride, tuning.hero.radius, run.gates, run.solids);
+    groundOf(run).slide(hero, hero.fx * stride, hero.fz * stride, tuning.hero.radius, run.gates, run.solids);
     hero.dashBlocked = hero.hit && distance(hero, intended) > 1e-7;
   } else if (hero.state === 'move' || recovering && hero.state === 'strike') {
     const speed = tuning.hero.speed * DT * Math.min((hero.ramp + .5) / tuning.hero.ramp, 1);
     hero.ramp = size ? Math.min(hero.ramp + 1, tuning.hero.ramp) : 0;
-    slide(hero, x * speed, z * speed, tuning.hero.radius, run.gates, run.solids);
+    groundOf(run).slide(hero, x * speed, z * speed, tuning.hero.radius, run.gates, run.solids);
   }
   return firstActive;
-}
-
-function turnMirror(run, shape, events) {
-  if (run.solved || run.hero.mirrorTurned) return;
-  const mirror = nearestMirror(run, shape);
-  if (!mirror) return;
-  const [name, point] = mirror, old = run.beam.fed;
-  run.hero.mirrorTurned = true;
-  run.mirrors[name] = (run.mirrors[name] + 1) % 8;
-  run.mirrorTick[name] = 0;
-  run.beam = trace(run.mirrors, run.gates);
-  events.push({ type: 'mirror', name, ...position(point) });
-  for (const key of ['A', 'B', 'eye']) if (run.beam.fed[key] && !old[key]) events.push({ type: 'fed', name: key });
-  if (run.beam.fed.eye) {
-    run.solved = true;
-    gate(run, 'front', 'opening', events);
-    events.push({ type: 'solved' });
-  }
 }
 
 function swordContact(run, firstActive, events) {
@@ -315,7 +185,7 @@ function swordContact(run, firstActive, events) {
     events.push({ type: 'swing', index, ...position(hero), ...facing(hero), reach: shape.r, half: shape.half });
     run.stats.strikes++;
   }
-  turnMirror(run, shape, events);
+  levelOf(run).contact?.(run, shape, events);
   for (const e of run.enemies) {
     if (!hittable(e) || hero.touched.includes(e.id) || !touches(shape, e, e.radius) || !clearRay(run, shape, e)) continue;
     hero.touched.push(e.id);
@@ -366,7 +236,7 @@ function cardContacts(run, events) {
   }
   for (const p of run.projectiles) {
     const travel = Math.min(spec.windSpeed * DT, p.left);
-    let limit = raycast(p.x, p.z, p.fx, p.fz, travel, run.gates), target;
+    let limit = groundOf(run).raycast(p.x, p.z, p.fx, p.fz, travel, run.gates), target;
     for (const c of run.solids) limit = Math.min(limit, rayDisc(p.x, p.z, p.fx, p.fz, travel, c, c.r));
     const wall = limit;
     for (const e of run.enemies) {
@@ -405,7 +275,7 @@ function hurt(run, e, mark, events) {
   run.stats.hitsTaken++;
   run.lastHit = { type: e.type, move: e.move ?? e.type };
   events.push({ type: 'hurt', ...position(hero), ...push, by: e.type });
-  slide(hero, push.fx * .45, push.fz * .45, tuning.hero.radius, run.gates, run.solids);
+  groundOf(run).slide(hero, push.fx * .45, push.fz * .45, tuning.hero.radius, run.gates, run.solids);
   if (!hero.hearts) {
     Object.assign(hero, { state: 'down', stateTick: 0 });
     run.status = 'down';
@@ -437,15 +307,15 @@ export function step(run, input = {}) {
     }
     return events;
   }
-  const { hero } = run;
+  const { hero } = run, level = levelOf(run);
   run.stepTick++;
-  for (const timers of [run.gateTick, run.mirrorTick, run.chestTick]) for (const key of Object.keys(timers)) timers[key]++;
+  for (const name of Object.keys(run.gateTick)) run.gateTick[name]++;
   if (hero.immune) hero.immune--;
   if (hero.dashCooldown) hero.dashCooldown--;
   Object.assign(hero, { px: hero.x, pz: hero.z });
   const firstActive = moveHero(run, input, events);
   moveEnemies(run, events);
-  solids(run);
+  run.solids = level.solids?.(run) ?? [];
   separateBodies(run);
   swordContact(run, firstActive, events);
   cardContacts(run, events);
@@ -453,9 +323,8 @@ export function step(run, input = {}) {
   separateBodies(run);
   hero.vx = (hero.x - hero.px) / DT;
   hero.vz = (hero.z - hero.pz) / DT;
-  if (run.status === 'play') {
-    hero.stateTick++;
-    progress(run, events);
-  }
+  if (run.status === 'play') hero.stateTick++;
+  level.update(run, events);
+  run.solids = level.solids?.(run) ?? [];
   return events;
 }

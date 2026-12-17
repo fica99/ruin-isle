@@ -98,7 +98,7 @@ function hud() {
 const spot = { set: null };
 function label() {
   let near = null;
-  if (run.stepName === 'puzzle' && !run.solved && taught.mirror < 2 && !scene) {
+  if (run.stepName === 'puzzle' && !run.story.solved && taught.mirror < 2 && !scene) {
     for (const place of [PLACES.mirrorA, PLACES.mirrorB]) {
       const d = Math.hypot(run.hero.x - place.x, run.hero.z - place.z);
       if (d < 4.6 && (!near || d < near.d)) near = { ...place, d };
@@ -290,7 +290,8 @@ document.addEventListener('pointerlockchange', () => { if (!input.locked && stat
 Object.defineProperty(window, '__game', {
   get() {
     if (!run) return { state };
-    const { stepName, status, hero, enemies, marks, mirrors, beam, gates, chests, cards, offer, stats, tick, seed, solved, wave, lastHit } = run;
+    const { stepName, status, hero, enemies, marks, gates, cards, offer, stats, tick, seed, lastHit } = run;
+    const { mirrors, beam, chests, solved, wave } = run.story;
     return structuredClone({
       state, step: stepName, status, tick, seed, hero, hearts: hero.hearts, marks, mirrors, beam, gates, chests, cards, offer, stats, solved, wave, lastHit, focus, device: input.device, scene: scene?.kind ?? null, locked: input.locked,
       enemies: enemies.map(({ id, type, x, z, hp, state: s, stateTick, stateTicks, move, radius, fx, fz }) => ({ id, type, x, z, hp, state: s, stateTick, stateTicks, move, radius, fx, fz })),

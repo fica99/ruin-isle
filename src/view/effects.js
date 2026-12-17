@@ -356,7 +356,7 @@ export function makeEffects() {
       won.value += ((run.stepName === 'end' ? 1.9 : 0) - won.value) * (1 - Math.exp(-(run.stepName === 'end' ? .8 : 9) * dt));
       first.mesh.visible = won.value > .01;
       beam.group.visible = run.stepName !== 'warden' && run.stepName !== 'end';
-      beam.update(run.beam.points);
+      beam.update(run.story.beam.points);
       if (dt > 0 && Math.random() < dt * 22 && beam.group.visible) {
         const p = beam.end, a = rand(6.28);
         bits.add('spark', p.x, p.y, p.z, { vx: Math.cos(a) * 1.4, vy: rand(-.4, 1.6), vz: Math.sin(a) * 1.4, size: .13, life: .35, color: GOLD, fall: 3 });

@@ -102,3 +102,5 @@ export function pathDistance(x, z) {
 }
 
 export const { settle, slide, raycast } = makeGround({ walk, colliders: COLLIDERS });
+
+export const ground = { height, walk, hole: () => false, colliders: COLLIDERS, settle, slide, raycast };
