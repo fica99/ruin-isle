@@ -25,6 +25,8 @@ float bank(vec2 p, float base, float tall, float scale, float seed, float cover)
   float y = (p.y - base) / max(top - base, .001);
   float round_ = 1. - y * y;
   float d = round_ * .62 + .30 * smoothstep(.75, .25, y) * smoothstep(.30, .65, (top - base) / tall) + (billow(vec2(p.x * scale, p.y * scale * 1.15) + seed) - .56) * .95;
+  // Past the south the heaps shrink away, so the two ends of the painting can overlap.
+  d -= 1.1 * smoothstep(2.95, 3.55, abs(p.x));
   return (d - .7 * smoothstep(.50, .12, (top - base) / tall)) * smoothstep(-.10, .12, y) * step(base + .004, top);
 }
 vec4 layer(vec2 p, float base, float tall, float scale, float seed, float cover, vec3 litC, vec3 midC, vec3 darkC) {
@@ -46,7 +48,7 @@ vec4 paint(vec2 p) {
   vec4 sum = vec4(0.);
   // High feathers first, then three heaps, nearest last.
   float wisps = smoothstep(.50, .85, fbm(vec2(p.x * 2.1 + p.y * 1.6, p.y * 9. - p.x * .8) + vec2(0., fbm(p * 3.) * 1.6))) * smoothstep(.30, .55, p.y) * (1. - smoothstep(.95, 1.3, p.y));
-  sum = vec4(mix(mid, hot, .75), wisps * .50);
+  sum = vec4(mix(mid, hot, .75), wisps * .50 * smoothstep(3.49, 2.79, abs(p.x)));
   vec4 l = layer(p, .085, .20, 5.5, 3.1, uCover.x, mix(hot, mid, .35), mix(mid, dark, .2), mix(dark, mid, .35)); sum = mix(sum, vec4(l.rgb, 1.), l.a * .85);
   l = layer(p, .035, .34, 3.6, 11.7, uCover.y, hot, mid, dark); sum = mix(sum, vec4(l.rgb, 1.), l.a * .95);
   l = layer(p, .42, .17, 4.2, 27.3, uCover.z, hot * 1.04, mid, dark); sum = mix(sum, vec4(l.rgb, 1.), l.a * .95);
@@ -55,9 +57,12 @@ vec4 paint(vec2 p) {
 void main() {
   vec2 p = vec2((vUv.x - .5) * 6.28318, vUv.y * 1.5708);
   vec4 clouds = paint(p);
-  // Blend across 40 degrees around south and keep the rest of the painting.
-  float seam = smoothstep(2.792525, 3.490655, abs(p.x));
-  if (seam > 0.) clouds = mix(clouds, paint(p - vec2(sign(p.x) * 6.28318, 0.)), seam);
+  // Both ends of the painting run on past the south, one lies over the other.
+  if (abs(p.x) > 2.7) {
+    vec4 far = paint(p - vec2(sign(p.x) * 6.28318, 0.));
+    if (p.x < 0.) { vec4 near = clouds; clouds = far; far = near; }
+    clouds = vec4(mix(far.rgb, clouds.rgb, clouds.a / max(clouds.a + far.a * (1. - clouds.a), 1e-4)), clouds.a + far.a * (1. - clouds.a));
+  }
   gl_FragColor = vec4(sqrt(max(clouds.rgb, 0.) * .5), clouds.a);
 }`;
 
