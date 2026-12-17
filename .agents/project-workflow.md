@@ -20,7 +20,7 @@
 | Speed | Frame time on this computer and on the user's Mac (Apple M1) |
 | Docs only | Read the result. Runtime smoke not applicable |
 
-Clean state: a fresh browser context. There is no sign-in. CI: `.github/workflows/pages.yml` runs the tests and the build on every game change in `main` and publishes `dist/` to https://fica99.github.io/ruin-isle/, with the two earlier games under `/demos/<name>/`. The repository is public: no private data in files or commits.
+Clean state: a fresh browser context. There is no sign-in. CI: `.github/workflows/pages.yml` runs the tests and the build on every game change in `main` and publishes `dist/` to https://fica99.github.io/ruin-isle/. The repository is public: no private data in files or commits.
 
 ## Lanes and consent
 

@@ -58,7 +58,7 @@
 
 **Файлы**
 
-- Игра: **[играть](https://fica99.github.io/ruin-isle/demos/planet-snake/)**. Код: [`demos/planet-snake`](../demos/planet-snake/BRIEF.md), там написано, как запустить
+- Игра: [`prototypes/planet-snake`](https://github.com/fica99/ai-3d-game-course/blob/prototype/planet-snake/prototypes/planet-snake/BRIEF.md), там написано, как запустить
 - [План](history/1-planet-snake/design.md) и [проверка плана](history/1-planet-snake/codex-validation.md)
 - [Список оставшихся ошибок](https://github.com/fica99/ai-3d-game-course/pull/1#issuecomment-7788345261)
 - Ещё картинки: [начало](history/1-planet-snake/start.webp), [конец](history/1-planet-snake/end.webp)
@@ -108,7 +108,7 @@
 
 **Файлы**
 
-- Игра: **[играть](https://fica99.github.io/ruin-isle/demos/island-horde/)**. Код: [`demos/island-horde`](../demos/island-horde/BRIEF.md), там написано, как запустить и какие числа крутить
+- Игра: [`prototypes/island-horde`](https://github.com/fica99/ai-3d-game-course/blob/prototype/island-horde/prototypes/island-horde/BRIEF.md), там написано, как запустить и какие числа крутить
 - [План](history/2-island-horde/design.md) и [проверка плана](history/2-island-horde/codex-validation.md)
 - [Что проверено, а что нет](https://github.com/fica99/ai-3d-game-course/pull/2#issuecomment-7793133977)
 - Ещё картинки: [начало](history/2-island-horde/start.webp), [волна 5](history/2-island-horde/wave-5.webp), [конец](history/2-island-horde/end.webp)
