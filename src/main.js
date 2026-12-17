@@ -150,8 +150,9 @@ function select(index, tick = true) {
   ui.choices.children[focus].focus({ preventScroll: true });
   if (tick) sound.event({ type: 'hover' });
 }
+const canPick = () => state === 'choosing' && clock.now() - opened >= 350;
 function pick(index) {
-  if (state !== 'choosing' || clock.now() - opened < 350) return;
+  if (!canPick()) return;
   const events = choose(run, index);
   if (!events.length) return;
   lab?.chose(run, index, events);
@@ -210,8 +211,9 @@ function titleShot() {
 }
 
 // ---------------------------------------------------------------- run
-function begin(first) {
-  run = createRun({ seed: first ? run.seed : fixedSeed ?? newSeed(), level, step: startStep, firstVisit: !visited });
+function begin(first, part) {
+  const step = part?.step ?? startStep;
+  run = createRun({ seed: part?.seed ?? (first ? run.seed : fixedSeed ?? newSeed()), level: part?.level ?? level, step, firstVisit: !part && !visited });
   visited = true;
   if (!lab) try { localStorage.setItem(visitKey, 'yes'); } catch { /* private mode */ }
   started = true;
@@ -225,9 +227,9 @@ function begin(first) {
   view.reset(run, true);
   sound.unlock();
   sound.event({ type: 'start' });
-  lockWanted = true;
+  lockWanted = !part;
   setState('playing');
-  if (startStep === 'grass') { titleShot(); if (first && keep && !motion.matches) play('opening'); else rig.shot.on = 0; } else rig.shot.on = 0;
+  if (step === 'grass') { titleShot(); if (first && keep && !motion.matches) play('opening'); else rig.shot.on = 0; } else rig.shot.on = 0;
 }
 function pause() {
   if (state !== 'playing') return;
@@ -325,7 +327,7 @@ Object.defineProperty(window, '__game', {
     const { stepName, status, hero, enemies, marks, gates, cards, offer, stats, tick, seed, lastHit } = run;
     const { mirrors, beam, chests, solved, wave } = run.story;
     return structuredClone({
-      state, step: stepName, status, tick, seed, hero, hearts: hero.hearts, marks, mirrors, beam, gates, chests, cards, offer, stats, solved, wave, lastHit, focus, device: input.device, scene: scene?.kind ?? null, locked: input.locked,
+      state, step: stepName, status, tick, seed, hero, hearts: hero.hearts, marks, mirrors, beam, gates, chests, cards, offer, stats, solved, wave, lastHit, focus, canPick: canPick(), device: input.device, scene: scene?.kind ?? null, locked: input.locked,
       enemies: enemies.map(({ id, type, x, z, hp, state: s, stateTick, stateTicks, move, radius, fx, fz }) => ({ id, type, x, z, hp, state: s, stateTick, stateTicks, move, radius, fx, fz })),
       camera: { yaw: rig.yaw, pitch: rig.pitch, x: rig.camera.position.x, y: rig.camera.position.y, z: rig.camera.position.z }, frame: view?.frame
     });
@@ -382,8 +384,10 @@ function frame(now) {
   if (lost) return;
   requestAnimationFrame(frame);
   if (document.hidden || lab?.held) return;
+  const cpu = lab?.measuring ? performance.now() : 0;
   const t = pace.tick(now, state !== 'loading' && wantsPicture());
   advance(t.real * 1000, t.draw);
+  if (lab?.measuring) lab.picture(now, t.draw, performance.now() - cpu);
 }
 
 let done = -1;
@@ -401,6 +405,7 @@ function loadingError(error) {
 function contextLost() {
   if (lost) return;
   lost = true;
+  if (lab?.speed) { lab.failed('The graphics context was lost.'); return; }
   setState('loading');
   document.body.classList.remove('scene');
   ui.skip.hidden = true;
@@ -432,7 +437,8 @@ async function openLab() {
   const { createLab } = await import(file);
   visited = false;
   lab = createLab({
-    rig, pace, input, advance, pick, motion, now: clock.now,
+    rig, pace, input, advance, pick, canPick, motion, now: clock.now,
+    start: part => begin(false, part), stop: () => setState('paused'), unlock: () => sound.unlock(),
     get run() { return run; }, get state() { return state; }, get view() { return view; }, get scene() { return scene; }, get focus() { return focus; },
     get opened() { return opened; }
   });
@@ -451,4 +457,5 @@ async function openLab() {
   ui.loading.hidden = true;
   ui.play.hidden = false;
   setState('ready');
-})().catch(error => { if (!lost) loadingError(error); });
+  lab?.ready?.();
+})().catch(error => { if (!lost) { loadingError(error); lab?.failed?.('The 3D picture could not start.'); } });

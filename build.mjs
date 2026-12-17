@@ -22,8 +22,9 @@ const options = {
 };
 await esbuild.build({ ...options, entryPoints: ['src/main.js'] });
 // Files of their own that main.js asks for by name, so a normal visit neither waits for them nor loads them.
+const entries = ['speed.js'];
 if (lab) {
   const files = await readdir(path('src/lab/'));
-  const entries = ['control.js', 'bots.js'].filter(file => files.includes(file));
-  await esbuild.build({ ...options, entryPoints: entries.map(file => `src/lab/${file}`) });
+  entries.push(...['control.js', 'bots.js'].filter(file => files.includes(file)));
 }
+await esbuild.build({ ...options, entryPoints: entries.map(file => `src/lab/${file}`) });

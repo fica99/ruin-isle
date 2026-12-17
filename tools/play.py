@@ -23,8 +23,6 @@ background process log are in .local/play/.
 import argparse
 from collections import Counter
 from contextlib import contextmanager
-from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
 import os
@@ -38,6 +36,8 @@ import threading
 import time
 import traceback
 from urllib.parse import urlencode
+
+from site_server import site
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -172,30 +172,6 @@ def wait_closed(session):
             return
         time.sleep(.1)
     raise PlayError('The session did not finish closing. ' + last_log())
-
-
-class Files(SimpleHTTPRequestHandler):
-    extensions_map = {'.js': 'text/javascript', '.css': 'text/css', '.glb': 'model/gltf-binary',
-                      '.woff2': 'font/woff2', **SimpleHTTPRequestHandler.extensions_map}
-
-    def log_message(self, *_):
-        pass
-
-    def list_directory(self, _):
-        self.send_error(404)
-
-
-@contextmanager
-def site():
-    factory = partial(Files, directory=str(ROOT / 'dist-lab'))
-    with ThreadingHTTPServer(('127.0.0.1', 0), factory) as server:
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
-            yield f'http://127.0.0.1:{server.server_port}/'
-        finally:
-            server.shutdown()
-            thread.join(timeout=2)
 
 
 def query(options):
@@ -688,7 +664,7 @@ def serve(options):
     try:
         with lock('serve.lock'):
             try:
-                with site() as url, browser_session(url, options) as session, socket.socket() as listener:
+                with site(ROOT / 'dist-lab') as url, browser_session(url, options) as session, socket.socket() as listener:
                     listener.bind(('127.0.0.1', 0))
                     listener.listen(8)
                     listener.settimeout(1)

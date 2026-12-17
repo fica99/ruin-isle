@@ -4,8 +4,12 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
+    "fights": "node tools/fights.mjs",
     "build": "node build.mjs",
-    "serve": "node serve.mjs"
+    "serve": "node serve.mjs",
+    "smoke": "uv run --no-project --with playwright==1.66.0 python tools/smoke.py",
+    "bench": "uv run --no-project --with playwright==1.66.0 python tools/bench.py",
+    "play": "uv run tools/play.py"
   },
   "dependencies": {
     "three": "^0.187.0"

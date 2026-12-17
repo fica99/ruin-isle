@@ -1,0 +1,352 @@
+import { BOTS, newMemory } from './bots.js';
+
+// Limits apply after the first second of each place, where the new picture settles.
+const LIMITS = [
+  { verdict: 'Steady', fps: 29, missed: .02, longest: 50, slow: false },
+  { verdict: 'Almost steady', fps: 24, missed: .05, longest: 100, slow: true },
+  { verdict: 'Not steady', fps: 0, missed: Infinity, longest: Infinity, slow: true }
+];
+const ROUTE = { v: 1, parts: [
+  { level: 'meadow', step: 'grass', seed: 7, seconds: 4, bot: 'idle', name: 'Meadow start' },
+  { level: 'meadow', step: 'grass', seed: 7, seconds: 11, bot: 'walker', name: 'Meadow grass' },
+  { level: 'meadow', step: 'court', seed: 7, seconds: 14, bot: 'walker', name: 'Court fight' },
+  { level: 'meadow', step: 'warden', seed: 7, seconds: 16, bot: 'careful', name: 'The Warden' },
+  { level: 'temple', step: 'climb', seed: 7, seconds: 12, bot: 'walker', name: 'Temple stairs' },
+  { level: 'temple', step: 'fight', seed: 7, seconds: 12, bot: 'walker', name: 'Temple court' },
+  { level: 'temple', step: 'shadow', seed: 7, seconds: 12, bot: 'careful', name: 'The Shadow' }
+] };
+
+const CSS = `
+#speed { position: absolute; inset: 0; z-index: 8; color: var(--stone); overflow: auto;
+  overscroll-behavior: contain; touch-action: pan-y; background: #211b2dcf;
+  padding: var(--top) var(--right) var(--bottom) var(--left); display: grid; place-items: safe center; }
+#speed[data-running] { background: none; padding: 0; }
+#speed article { width: min(100%, 42rem); min-width: 0; overflow-wrap: anywhere; }
+#speed h1 { color: var(--stone); font-size: clamp(2.2rem, 7vw, 4rem); }
+#speed h1:focus { outline: none; }
+#speed p { margin-top: .65rem; }
+#speed .measure { min-height: 60px; margin-top: 1.2rem; font-size: 1.35rem; }
+#speed .safe, #speed .details { color: var(--stone-low); }
+#speed .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .7rem 1rem; margin: 1rem 0; border-block: 1px solid #efe3cb55; padding-block: .9rem; }
+#speed .metrics div { display: flex; flex-direction: column-reverse; justify-content: flex-end; }
+#speed .metrics dd { color: var(--amber); font-size: clamp(1.55rem, 4.5vw, 2.25rem); font-weight: 700; line-height: 1.05; }
+#speed .metrics dt, #speed .details { font-size: 1rem; }
+#speed .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+#speed .actions button { min-height: 44px; padding: .35rem 1rem; }
+#speed .line { position: absolute; inset: auto 0 env(safe-area-inset-bottom) 0; width: 100%; height: 3px;
+  background: var(--amber); transform: scaleX(var(--speed-done, 0)); transform-origin: left; }
+#speed textarea { display: block; width: 100%; margin-top: .5rem; font: inherit; color: var(--ink);
+  background: var(--stone); user-select: text; -webkit-user-select: text; }
+/* The game's own screens (the pause the test ends in) stay under the result. */
+body[data-speed="report"] #game > :not(#speed):not(#world) { visibility: hidden; }
+@media (max-width: 32rem) { #speed .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (prefers-reduced-motion: reduce) { #speed *, #speed *::before, #speed *::after { transition: none; animation: none; } }
+`;
+
+const round = n => Math.round(n * 100) / 100;
+const pct = n => `${round(n * 100)}%`;
+const ms = n => `${round(n)} ms`;
+const sorted = values => values.sort((a, b) => a - b);
+const percentile = (values, p) => round(values[Math.ceil(values.length * p) - 1] ?? 0);
+
+function timing() {
+  return { gaps: [], cpu: [], drawn: 0, missed: 0, elapsed: 0, longest: 0 };
+}
+
+function summarize({ gaps, cpu, drawn, missed, elapsed, longest }) {
+  sorted(gaps);
+  sorted(cpu);
+  return { drawn, missed, missedShare: missed / (drawn + missed || 1), fps: elapsed ? round(drawn * 1000 / elapsed) : 0,
+    longest: round(longest), p50: percentile(gaps, .5), p95: percentile(gaps, .95), p99: percentile(gaps, .99),
+    cpuP50: percentile(cpu, .5), cpuP95: percentile(cpu, .95) };
+}
+
+function collect(total, part) {
+  for (const key of ['drawn', 'missed', 'elapsed']) total[key] += part[key];
+  total.longest = Math.max(total.longest, part.longest);
+  total.gaps.push(...part.gaps);
+  total.cpu.push(...part.cpu);
+}
+
+function samples(part) {
+  // Fixed storage keeps the observer out of the allocator while rendering.
+  const size = part.seconds * 1024;
+  return { part, stamps: new Float64Array(size), cpu: new Float32Array(size),
+    slots: new Float32Array(size), count: 0, firstPictureMs: null, picture: null, screenHz: 0, slow: false };
+}
+
+function readPart(record) {
+  const change = timing(), steady = timing();
+  const boundary = record.start + 1000;
+  change.elapsed = Math.min(record.end, boundary) - record.start;
+  change.longest = record.firstPictureMs ?? 0;
+  steady.elapsed = Math.max(0, record.end - boundary);
+  let last = NaN, debt = 0, lastSlot = 0;
+  for (let i = 0; i < record.count; i++) {
+    const stamp = record.stamps[i], slot = record.slots[i];
+    const bucket = stamp < boundary ? change : steady;
+    if (record.cpu[i] >= 0) bucket.cpu.push(record.cpu[i]);
+    if (!slot) continue;
+    bucket.drawn++;
+    const gap = stamp - last;
+    if (Number.isFinite(gap)) {
+      // Charge only whole drawing slots and carry sub-slot jitter across callbacks.
+      if (Math.abs(lastSlot - slot) > slot * .1) debt = 0;
+      debt += gap / lastSlot - 1;
+      const missed = Math.max(0, Math.round(debt));
+      debt = Math.max(-.5, debt - missed);
+      const gapBucket = last < boundary ? change : steady;
+      gapBucket.missed += missed;
+      gapBucket.gaps.push(gap);
+      gapBucket.longest = Math.max(gapBucket.longest, gap);
+    }
+    last = stamp;
+    lastSlot = slot;
+  }
+  return { change, steady };
+}
+
+function cardName(canvas) {
+  const gl = canvas.getContext('webgl2'), ext = gl?.getExtension('WEBGL_debug_renderer_info');
+  return ext && gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || 'hidden';
+}
+
+function browserName(ua, automated) {
+  const names = { CriOS: 'Chrome', FxiOS: 'Firefox', EdgiOS: 'Edge', EdgA: 'Edge', Edg: 'Edge', OPR: 'Opera', SamsungBrowser: 'Samsung Internet' };
+  const build = /\b(CriOS|FxiOS|EdgiOS|EdgA|Edg|OPR|SamsungBrowser)\/([\d.]+)/.exec(ua) ?? /\b(Firefox|Chrome|Chromium)\/([\d.]+)/.exec(ua.replace('HeadlessChrome', 'Chrome'));
+  if (build) return `${names[build[1]] ?? build[1]} ${build[2]}`;
+  const version = /\bVersion\/([\d.]+)/.exec(ua)?.[1];
+  if (ua.includes('AppleWebKit')) return automated ? 'Automated WebKit (browser unknown)' : version ? `Safari ${version}` : 'WebKit';
+  return 'Unknown browser';
+}
+
+export function createLab(game) {
+  const params = new URLSearchParams(location.search);
+  const api = window.__speed = { state: 'loading', result: null };
+  const canvas = document.getElementById('world');
+  const title = document.getElementById('ready');
+  const style = document.createElement('style');
+  style.textContent = CSS;
+  document.head.append(style);
+  const panel = document.createElement('section');
+  panel.id = 'speed';
+  panel.hidden = true;
+  panel.setAttribute('aria-label', 'Ruin Isle speed test');
+  panel.innerHTML = `<article id="speed-intro">
+    <h1>Ruin Isle speed test</h1>
+    <p id="speed-duration"></p>
+    <button class="main measure" type="button">Measure speed</button>
+    <p class="safe">Your save is not touched.</p>
+  </article>
+  <div class="line" hidden role="progressbar" aria-label="Measuring speed"></div>
+  <article id="speed-report" hidden>
+    <h1 tabindex="-1" aria-live="polite"></h1>
+    <dl class="metrics"></dl>
+    <p class="summary"></p>
+    <p class="details timing"></p>
+    <p class="details device"></p>
+    <div class="actions">
+      <button class="plain" type="button" data-action="copy">Copy</button>
+      <button class="plain" type="button" data-action="share">Share</button>
+      <button class="plain" type="button" data-action="save">Save file</button>
+      <button class="main" type="button" data-action="again">Again</button>
+    </div>
+    <p class="away" role="status"></p>
+    <textarea rows="4" readonly hidden aria-label="Speed test result"></textarea>
+  </article>`;
+  canvas.parentNode.append(panel);
+  const get = selector => panel.querySelector(selector);
+  const intro = get('#speed-intro'), report = get('#speed-report'), heading = report.querySelector('h1');
+  const measure = get('.measure'), line = get('.line'), metrics = get('.metrics'), summary = get('.summary');
+  const timingLine = get('.timing'), details = get('.device');
+  const copy = get('[data-action="copy"]'), share = get('[data-action="share"]'), save = get('[data-action="save"]');
+  const status = get('[role="status"]'), selection = get('textarea');
+  let route, skipped, totalSeconds, records, position, current, memory, bot, startAt, progressAt, raf;
+  let cold = null, card = 'hidden', text, drawnAt = -1, cost = 0, slot = 0;
+
+  function ready() {
+    cold = performance.now();
+    card = cardName(canvas);
+    route = ROUTE.parts.filter(part => part.level === game.view.stage.name);
+    skipped = ROUTE.parts.filter(part => !route.includes(part));
+    totalSeconds = route.reduce((sum, part) => sum + part.seconds, 0);
+    get('#speed-duration').textContent = `The game plays itself and measures how smoothly it runs for about ${totalSeconds} seconds.`;
+    title.hidden = true;
+    panel.hidden = false;
+    api.state = 'ready';
+    if (params.has('auto')) start();
+    else measure.focus({ preventScroll: true });
+  }
+
+  function start() {
+    if (api.state === 'running') return;
+    game.unlock();
+    report.hidden = selection.hidden = true;
+    intro.hidden = true;
+    status.textContent = '';
+    panel.dataset.running = '';
+    line.style.setProperty('--speed-done', 0);
+    line.hidden = false;
+    api.result = null;
+    api.state = 'running';
+    delete document.body.dataset.speed;
+    if (document.hidden || !document.hasFocus()) return finish('The page was out of focus.');
+    records = route.map(samples);
+    position = 0;
+    startAt = progressAt = performance.now();
+    startPart(startAt);
+    raf = requestAnimationFrame(frame);
+  }
+
+  function restartPart() {
+    memory = newMemory(current.part.seed);
+    game.start(current.part);
+  }
+
+  function startPart(now) {
+    current = records[position];
+    current.start = now;
+    game.pace.place();
+    bot = BOTS[current.part.bot];
+    restartPart();
+  }
+
+  function frame(now) {
+    if (current.count === current.stamps.length) return finish('The frame sample buffer filled up.');
+    const i = current.count++;
+    // Main registers its next callback first, so both observers share this stamp.
+    const sampled = drawnAt === now;
+    current.stamps[i] = now;
+    current.cpu[i] = sampled ? cost : -1;
+    current.slots[i] = sampled ? slot : 0;
+    if (sampled && slot && current.firstPictureMs === null) current.firstPictureMs = round(Math.max(0, now - current.start));
+    current.slow ||= game.pace.slow;
+    if (now >= current.start + current.part.seconds * 1000) {
+      current.end = now;
+      // `pixels` is the drawn picture's side against the canvas's CSS size.
+      const { level, pixels } = game.view.frame;
+      current.picture = { width: Math.round(canvas.clientWidth * pixels), height: Math.round(canvas.clientHeight * pixels), tier: level };
+      current.screenHz = game.pace.rate;
+      if (++position === records.length) return finish();
+      startPart(now);
+    } else if (game.canPick()) {
+      const { choose } = bot(game.run, memory);
+      game.pick(choose >= 0 ? choose : 0);
+    } else if (game.state === 'result') restartPart();
+    if (now - progressAt >= 500) {
+      line.style.setProperty('--speed-done', Math.min(1, (now - startAt) / (totalSeconds * 1000)));
+      progressAt = now;
+    }
+    raf = requestAnimationFrame(frame);
+  }
+
+  function picture(now, drawn, cpu) {
+    drawnAt = now;
+    cost = cpu;
+    slot = drawn ? game.pace.every * 1000 / game.pace.rate : 0;
+  }
+
+  function numbers() {
+    const steady = timing(), change = timing();
+    const parts = records.map(record => {
+      const data = readPart(record);
+      collect(steady, data.steady);
+      collect(change, data.change);
+      return { ...record.part, ...summarize(data.steady), afterChange: summarize(data.change),
+        picture: record.picture, screenHz: record.screenHz, slow: record.slow, firstPictureMs: record.firstPictureMs };
+    });
+    const worst = [...parts].sort((a, b) => b.missedShare - a.missedShare || b.longest - a.longest || b.p95 - a.p95)[0];
+    const stats = summarize(steady), slow = parts.some(part => part.slow);
+    const { verdict } = LIMITS.find(limit => stats.fps >= limit.fps && stats.missedShare <= limit.missed &&
+      stats.longest <= limit.longest && (!slow || limit.slow));
+    return { verdict, ...stats, afterChange: summarize(change), picture: worst.picture, screenHz: worst.screenHz,
+      worst: worst.name, slow, parts };
+  }
+
+  function finish(error) {
+    cancelAnimationFrame(raf);
+    const wasRunning = api.state === 'running';
+    if (!error && records.some(record => record.firstPictureMs === null)) error = 'No usable pictures were measured.';
+    const device = window.__speedDevice;
+    const browser = device?.browser ?? browserName(navigator.userAgent, navigator.webdriver);
+    const webkit = device?.webkit;
+    const result = { valid: !error, error: error ?? null, ...(!error && numbers()), coldMs: cold === null ? null : round(cold),
+      card, browser, screen: { width: screen.width, height: screen.height }, viewport: { width: innerWidth, height: innerHeight },
+      ratio: devicePixelRatio, automated: !!navigator.webdriver || !!device, emulated: !!device?.emulated,
+      gameVersion: document.querySelector('meta[name="game-version"]')?.content ?? null, routeVersion: ROUTE.v,
+      skipped: (skipped ?? []).map(part => part.name) };
+    api.result = result;
+    api.state = 'done';
+    if (wasRunning) game.stop();
+    delete panel.dataset.running;
+    line.hidden = intro.hidden = true;
+    panel.hidden = report.hidden = false;
+    document.body.dataset.speed = 'report';
+    heading.textContent = error ? 'Result does not count' : result.verdict;
+    const size = result.picture;
+    const values = error ? [] : [[result.fps, 'pictures / second'], [pct(result.missedShare), 'missed pictures'],
+      [ms(result.longest), 'longest pause'], [`${size.width} × ${size.height}`, `picture · tier ${size.tier}`],
+      [result.slow ? 'On' : 'Off', 'slow mode used'], [`${round(result.coldMs / 1000)} s`, 'until playable']];
+    metrics.replaceChildren(...values.map(([value, label]) => {
+      const cell = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
+      dt.textContent = label;
+      dd.textContent = value;
+      cell.append(dt, dd);
+      return cell;
+    }));
+    metrics.hidden = !!error;
+    summary.textContent = error ? `${error} Use Again to retry.` : `Worst place · ${result.worst}. After a change of place · ${pct(result.afterChange.missedShare)} missed, ${ms(result.afterChange.longest)} longest pause.`;
+    timingLine.hidden = !!error;
+    timingLine.textContent = error ? '' : `${result.missed} missed slots · Picture gaps p50 ${ms(result.p50)}, p95 ${ms(result.p95)}, p99 ${ms(result.p99)}`;
+    details.textContent = [card, browser, `${screen.width} × ${screen.height} screen @${devicePixelRatio}`,
+      `${innerWidth} × ${innerHeight} viewport`, result.screenHz && `${result.screenHz} Hz`,
+      result.emulated && 'Emulated size, not a phone', result.automated && 'Automated', webkit && 'Playwright WebKit is not Safari',
+      result.gameVersion && `Game ${result.gameVersion}`, `Route v${ROUTE.v}`,
+      result.skipped.length && `Skipped (stage unavailable) · ${result.skipped.join(', ')}`].filter(Boolean).join(' · ');
+    text = [heading.textContent, ...values.map(([value, label]) => `${label}: ${value}`), summary.textContent, timingLine.textContent, details.textContent].join('\n');
+    copy.hidden = !!error;
+    share.hidden = !!error || typeof navigator.share !== 'function';
+    save.hidden = !!error || !matchMedia('(any-pointer: fine)').matches;
+    heading.focus({ preventScroll: true });
+  }
+
+  // Keep the game's window shortcuts from swallowing native button activation.
+  panel.addEventListener('keydown', event => event.stopPropagation());
+  measure.addEventListener('click', start);
+  get('[data-action="again"]').addEventListener('click', () => {
+    if (cold === null || canvas.getContext('webgl2')?.isContextLost()) location.reload();
+    else start();
+  });
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      status.textContent = 'Copied.';
+    } catch {
+      selection.value = text;
+      selection.hidden = false;
+      selection.focus();
+      selection.select();
+    }
+  });
+  share.addEventListener('click', () => navigator.share({ text }).catch(error => {
+    if (error.name !== 'AbortError') status.textContent = 'Could not share. Use Copy.';
+  }));
+  save.addEventListener('click', () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(api.result, null, 2)], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'ruin-isle-speed.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+  const interrupt = reason => { if (api.state === 'running') finish(reason); };
+  window.addEventListener('blur', () => interrupt('The page lost focus.'));
+  document.addEventListener('visibilitychange', () => { if (document.hidden) interrupt('The page was hidden.'); });
+  window.addEventListener('orientationchange', () => interrupt('The screen turned.'));
+  const portrait = matchMedia('(orientation: portrait)');
+  portrait.addEventListener('change', () => interrupt('The screen turned.'));
+
+  return { speed: true, get measuring() { return api.state === 'running'; }, ready, failed: finish, picture,
+    order: run => bot?.(run, memory), stepped() {}, chose() {} };
+}
