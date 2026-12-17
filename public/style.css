@@ -101,7 +101,7 @@ kbd:last-of-type { margin-right: 3px; }
 #ready-hint span { display: flex; align-items: center; gap: 4px; }
 
 /* ---- over the picture */
-.cover { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: var(--top) var(--right) var(--bottom) var(--left); background: #211b2dab; color: #fff4dc; }
+.cover { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 14px; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: var(--top) var(--right) var(--bottom) var(--left); background: #211b2dab; color: #fff4dc; }
 .cover h2 { font-size: clamp(44px, 6vw, 76px); margin-bottom: 14px; }
 .cover .main, .cover .plain { width: 250px; }
 #choices { display: grid; grid-template-columns: repeat(3, minmax(0, 264px)); gap: 22px; justify-content: center; width: 100%; }

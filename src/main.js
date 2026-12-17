@@ -246,7 +246,7 @@ ui.resume.addEventListener('click', () => { setState('playing'); announce('Resum
 ui.pause.addEventListener('click', pause);
 ui.skip.addEventListener('click', () => { if (scene && scene.t > .4) endScene(); });
 ui.sound.addEventListener('click', () => { sound.unlock(); sound.toggle(); showSound(); });
-function showSound() { ui.sound.textContent = `Sound ${sound.muted ? 'off' : 'on'}`; ui.sound.setAttribute('aria-pressed', String(!sound.muted)); }
+function showSound() { ui.sound.textContent = `Sound ${sound.muted ? 'off' : 'on'}`; }
 ui.choices.addEventListener('pointerover', e => { const c = e.target.closest('.card'); if (c && e.pointerType === 'mouse' && Number(c.dataset.index) !== focus) select(Number(c.dataset.index)); });
 ui.choices.addEventListener('click', e => { const c = e.target.closest('.card'); if (c) pick(Number(c.dataset.index)); });
 ui.world.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse' && state === 'playing') { sound.unlock(); if (!input.locked) input.lock(); } });
@@ -348,4 +348,4 @@ help();
   ui.play.hidden = false;
   setState('ready');
   requestAnimationFrame(frame);
-})().catch(error => { console.error(error); ui.loading.textContent = 'This browser could not start the 3D picture.'; });
+})().catch(error => { console.error(error); ui.loading.textContent = 'This browser could not start the 3D picture. Try Chrome or Edge, with graphics acceleration on.'; });
