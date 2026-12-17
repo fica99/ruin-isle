@@ -8,7 +8,9 @@ Every lane implements against this file. A change to it is the driver's. All nam
 src/geometry.js          clamp, smoothstep, noise, fbm, makeGround(): settle, slide, raycast over any level
 src/levels/index.js      LEVELS { meadow, temple }, levelOf(run)
 src/levels/meadow/       land.js (PLACES, PATH, COLLIDERS, height, land, walk: was world.js), script.js (was in sim.js), puzzle.js
-src/levels/temple.js     the prologue: land, colliders, script
+src/levels/temple/       the prologue: land.js, script.js
+src/levels/ground.js     run.level -> its land (so that enemies.js needs no script); everybody else goes through levels/index.js
+src/script.js            what a level script may do: gate, changeStep, heal, offer
 src/sim.js enemies.js cards.js tuning.js     rules; know levels only through the interface below
 src/camera.js            the rig; takes level and stage.camera, no place names inside
 src/view/view.js         renderer, hero, foes, effects, post, pace; loads and shows stages
@@ -36,6 +38,7 @@ Direction of imports: main -> app, view, sound, sim. view -> levels, geometry. s
   setup(run, step, events),      // places the actors of a step; on a new run, a retry or a checkpoint, never on a plain step change
   update(run, events),           // the script, once per tick after the bodies moved
   // optional: what only this level knows
+  solids(run), story(run), keep(run) / kept(run, data),      // moving solids, first story state, its own part of a checkpoint
   onChoose(run, id, events), aim(run, shape), contact(run, shape, events)   // the meadow's cards, mirrors
 }
 ```
@@ -47,7 +50,7 @@ Checkpoints: sim sends the event `checkpoint` at each step entry and after a rew
 ### Hero additions
 `hero.y, hero.py` feet height now and a tick ago (the view interpolates them, it never asks the level for the hero's height), `hero.vy`, `hero.air` (ticks in the air, 0 = on the ground), `hero.safe {x, z}` last firm spot, state gains 'fallen' (over a hole, going down, then back at `safe`) and 'held' (a scripted beat moves the body, input is ignored).
 Input order to `step`: `{ x, z, strike, dash, jump }`.
-Jump: apex about 1.25, air time 40 ticks, full air control, 6 ticks of grace after an edge, an early press is kept for 8 ticks. Reach is 3.67 m at full speed, about 3.4 m from rest; a required jump asks for at most 65% of that for the centre, without dash and without grace. One dash per jump is allowed in the air and does not lose height while it lasts. A strike pressed in the air is done on landing. A mark with `low: true` does not touch a hero higher than .35 above the ground.
+Jump: apex about 1.25, air time 40 ticks, full air control, 6 ticks of grace after an edge, an early press is kept for 8 ticks. Reach is 3.67 m at full speed, about 3.4 m from rest; a required jump asks for at most 65% of that for the centre, without dash and without grace. A dash along the ground stops at the edge of a hole as at a wall. One dash per jump is allowed in the air and does not lose height while it lasts. A strike pressed in the air is done on landing. A mark with `low: true` does not touch a hero higher than .35 above the ground.
 A fall costs nothing where `rules.hearts` is false, else one heart (no meadow edge is open in this run, the rule is only ready for it).
 
 ### Events added (all carry x, z when they have a place)
@@ -118,3 +121,6 @@ Controls: Space jumps, Shift dashes, J or left button strikes; pad A jumps, B da
 ## Art direction
 The same painted world at night in a storm: deep teal and violet darks, wet stone that catches a cold rim, and one warm thing in the picture, the fire of the sword and of the temple. Everything warm is hope; it goes out piece by piece. Own shapes only, nothing recognisable from Zelda or any other game. Readable first: the hero, the edge of the hole and every blow must be clear on a phone at arm's length.
 The Shadow is a hooded shape of smoke about 6 m high with two ember slits; at its last blow the hood takes the outline of the hero's own hood (a hint for the end of the game).
+
+## Amendments
+- 17 Dec 2026, lane sim, agreed by the driver: temple split into land and script, ground.js, script.js, hooks solids/story/keep/kept, a ground dash stops at a hole.
