@@ -30,7 +30,7 @@ Tests and documents
 19. proved: tests use a frozen copy of the tuning (on purpose) and nothing compares it with tuning.js; several rules survive a mutation (heart between waves, Wind Cut damage, retry place, impact gap after a charge, flinch protection). sim.test.js
 20. read: no test for a dominant strategy; reducedMotion check is empty.
 21. read: camera numbers differ from the design and BRIEF.md does not say so; `PORT=4300 npm run serve` does not work in PowerShell.
-22. read: dist/ ships the fonts and three.js without licence texts (matters before publishing). build.mjs:7
+22. FIXED before publishing: dist/ now ships the licence texts of the fonts and three.js.
 23. read: build.mjs breaks on a path with a space.
 Cost (counted, not measured)
 24. grass vertices on bare ground (62-89% in court/Warden views), MSAA depth resolve, discard in every material, floor casting shadows, cloud texture 44 MB on phones, full render while paused, dead code and unused clips (about 50 KB).
