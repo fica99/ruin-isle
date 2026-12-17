@@ -3,8 +3,8 @@
 | lane | thread | branch | base | PR | state | waits for |
 |---|---|---|---|---|---|---|
 | sim | mcp:launch:5ed05525d04181e64d03f9e3de29ebf6a5c86547111ff0c1ca828ee12e376abd | game/levels-and-jump | 46a8a14 | #3 | implementing, level interface pushed; jump, shore, temple rules next | nothing |
-| stage | mcp:launch:c2c9ae4bffbe2e54901799967bcda173b59d97f4e311823b6508e179a41b2389 | game/steady-stages | 46a8a14 | | implementing, head 4cdc5da (local) | nothing |
-| lab | mcp:launch:e01b9e86e40f063b34f3c72bfad97c22bbafdaa2c1addc4e2cbc680536dfbfb2 | game/test-lab | 46a8a14 | | started, parks | go: stage interface + pace |
+| stage | mcp:launch:c2c9ae4bffbe2e54901799967bcda173b59d97f4e311823b6508e179a41b2389 | game/steady-stages | e644bcc (sim) | #4 | interface pushed, head 84f04a7; grass cost, post, tiers next | nothing |
+| lab | mcp:launch:e01b9e86e40f063b34f3c72bfad97c22bbafdaa2c1addc4e2cbc680536dfbfb2 | game/test-lab | 46a8a14 | | ready, parked | go: stage interface + pace |
 | temple | mcp:launch:4562f765f450a0d51007e2c334bcd22bb586ac82a133e7acf069483723a921ff | game/temple-night | 46a8a14 | | ready, parked | go: stage interface + levels/temple/land.js |
 | sound | mcp:launch:4629f705ca601520734d0c5048da985c37ae93b00ed96790ccb8742e544ce43c | game/score-and-storm | 46a8a14 | | ready, parked | go: a free slot after sim |
 | shell | mcp:launch:5e4b419d0892df00ed7db47ef0037cf67f8e96e3a9c9347bbceb1920fbd2b59b | game/first-launch | 46a8a14 | | ready, parked | go: temple + sound |
