@@ -8,6 +8,7 @@ export const FLOOR = 1.6;                       // height of the ruin floor
 export const COURT = { x: 0, z: -23, r: 13 };
 export const PLACES = {
   start: { x: -12, z: 86, fx: .28, fz: -.96 },
+  shore: { x: -11.5, z: 106.5, fx: -.94, fz: -.34 },    // the cove below the start; a ledge in the cliff leads up from it
   puzzle: { x: -2.6, z: 27, fx: 0, fz: -1 },
   court: { x: 0, z: -12.6, fx: 0, fz: -1 },
   warden: { x: 0, z: -15.4, fx: 0, fz: -1 },
@@ -29,6 +30,9 @@ export const PLACES = {
 
 // The trodden path, from the start to the gate.
 export const PATH = [[-12.6, 92], [-11.5, 82], [-5, 71], [2.5, 62], [7, 51], [6, 39], [0, 30], [-2.8, 22], [-2.9, 13], [-1, 7], [0, 2], [0, -10]];
+
+// The way up from the cove, a ledge along the foot of the cliff: x, z, height.
+const RAMP = [[-13, 106, .75], [-18.6, 104.2, .95], [-20.4, 101.6, 1.7], [-18, 100.3, 2.6], [-6.5, 100.3, 6.7], [-3.6, 98.4, 7.4], [-4.4, 94.6, 7.7]];
 
 // Solid things you slide along. `gate` boxes count only while that gate is shut.
 const wall = (x0, x1, z0, z1) => ({ box: true, x: (x0 + x1) / 2, z: (z0 + z1) / 2, hx: (x1 - x0) / 2, hz: (z1 - z0) / 2 });
@@ -53,10 +57,24 @@ export const COLLIDERS = [
 
 const meadow = (x, z) => smin(smin(circle(x, z, -9, 78, 18), circle(x, z, 1, 54, 24), 12), circle(x, z, 0, 21, 19.5), 12);
 
+/** The nearest point of the ramp: how far it is and how high the way is there. */
+function ramp(x, z) {
+  let gap = Infinity, y = 0;
+  for (let i = 1; i < RAMP.length; i++) {
+    const [ax, az, ay] = RAMP[i - 1], [bx, bz, by] = RAMP[i], dx = bx - ax, dz = bz - az;
+    const t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), 0, 1);
+    const far = Math.hypot(x - ax - dx * t, z - az - dz * t);
+    if (far < gap) { gap = far; y = mix(ay, by, t); }
+  }
+  return { gap, y };
+}
+const cove = (x, z) => circle(x, z, -12.6, 106.4, 4.1);
+
 /** Below zero where you may stand. Distance to the edge, close to metric near it. */
 export function walk(x, z) {
   return Math.min(
     Math.max(meadow(x, z), 1.2 - z),
+    z > 80 ? Math.min(ramp(x, z).gap - 1.6, cove(x, z)) : Infinity,
     box(x, z, -4.6, 4.6, -10.6, 3),
     box(x, z, -3.2, 3.2, -13, -9),
     circle(x, z, COURT.x, COURT.z, COURT.r),
@@ -73,7 +91,7 @@ export function land(x, z) {
   return smin(front, back, 10) - Math.max(0, wobble + .6);
 }
 
-export function height(x, z) {
+function wild(x, z) {
   const d = land(x, z);
   const far = smoothstep(8, 84, z);
   let top = FLOOR + far * 6.2;
@@ -89,6 +107,16 @@ export function height(x, z) {
   const drop = smoothstep(-1.2, run, d);
   const foot = mix(-.2, .75, bay) - Math.max(0, d - run) * mix(.3, .13, bay) - .25 * noise(x * .5, z * .5);
   return mix(top, foot, drop);
+}
+
+export function height(x, z) {
+  const top = wild(x, z);
+  if (z < 90 || z > 118) return top;
+  // A flat shelf of sand that runs out under the sea, then the ramp with steep sides.
+  const beach = .75 - .2 * Math.max(0, z - 107.5) - .12 * noise(x * .5, z * .5);
+  const sand = mix(beach, top, smoothstep(.2, 4.5, cove(x, z)));
+  const { gap, y } = ramp(x, z);
+  return mix(y, sand, smoothstep(1.6, 2.9, gap));
 }
 
 export function pathDistance(x, z) {

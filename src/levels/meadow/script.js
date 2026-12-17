@@ -9,7 +9,8 @@ const reached = (name, target) => steps.indexOf(name) >= steps.indexOf(target);
 const rosters = [['blob', 'blob', 'blob', 'raider'], ['blob', 'raider', 'tusker']];
 const clock = keys => Object.fromEntries(keys.map(key => [key, 0]));
 
-function start(step) {
+function start(step, from) {
+  if (from === 'shore') return PLACES.shore;
   return PLACES[step] ?? (step === 'grass' ? PLACES.start : PLACES.warden);
 }
 

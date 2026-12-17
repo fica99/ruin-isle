@@ -104,6 +104,16 @@ test('walking stays on land, outside colliders and at the same diagonal speed', 
     assertLegal(run);
     for (const e of run.enemies) if (e.state !== 'dead') assertLegal(run, e, e.radius);
   }
+  // Up the ledge from the cove to the old start, pushing against both of its edges on the way.
+  for (const side of [0, -1, 1]) {
+    const shore = runAt('grass', { from: 'shore' });
+    for (const [x, z] of [[-18.6, 104.2], [-20.2, 101.6], [-18, 100.3], [-6.5, 100.3], [-3.6, 98.4], [-4.4, 94.6], [-12, 86]]) {
+      walkTo(shore, x, z, 2.4);
+      called(shore, 12, () => ({ x: side, z: side }));
+      assertLegal(shore);
+    }
+    walkTo(shore, -12, 86);
+  }
   const court = runAt('court');
   place(court.hero, -7, -14);
   for (let i = 0; i < 100; i++) {
