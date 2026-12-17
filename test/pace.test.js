@@ -1,0 +1,158 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createPace } from '../src/view/pace.js';
+
+const rhythms = [[60, 1], [72, 1], [75, 1], [90, 1], [120, 2], [144, 2], [240, 3], [30, 1]];
+
+function screen(pace, rate, cost = () => 0, randomJitter = false) {
+  let now = 0, count = 0, skip = 0, stamp = -1, drawn = 0, seed = 25;
+  return {
+    get now() { return now; },
+    get drawn() { return drawn; },
+    rate, cost,
+    miss(slots) { skip += slots; },
+    next(drawing = true) {
+      const period = 1000 / this.rate;
+      now += period * (1 + skip);
+      skip = 0;
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const jitter = randomJitter ? 4 * (seed / 2 ** 32 - .5) : 2 * Math.sin(++count * 1.3);
+      stamp = Math.max(stamp, Math.round(now + jitter));
+      const frame = pace.tick(stamp, drawing);
+      if (frame.draw) {
+        drawn++;
+        skip = Math.floor(this.cost(pace.scale, drawn) / period);
+      }
+      return frame;
+    },
+    run(seconds, drawing = true) {
+      const end = now + seconds * 1000;
+      while (now < end) this.next(drawing);
+    }
+  };
+}
+
+test('rounded and jittery stamps give the screen rate and draw cadence', () => {
+  for (const [rate, every] of rhythms) {
+    const pace = createPace(), display = screen(pace, rate, undefined, true);
+    display.run(2);
+    assert.ok(Math.abs(pace.rate - rate) < 2, `${rate} Hz: ${pace.rate}`);
+    assert.equal(pace.every, every);
+    const before = display.drawn, start = display.now, missed = pace.stats.missed;
+    display.run(5);
+    const fps = (display.drawn - before) * 1000 / (display.now - start);
+    assert.ok(Math.abs(fps - rate / every) < 1, `${rate} Hz: ${fps} fps`);
+    assert.equal(pace.stats.missed, missed);
+    if (every > 1) {
+      while (!display.next().draw) {}
+      display.miss(every - 1);
+      assert.equal(display.next().draw, true, `${rate} Hz: missed callbacks still pass slots`);
+    }
+  }
+});
+
+test('the snapped clock tracks a minute of jitter and missing callbacks', () => {
+  for (const [rate] of rhythms) {
+    const pace = createPace(), display = screen(pace, rate);
+    display.run(2);
+    const start = display.now, frame = display.next();
+    let seconds = frame.real, since = frame.draw ? 0 : frame.since;
+    for (let i = 1; display.now - start < 60000; i++) {
+      if (i % 127 === 0) display.miss(2);
+      assert.equal(display.next(), frame);
+      seconds += frame.real;
+      if (i < 120) assert.ok(Math.abs(frame.real * rate - 1) <= .06, `${rate} Hz: ${frame.real}`);
+      since += frame.real;
+      assert.ok(Math.abs(frame.since - since) < 1e-9);
+      if (frame.draw) since = 0;
+    }
+    assert.ok(Math.abs(seconds * 1000 - (display.now - start)) < 20, `${rate} Hz: ${seconds} s`);
+    pace.restart();
+    display.miss(rate * 10);
+    assert.equal(display.next().real, 0);
+  }
+});
+
+test('scale drops quickly, recovers slowly and settles below the GPU limit', () => {
+  const pace = createPace(), display = screen(pace, 60, scale => 3 + 19 * scale);
+  const changes = [];
+  let scale = pace.scale;
+  while (display.now < 300000) {
+    display.next();
+    if (scale !== pace.scale) {
+      scale = pace.scale;
+      changes.push([display.now, scale]);
+    }
+  }
+  assert.ok(changes[0][0] < 600, JSON.stringify(changes));
+  const firstUp = changes.findIndex(([, value], i) => i && value > changes[i - 1][1]);
+  assert.ok(firstUp > 0 && changes[firstUp][0] - changes[firstUp - 1][0] >= 3900);
+  const failedHeight = changes[firstUp][1];
+  const attempts = changes.filter(([, value], i) => value === failedHeight && value > changes[i - 1]?.[1]);
+  assert.equal(attempts.length, 2);
+  assert.ok(attempts[1][0] - changes[firstUp + 1][0] >= 30000);
+  assert.ok(changes.length < 18, JSON.stringify(changes));
+  assert.ok(scale >= .6 && scale <= (1000 / 60 - 3) / 19, String(scale));
+  const fixed = createPace({ sharp: .8 });
+  screen(fixed, 60, () => 22).run(10);
+  assert.equal(fixed.scale, .8);
+  assert.equal(fixed.rate, 60);
+});
+
+test('one long hitch keeps scale and cadence and drops excess time', () => {
+  const pace = createPace(), display = screen(pace, 120);
+  display.run(3);
+  display.miss(120);
+  assert.equal(display.next().real, .1);
+  for (let i = 0; i < 10; i++) assert.ok(Math.abs(display.next().real - 1 / 120) < .0005);
+  display.run(5);
+  assert.equal(pace.scale, 1);
+  assert.equal(pace.every, 2);
+  assert.ok(pace.stats.missed > 100);
+  assert.equal(pace.stats.longest, pace.stats.missed);
+  assert.ok(pace.stats.p50 > 14 && pace.stats.p99 <= 21);
+});
+
+test('slow mode waits for sustained misses at the lowest scale', () => {
+  const pace = createPace(), display = screen(pace, 60, () => 20);
+  while (pace.scale > .55 && display.now < 2000) {
+    display.next();
+    assert.equal(pace.slow, false);
+  }
+  assert.equal(pace.scale, .55);
+  const atFloor = display.drawn;
+  while (!pace.slow && display.now < 5000) display.next();
+  assert.ok(display.drawn - atFloor >= 40);
+  assert.equal(pace.slow, true);
+  assert.equal(pace.every, 2);
+  assert.equal(pace.rate, 60);
+  display.run(12);
+  assert.ok(pace.scale > .55);
+  assert.equal(pace.slow, true);
+  pace.place();
+  assert.equal(pace.scale, 1);
+  assert.equal(pace.slow, false);
+  assert.equal(pace.stats.drawn, 0);
+  assert.equal(display.next().real, 0);
+});
+
+test('small repeated misses lower scale and a screen rate change alone leaves it intact', () => {
+  const pace = createPace();
+  const display = screen(pace, 60, (_, draw) => draw % 20 < 3 ? 20 : 0);
+  display.run(.9);
+  assert.equal(pace.scale, 1);
+  display.run(.45);
+  assert.equal(pace.scale, .92);
+
+  const phone = createPace(), mobile = screen(phone, 60);
+  mobile.run(2, false);
+  assert.equal(mobile.drawn, 0);
+  mobile.rate = 30;
+  mobile.run(3);
+  assert.equal(phone.rate, 30);
+  assert.equal(phone.scale, 1);
+  mobile.rate = 60;
+  mobile.run(.3);
+  assert.equal(phone.rate, 60);
+  assert.equal(phone.scale, 1);
+});
