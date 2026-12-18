@@ -7,7 +7,7 @@
 Стрелка значит «пользуется». Назад стрелок нет.
 
 ```
-main.js ──> view/, input.js, sound.js, camera.js      картинка, кнопки, звук
+main.js ──> view/, input.js, sound/, camera.js        картинка, кнопки, звук
    │
    └─────> sim.js                                      правила: герой, удар, прыжок, урон
               └─> levels/index.js                      список мест

@@ -20,8 +20,8 @@ Input and menus
 11. FIXED: skipping the Warden scene with Space or pad A also dashed. A press now serves one thing.
 12. read: a held stick cycles the card focus every 150 ms. input.js
 13. read: Skip cannot be clicked while the mouse is locked (Space, Enter work). main.js:168
-14. read: wind plays on while paused or hidden. sound.js
-15. read: Warden stones also play the blob landing tone. sound.js:131
+14. FIXED: the wind fades on pause and when the tab is hidden.
+15. FIXED: a Warden stone sounds once, at its impact (`stone`); its strike adds nothing.
 Look
 16. read: a dying raider's blade and mask do not dissolve. foes.js:112
 17. unverified: pow() of a slightly negative base may give NaN pixels. light.js:90, sky.js:130

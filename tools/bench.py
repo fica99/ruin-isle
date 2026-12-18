@@ -180,7 +180,9 @@ def run_browser(playwright, url, device, flags, result):
         label = 'Chrome' if kind == 'chrome' else 'Playwright WebKit'
         info = dict(emulated=True, webkit=kind == 'webkit', browser=f'{label} {browser.version}')
         page.add_init_script(f'window.__speedDevice = {json.dumps(info)};')
-        page.goto(url + '?lab=bench&auto', wait_until='commit')
+        page.goto(url + '?lab=bench', wait_until='commit')
+        page.wait_for_function("window.__speed?.state === 'ready'", timeout=60000)
+        page.get_by_role('button', name='Measure speed', exact=True).click()
         page.wait_for_function("window.__speed?.state === 'done'", polling=500, timeout=DEVICE_TIMEOUT * 1000)
         result.update(page.evaluate('window.__speed.result'))
         result['browser'] = kind

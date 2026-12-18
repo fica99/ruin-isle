@@ -69,6 +69,66 @@ def keys(page, url, _extra_context):
     wait(page, "() => __game.hero.state === 'strike'")
 
 
+def sound(page, url, extra_context):
+    notices = []
+
+    def watch(tab):
+        tab.on('pageerror', lambda error: notices.append(str(error)))
+        tab.on('console', lambda msg: notices.append(msg.text)
+               if msg.type == 'error' or msg.type == 'warning' and 'audiocontext' in msg.text.lower() else None)
+
+    def waiting(tab):
+        tab.add_init_script("""(() => {
+          window.audioContextsCreated = 0;
+          for (const name of ['AudioContext', 'webkitAudioContext']) {
+            const Audio = window[name];
+            if (!Audio) continue;
+            window[name] = new Proxy(Audio, {
+              construct(target, args, newTarget) {
+                window.audioContextsCreated++;
+                return Reflect.construct(target, args, newTarget);
+              }
+            });
+          }
+        })()""")
+        load(tab, url)
+        assert tab.evaluate("() => audioContextsCreated === 0 && __sound.state === 'waiting'")
+
+    def audible(tab):
+        wait(tab, "() => __sound.state === 'running' && __sound.level() > -60", timeout=20000)
+    watch(page)
+    waiting(page)
+    has_audio = page.evaluate("() => !!(window.AudioContext || window.webkitAudioContext)")
+    page.keyboard.press('Escape')
+    page.keyboard.press('Control+KeyA')
+    assert page.evaluate("() => audioContextsCreated === 0 && __sound.state === 'waiting'")
+    page.keyboard.press('KeyW')
+    if not has_audio:
+        assert not notices, '\n'.join(notices)
+        print(f'{page.context.browser.browser_type.name}-sound: no Web Audio in this browser, only silence was proven', flush=True)
+        return
+    assert page.evaluate("() => __sound.state !== 'none'")
+    audible(page)
+    assert page.evaluate("() => Number.isFinite(__sound.call) && __sound.call >= 0")
+    # One game at a time: a software card in CI cannot load the next tab while this one still renders and plays.
+    page.goto('about:blank')
+
+    tab = extra_context().new_page()
+    watch(tab)
+    waiting(tab)
+    start(tab)
+    audible(tab)
+    tab.goto('about:blank')
+    if page.context.browser.browser_type.name == 'chromium':
+        tab = extra_context(has_touch=True).new_page()
+        watch(tab)
+        waiting(tab)
+        tab.get_by_role('button', name='Play', exact=True).tap()
+        audible(tab)
+        tab.goto('about:blank')
+    assert not notices, '\n'.join(notices)
+
+
 def pause(page, url, _extra_context):
     load(page, url)
     start(page)
@@ -276,7 +336,7 @@ def main():
                 code = max(code, first)
                 if first:
                     continue
-                cases = [boot, keys, pause, speed]
+                cases = [boot, keys, sound, pause, speed]
                 if kind == 'chromium':
                     cases.append(chest)
                 for case in cases:

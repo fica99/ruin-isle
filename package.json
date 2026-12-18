@@ -8,6 +8,7 @@
     "build": "node build.mjs",
     "serve": "node serve.mjs",
     "smoke": "uv run --no-project --with playwright==1.66.0 python tools/smoke.py",
+    "listen": "uv run --no-project --with playwright==1.66.0 python tools/listen.py",
     "bench": "uv run --no-project --with playwright==1.66.0 python tools/bench.py",
     "play": "uv run tools/play.py"
   },
