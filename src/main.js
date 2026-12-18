@@ -37,7 +37,9 @@ const storage = name => { try { return window[name]; } catch { return null; } };
 const local = storage('localStorage'), session = storage('sessionStorage');
 // Lab pages play on a blank slate; all debug links leave the player's storage alone.
 const labPage = params.has('lab');
-const testing = ['level', 'step', 'seed', 'quality', 'lab'].some(key => params.has(key));
+// Links that change the run (place, step, seed) or open the lab never write the player's storage; ?quality only picks
+// a picture tier and leaves the game as it is, so a low-tier smoke can still prove the save.
+const testing = ['level', 'step', 'seed', 'lab'].some(key => params.has(key));
 let save, settings, flow, run, view, loadedStage = null, loadedRun = null, loading = false, loadId = 0;
 let viewReady;
 let opened = 0, waterAt = null, pile = 0, device = '', lessons = false;

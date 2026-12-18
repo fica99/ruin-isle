@@ -59,7 +59,8 @@ def boot(page, url, _extra_context):
 
 def ftue(page, url, _extra_context):
     """A fresh first launch opens the prologue; holding Enter one second skips it to the menu."""
-    page.goto(url, wait_until='commit')                  # a plain link: debug parameters never write the save
+    # The lowest tier keeps a software card quick; ?quality alone still writes the save (it does not change the run).
+    page.goto(url + '?quality=0', wait_until='commit')
     state(page, 'prologue', 90000)
     page.keyboard.down('Enter')
     wait(page, '() => __game.state !== "prologue"', timeout=30000)   # the hold runs on game time; a software card is slow
