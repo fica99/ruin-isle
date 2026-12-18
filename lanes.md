@@ -22,3 +22,5 @@ Departure: from 17 Dec ~23:00 three lanes run (stage finishing, lab in review, t
 - chain: sound restacked onto 74e5b8b -> 5cb9198, floor PASS, CI green. shell last.
 
 ## Final Review 2: REVIEW COMPLETE, 27 findings, B1 blocking (saves only first checkpoint). Fix round 2 sent to stage, lab, temple, shell (sim and sound unchanged). Then restack chain stage -> lab -> temple -> sound -> shell, then a closing cross-provider read of the round-2 fixes.
+
+## Closing read of round 2 (codex): FINDINGS: 1 blocking (outdated win drops newer checkpoint in memory), 3 should-fix (storage unavailable loses memory checkpoint; pace 180 Hz 775/900 draws; repeated misses reported 0). Fix round 3 (last): shell 1, 2 + sand note; stage 3, 4. Each fix first as a failing test of the exact scenario. Then chain lab -> temple -> sound -> shell and a last codex read of round 3 only. Remaining partly items (N7, N8, N15, N18, N4, N17) go to known issues.
