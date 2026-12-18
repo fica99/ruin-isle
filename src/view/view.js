@@ -9,7 +9,7 @@ import { makeFoes } from './foes.js';
 import { makeEffects } from './effects.js';
 import { makePost } from './post.js';
 import { createPace } from './pace.js';
-import { MEMORY, batchCost, chooseTier, pictureTiers } from './tiers.js';
+import { MEMORY, batchCost, chooseTier, highest, pictureTiers, startTier } from './tiers.js';
 
 const COMMON = ['hero', 'kit'];
 
@@ -103,14 +103,13 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
 
   // Targets, shadow maps and textures together stay in the budget (the contract's count: the canvas has its own cap).
   const fits = row => post.bytesFor(row.w, row.h, row) + row.shadow ** 2 * 8 + memory.textures <= (phone ? MEMORY.phone : MEMORY.other);
-  const highest = (list, from = list.length - 1) => { let i = from; while (i > 0 && !fits(list[i])) i--; return i; };
 
   function resize() {
     readSize();
     rig.resize(width, tall);
     if (!show || selecting) return;
     const list = rows();
-    setTier(list[quality ?? highest(list, tier.index)]);      // a bigger window may not fit the tier it had
+    setTier(list[quality ?? highest(list, fits, tier.index)]);      // a bigger window may not fit the tier it had
     if (canvas.width !== tier.w || canvas.height !== tier.h) renderer.setSize(tier.w, tier.h, false);
   }
 
@@ -428,8 +427,8 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
   async function preparePicture(breathe, report, warm, again = true) {
     accountMemory();
     const list = rows(), old = tier;
-    let top = highest(list);
-    const first = list[quality ?? Math.min(phone ? 1 : 2, top)];
+    let top = highest(list, fits);
+    const first = list[startTier(list, fits, quality)];
     const measured = [], output = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
     const setup = row => { setTier(row); output.setSize(row.w, row.h); };
     selecting = true;
@@ -438,7 +437,7 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
       shot(stage.views[0]);
       if (warm) await warmDraws(output, breathe, report);
       accountMemory();                                      // the warm-up made bone textures
-      top = highest(list);
+      top = highest(list, fits);
       // Never more than a 60 Hz slot: the rate may be disturbed by loading, and steady 30 is not a goal.
       let chosen = quality !== null ? first : await chooseTier(list, picture, Math.min(1000 / 60, 1000 * pace.every / pace.rate), async row => {
         setup(row);

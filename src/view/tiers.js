@@ -17,6 +17,16 @@ export function pictureTiers(width, height, dpr, phone) {
   });
 }
 
+/** The highest tier, from `from` down, whose memory fits; tier 0 when none does, as there is nothing lower. */
+export function highest(tiers, fits, from = tiers.length - 1) {
+  let i = from;
+  while (i > 0 && !fits(tiers[i])) i--;
+  return i;
+}
+
+/** Where the choice starts: a forced ?quality=, else phones 1 and others 2, under the memory cap. */
+export const startTier = (tiers, fits, quality = null) => quality ?? Math.min(tiers[0].phone ? 1 : 2, highest(tiers, fits));
+
 const rooms = { auto: [.70, .50], sharp: [.95, .70], smooth: [.45, .35] };
 
 /** top: the highest tier the memory allows. */
