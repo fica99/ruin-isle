@@ -43,8 +43,17 @@ s = Stone('k_cope')
 s.block(0, 0, 0, 1.3, .32, 1.1, bevel=.1, rough=.03, tint=.8)
 s.done()
 for i in range(3):
+    # Cliff rock, not a pebble: a few broad faces, a flat wet top, and ledges where the strata weather out.
     s = Stone(f'k_rock{i}')
-    s.rock(0, 0, 0, 1, 1, 1, detail=3, rough=.4)
+    s.rock(0, 0, 0, 1, 1, 1, detail=3, rough=.12)
+    for v in s.bm.verts:
+        z = v.co.z
+        if z > .45:
+            v.co.z = .45 + (z - .45) * .25                  # the top weathers flat
+        band = math.floor((z + 1) * 3.2 + i * .37)
+        ledge = .93 + .07 * ((band % 2) * 2 - 1) + .03 * math.sin(band * 2.3 + i)
+        v.co.x *= ledge
+        v.co.y *= ledge
     s.done(weighted=False)
 
 # A brazier: a fluted foot and a wide bowl; the coals glow.
@@ -115,20 +124,31 @@ s.done()
 s = Stone('front')
 y0, door_w, door_h = 33.5, 5, 8
 for side in (-1, 1):
-    # The wall in courses, with the door left open.
-    x_in, x_out = dx + side * door_w / 2, dx + side * 17
-    s.wall(x_in, FRONT, x_out, FRONT, lambda t: y0 + 15.5, thick=2.2, foot=y0, long=1.9, course=1.05)
+    x_in, x_out = dx + side * (door_w / 2 + 1.9), dx + side * 17
+    # A stepped plinth the wall stands on, stopped short of the door.
+    for k in range(3):
+        a, b = sorted((x_in + side * k * .35, x_out + side * .4))
+        s.block((a + b) / 2, y0 - .05 + k * .4, FRONT + 1.5 - k * .45, b - a, .42, 1.1, bevel=.06, rough=.02, tint=.45)
+    # The wall in big cut stones, with two carved bands that run across it.
+    s.wall(x_in, FRONT, x_out, FRONT, lambda t: y0 + 15.5, thick=2.2, foot=y0 + 1.2, long=3.1, course=1.75)
+    for band in (6.2, 11.6):
+        a, b = sorted((x_in, x_out))
+        s.block((a + b) / 2, y0 + band, FRONT + 1.15, b - a, .55, .5, bevel=.08, rough=.01, tint=.85)
+        s.waves(a + .3, b - .3, y0 + band + .27, FRONT + 1.42, size=.34)
     for k in range(3):        # buttresses
-        x = dx + side * (6 + k * 4.6)
-        s.block(x, y0, FRONT + 1.0, 1.4, 12.5 - k * 1.5, 1.6, bevel=.12, rough=.04)
-# The door's frame: jambs and a lintel with the island's sun over it.
-for side in (-1, 1):
-    s.block(dx + side * (door_w / 2 + .45), y0, FRONT + .5, .9, door_h, 1.4, bevel=.1, rough=.02, tint=.7)
-s.block(dx, y0 + door_h, FRONT + .5, door_w + 2.6, 1.3, 1.6, bevel=.12, rough=.02, tint=.8)
-s.block(dx, y0 + door_h + 1.3, FRONT - .4, door_w + 6, 7.4, 1.0, bevel=.1, rough=.02, tint=.5)
-s.sun((dx, y0 + door_h + 4.6, FRONT + .12), (0, 0, 1), 2.6, depth=.1)
-# The dark inside of the door, set back.
-s.block(dx, y0, FRONT - 2.2, door_w + .4, door_h + .2, .3, bevel=0, rough=0, tint=0)
+        x = dx + side * (6.4 + k * 4.4)
+        s.block(x, y0, FRONT + 1.3, 1.5, 13.4 - k * 1.6, 1.8, bevel=.14, rough=.04, tint=.5)
+        s.block(x, y0 + 13.4 - k * 1.6, FRONT + 1.3, 1.9, .5, 2.2, bevel=.1, rough=.02, tint=.85)
+# The door: three frames stepping back into the wall, a lintel and the island's sun over it.
+for k in range(3):
+    w, h = door_w + 2.6 - k * .9, door_h + 1.3 - k * .45
+    for side in (-1, 1):
+        s.block(dx + side * (w / 2 - .35), y0, FRONT + .9 - k * .7, .7, h, .75, bevel=.08, rough=.02, tint=.75 - k * .15)
+    s.block(dx, y0 + h, FRONT + .9 - k * .7, w + .2, .7, .75, bevel=.08, rough=.02, tint=.8 - k * .15)
+s.block(dx, y0 + door_h + 2.0, FRONT - .4, door_w + 6, 6.6, 1.0, bevel=.1, rough=.02, tint=.5)
+s.sun((dx, y0 + door_h + 5.0, FRONT + .12), (0, 0, 1), 2.6, depth=.12)
+# The dark inside of the door, deep behind the frames.
+s.block(dx, y0, FRONT - 3.4, door_w + .4, door_h + .2, .3, bevel=0, rough=0, tint=0)
 s.block(dx, y0 + 15.5, FRONT, 34.5, 1.2, 2.8, bevel=.14, rough=.03, tint=.8)
 s.done()
 for side, name in ((-1, 'tower_left'), (1, 'tower_right')):
@@ -165,6 +185,47 @@ for edge_z, facing in ((-97, -1), (-99.2, 1)):
         for i in range(3):
             s.rock(side * R.uniform(3.6, 4.4), 26 + .1, edge_z + facing * R.uniform(.2, .8), R.uniform(.25, .45), R.uniform(.2, .35), R.uniform(.25, .4), detail=1, rough=.3)
     s.done()
+
+# ---------------------------------------------------------------- the island below, seen from the terrace (src/view/stages/temple/layout.js HILLS)
+HILLS = [(150, -95, 34, 34), (212, -132, 52, 30), (262, -62, 60, 28), (186, -22, 26, 36), (205, -75, 14, 95)]
+
+
+def island_height(x, z):
+    h = -5
+    for hx, hz, top, radius in HILLS:
+        d = (x - hx) ** 2 + (z - hz) ** 2
+        h = max(h, top * math.exp(-d / radius ** 2) - 5 + 5 * math.exp(-d / (radius * 1.6) ** 2))
+    return h
+
+
+import bmesh  # noqa: E402
+from mathutils import noise as nz  # noqa: E402
+s = Stone('island')
+grid = bmesh.new()
+X0, X1, Z0, Z1, STEP = 95, 315, -180, 30, 5
+rows = []
+for j in range(int((Z1 - Z0) / STEP) + 1):
+    row = []
+    for i in range(int((X1 - X0) / STEP) + 1):
+        x, z = X0 + i * STEP, Z0 + j * STEP
+        y = island_height(x, z) + nz.noise((x * .05, z * .05, 1.7)) * 3 + nz.noise((x * .13, z * .13, 4.2)) * 1.6 * max(0, island_height(x, z)) / 20 - 6
+        row.append(grid.verts.new((x, -z, y)))
+    rows.append(row)
+for a, b in zip(rows, rows[1:]):
+    for i in range(len(a) - 1):
+        grid.faces.new((a[i], a[i + 1], b[i + 1], b[i]))
+bmesh.ops.recalc_face_normals(grid, faces=grid.faces)
+s.take(grid, .25)
+# The meadow's ruin on the first hill: a ring of broken pillars; the far temple on the third: a dome and two towers.
+for k in range(7):
+    a = k / 7 * math.tau
+    s.block(150 + math.sin(a) * 9, island_height(150, -95) - 6.5, -95 + math.cos(a) * 9, 1.6, 3 + (k % 3) * 2.2, 1.6, bevel=.2, rough=.1, tint=.7)
+top = island_height(258, -62) - 6.5
+s.drum(258, top, -62, 6, 5, sides=12, tint=.6)
+s.ball(258, top + 5, -62, 5.2, detail=2, tint=.6, glow=0)
+for side in (-1, 1):
+    s.drum(258 + side * 7, top, -62, 1.6, 11, sides=8, tint=.6)
+s.done(weighted=False)
 
 material = bpy.data.materials.new('stone')
 for thing in made:

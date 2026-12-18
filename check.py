@@ -520,12 +520,11 @@ class TemplePlayer(Player):
         self.halt()
         assert jumped, f'reached {g["step"]} at tick {g["tick"]} without verifying the jump'
         assert g['step'] == 'fight' and g['wave'] == 1, f'expected the first shade wave: {g["step"]}, {g["wave"]}'
-        self.shot('fight')
         return g
 
     def shades(self, g):
         deadline = time.monotonic() + 65
-        dashed = False
+        dashed = pictured = False
         while g['step'] == 'fight':
             assert time.monotonic() < deadline, f'shades stalled at tick {g["tick"]}: {g["enemies"]}'
             h = g['hero']
@@ -541,6 +540,9 @@ class TemplePlayer(Player):
                 foe = min(foes, key=lambda e: math.hypot(e['x'] - h['x'], e['z'] - h['z']))
                 dx, dz = foe['x'] - h['x'], foe['z'] - h['z']
                 distance = math.hypot(dx, dz)
+                if not pictured and distance < 3.5:
+                    self.shot('fight')                  # the hero and a shade face to face
+                    pictured = True
                 if distance > foe['radius'] + 1.45 or dx * h['fx'] + dz * h['fz'] < .5 * distance:
                     self.go(g, dx, dz)
                 else:
@@ -622,6 +624,7 @@ class TemplePlayer(Player):
         self.impact('last', mark, before, 1)
         fall = self.until('scripted throw', 'g.step === "fall" && g.hero.state === "held"')
         self.until('fall clears the ledge', 'g.hero.y > a + 1', 3500, fall['hero']['y'])
+        self.until('fall turns down', 'g.hero.y < a - 3', 6000, fall['hero']['y'])
         self.shot('fall')
         self.until('fall reaches the sea', 'g.step === "fall" && g.hero.y <= -6', 12000)
         return self.until('won result', 'g.state === "result" && g.status === "won"', 7000)

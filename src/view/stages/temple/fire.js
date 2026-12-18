@@ -4,18 +4,20 @@ import * as THREE from 'three';
 import { NOISE, shared } from '../../light.js';
 
 const VERTEX = /* glsl */`
-attribute vec4 aFire;          // size, seed, kind (0 flame, 1 reflection, 2 smoke), unused
+attribute vec4 aFire;          // size, seed, kind (0 flame, 1 reflection, 2 smoke, 3 glow on the land), unused
 attribute float aLife;
 uniform float uTime; varying vec2 vUv; varying vec3 vFire; varying float vLife; varying vec3 vAt;
 void main() {
   vUv = uv; vFire = aFire.xyz; vLife = aLife;
   vec3 base = (modelMatrix * instanceMatrix * vec4(0., 0., 0., 1.)).xyz;
   vec3 e = cameraPosition - base; vec3 side = normalize(vec3(e.z, 0., -e.x));
-  float size = aFire.x, tall = aFire.z > 1.5 ? size * 2.2 : aFire.z > .5 ? size * 3.4 : size * 1.9;
+  float size = aFire.x, tall = aFire.z > 2.5 ? 0. : aFire.z > 1.5 ? size * 2.2 : aFire.z > .5 ? size * 3.4 : size * 1.9;
   vec3 p = base + side * (uv.x - .5) * size + vec3(0., uv.y * tall, 0.);
   // A reflection lies on the water and runs from the fire towards the eye.
   if (aFire.z > .5 && aFire.z < 1.5) p = base + side * (uv.x - .5) * size * (1. - uv.y * .5) + normalize(vec3(e.x, 0., e.z)) * uv.y * tall;
-  if (aFire.z > 1.5) p += side * sin(uTime * .7 + aFire.y * 9. + uv.y * 2.) * size * .3 * uv.y;
+  // The glow a fire casts on the land round it: a disc lying on the ground.
+  if (aFire.z > 2.5) p = base + vec3((uv.x - .5) * size, 0., (uv.y - .5) * size);
+  if (aFire.z > 1.5 && aFire.z < 2.5) p += side * sin(uTime * .7 + aFire.y * 9. + uv.y * 2.) * size * .3 * uv.y;
   vAt = p;
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
 }`;
@@ -25,6 +27,13 @@ uniform float uTime; uniform float uStorm; varying vec2 vUv; varying vec3 vFire;
 ${NOISE}
 void main() {
   float seed = vFire.y, kind = vFire.z;
+  if (kind > 2.5) {
+    float r = length(vUv - .5) * 2.;
+    float a = pow(max(1. - r, 0.), 2.2) * vLife * (.75 + .25 * vnoise(vec2(uTime * 2.3 + seed * 9., 0.)));
+    if (a < .005) discard;
+    gl_FragColor = vec4(vec3(1., .42, .12) * a * .55, 0.);
+    return;
+  }
   if (kind > 1.5) {
     // Smoke: a dark column that leans away and thins as it rises.
     float n = fbm(vec2(vUv.x * 3. + seed * 7., vUv.y * 2.5 - uTime * .45));

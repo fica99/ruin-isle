@@ -11,8 +11,16 @@ export const FLOORS = [[-5.5, 5.5, -10, 10], [-4.6, 4.6, -56, -46], [-4.2, 4.2, 
   [-3.6, 3.6, -128, -124], [9, 45, -138.2, -131.8]];
 // The metre of crumbling a point of the stairs belongs to (story.lost is indexed by it), or -1.
 export const metreOf = z => z < STAIRS.south && z > STAIRS.lip ? Math.min(Math.floor(STAIRS.south - z), STAIRS.south - STAIRS.lip - 1) : -1;
-// The island far to the south-east, seen from the terrace: where its four fires burn. [x, z, height of the fire's foot]
-export const ISLAND = [[150, 70, 14], [235, 10, 22], [300, 115, 18], [190, 175, 9]];
+// The island below and to the east, seen from the terrace: hills [x, z, height over the sea, radius]; tools/temple.py builds
+// the same land. The first four hold the four fires: the meadow's ruin, a ridge, the temple hill, the shore.
+export const HILLS = [[150, -95, 34, 34], [212, -132, 52, 30], [262, -62, 60, 28], [186, -22, 26, 36], [205, -75, 14, 95]];
+export function islandHeight(x, z) {
+  let h = -5;
+  for (const [hx, hz, top, radius] of HILLS) h = Math.max(h, top * Math.exp(-((x - hx) ** 2 + (z - hz) ** 2) / radius ** 2) - 5 + 5 * Math.exp(-((x - hx) ** 2 + (z - hz) ** 2) / (radius * 1.6) ** 2));
+  return h;
+}
+// The four fires: [x, z, height of the fire's foot over the sea]
+export const ISLAND = HILLS.slice(0, 4).map(([x, z], i) => { const fx = x + [6, -4, 9, 3][i]; return [fx, z, islandHeight(fx, z)]; });
 const STONE = 1.2;
 // The gates as the level has them (colliders of land.js), and how tall the court's slab stands when shut.
 export const GATES = { court: { x: 9.6, z: -135, hx: .4, hz: 3.6, tall: 2.6 }, smoke: { x: 39.6, z: -135, hx: .4, hz: 3.6 } };                                   // width of a step stone
@@ -79,14 +87,25 @@ export function layout() {
       }
     }
   }
-  // The mountain the stairs are cut into: broken rock on both sides, rising with them.
+  // The mountain the stairs are cut into, in three scales: rubble at the wall's foot, boulders, and great masses behind.
   for (const [z0, z1, y0, y1, half] of FLIGHTS) {
-    const length = Math.abs(z1 - z0), n = Math.round(length / 3.2), last = z1 === -124;
-    for (const side of [-1, 1]) for (let i = 0; i < n; i++) {
-      const z = z0 - length * (i + r()) / n, y = y0 + (y1 - y0) * (z0 - z) / length, size = 1.6 + r() * 1.8;
-      rocks.push(stone(`k_rock${pick(3)}`, side * (half + 1.4 + size + r() * 1.5), y - size * .7 + r() * .6, z, size * (1 + r() * .6), size * (.6 + r() * .5), size * (1 + r() * .5), r() * 6.3));
+    const length = Math.abs(z1 - z0), last = z1 === -124;
+    const at = t => [z0 - length * t, y0 + (y1 - y0) * t];
+    for (const side of [-1, 1]) {
+      for (let t = r() * .05; t < 1; t += 2.4 / length) {
+        const [z, y] = at(t), size = .35 + r() * .4;
+        rocks.push(stone(`k_rock${pick(3)}`, side * (half + .95 + r() * .5), y - .5 + r() * .2, z, size * 1.3, size, size * 1.2, r() * 6.3));
+      }
+      for (let t = r() * .1; t < 1; t += 7.5 / length) {
+        const [z, y] = at(t), size = 2.6 + r() * 1.8;
+        rocks.push(stone(`k_rock${pick(3)}`, side * (half + 2 + size + r()), y - size * .55, z, size * 1.3, size * .9, size * 1.2, r() * 6.3));
+      }
       // The last flight stands free on its east side: the eye must see past it to the sea from the terrace.
-      if (!(last && side > 0)) rocks.push(stone(`k_rock${pick(3)}`, side * (half + 6 + size * 2 + r() * 4), y - 4 - r() * 3 + size * (side > 0 ? .3 : .8), z, size * 2.2, size * (side > 0 ? 1.3 : 2), size * 2, r() * 6.3));
+      if (last && side > 0) continue;
+      for (let t = r() * .2; t < 1; t += 15 / length) {
+        const [z, y] = at(t), size = 6 + r() * 4;
+        rocks.push(stone(`k_rock${pick(3)}`, side * (half + 9 + size * 1.2), y - 5 + size * (side > 0 ? .25 : .55), z, size * 1.4, size * (side > 0 ? .9 : 1.4), size * 1.3, r() * 6.3));
+      }
     }
   }
   // Cliffs from the high floors down into the sea, along every edge that has no wall.
@@ -119,10 +138,13 @@ export function layout() {
   }
   // The terrace's open parapet over the sea, and its rail.
   const { terraceStart: a, terraceEnd: b } = SPOTS;
-  for (let x = a.x + 1.2; x <= b.x + .5; x += 2.6) {
-    const y = ground.height(x, a.z), rail = Math.atan(1.5 / (b.x - a.x));
-    posts.push(stone('k_post', x, y - .02, a.z + 3.55, 1, 1, 1, (r() - .5) * .05));
-    if (x + 2.6 <= b.x + .5) copes.push({ ...stone('k_cope', x + 1.3, y + 1.06 + rail * 1.3, a.z + 3.55, 2.6 / 1.3, .7, .42, 0), roll: rail });
+  // A low parapet of cut stone, one course and a coping, with an opening every few stones to look down through.
+  const rail = Math.atan(1.5 / (b.x - a.x));
+  for (let x = a.x + .6, k = 0; x <= b.x + 3.4; x += 1.1, k++) {
+    if (k % 5 === 4) continue;
+    const y = ground.height(x, a.z);
+    walls.push(stone(`k_wall${pick(3)}`, x, y - .02, a.z + 3.55, .98 + r() * .04, .9 + r() * .15, .55, (r() - .5) * .04));
+    copes.push({ ...stone('k_cope', x, y + .56, a.z + 3.55, .86, .8, .52, 0), roll: rail });
   }
   return { steps, crumbling, flags, walls, copes, rocks, braziers, posts };
 }

@@ -59,12 +59,15 @@ export function makeShots() {
         lens = 38;
       }
     } else if (step === 'fall') {
-      // Thrown over the edge: from out over the sea the eye sees him fall, and the temple's lights die above him.
-      const near = smoothstep(300, 430, t);
+      // Thrown over the edge: first close over the rim, the hero large against the sea far below; then from out over
+      // the water the eye sees him fall, and the temple's lights die above him.
+      const from = story.from ?? hero, wide = smoothstep(150, 230, t), near = smoothstep(300, 430, t);
       want = 1;
-      at.set(84 - near * 6, 7 - near * 9, -100 + near * 6);
-      to.set(hero.x + (52 - hero.x) * .35 * (1 - near), hero.y + (52 - hero.y) * .4 * (1 - near), hero.z + (-160 - hero.z) * .35 * (1 - near));
-      lens = 34 + near * 8;
+      const high = (from.y ?? 33.5) + 4;
+      at.set(from.x - 2 + (84 - near * 6 - from.x + 2) * wide, high + (7 - near * 9 - high) * wide, from.z - 3 + (-100 + near * 6 - from.z + 3) * wide);
+      const lean = .35 * wide * (1 - near);
+      to.set(hero.x + (52 - hero.x) * lean, hero.y + (52 - hero.y) * lean, hero.z + (-160 - hero.z) * lean);
+      lens = 40 - 6 * wide + near * 8;
     }
     if (step !== 'fall') want *= agrees(eye, at, to);
     // A run shown afresh (load, retry, restore) starts where its beat is, not where the last one left the eye.

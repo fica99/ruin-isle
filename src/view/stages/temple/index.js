@@ -17,12 +17,23 @@ export const files = ['temple', 'raider'];
 export const foes = { shade: 2, shadow: 1 };
 // The temple's four lights, in the order they die: the left tower, the right tower, the dome, the door.
 const LIGHTS = [[38, 63.6, -158, 7, 120], [66, 63.6, -158, 7, 120], [52, 61.6, -168, 10, 160], [52, 33.6, -152.4, 6, 12]];
-// Rain, sea and the sky's reflection on stone that faces up: wet, it catches the cold light and every flash.
+// Warm pools: the nearest fires light the stone round them, so the climb is warm pools and cold stretches.
+const LAMPS = 8;
+const LAMP = /* glsl */`
+vec3 lamp = vec3(0.);
+for (int i = 0; i < ${LAMPS}; i++) {
+  vec3 to = uLamps[i].xyz - vAt; float far = length(to);
+  float reach = max(1. - far / 9., 0.);
+  lamp += vec3(2.1, .92, .34) * uLamps[i].w * reach * reach * clamp((dot(n, to / max(far, .01)) + .35) / 1.35, 0., 1.);
+}
+outgoingLight += (diffuseColor.rgb + .03) * lamp * ao;`;
+// Rain, sea and the sky's reflection on stone that faces up: wet, it catches the cold light, every flash and the fires.
 const WET = /* glsl */`
 float wet = smoothstep(.55, .95, n.y) * (.55 + .45 * vnoise(vAt.xz * .8));
 vec3 sky = skyColor(normalize(reflect(-v, n) + vec3(0., .05, 0.)));
-outgoingLight += sky * wet * (.10 + .55 * pow(1. - max(dot(n, v), 0.), 4.)) * ao;`;
-export const PIECES = ['court', 'doorcourt', 'front', 'tower_left', 'tower_right', 'dome', 'lip_south', 'lip_north'];
+outgoingLight += (sky + lamp * .08) * wet * (.10 + .55 * pow(1. - max(dot(n, v), 0.), 4.)) * ao;`;
+const LIT = { head: `uniform vec4 uLamps[${LAMPS}];\n`, after: LAMP + WET };
+export const PIECES = ['court', 'doorcourt', 'front', 'tower_left', 'tower_right', 'dome', 'lip_south', 'lip_north', 'island'];
 const METRES = STAIRS.south - STAIRS.lip;
 const NIGHT = 0x9aa3b8;                                 // the stone's own colour under a cold night
 
@@ -51,15 +62,19 @@ export async function build(kit, { temple: file }, breathe) {
   file.scene.traverse(o => { if (o.isMesh) parts[o.name] = o; });
   const shapes = {};
   const shape = name => shapes[name] ??= kitGeometry(parts[name]);
-  const rock = stone({ tint: NIGHT, moss: 0, key: 'temple', after: WET });
-  const cliff = stone({ tint: 0x6a7390, moss: 0, key: 'temple-rock', after: WET });
-  const lost = new Array(METRES).fill(1e9), uniforms = { uLost: { value: lost }, uTick: { value: 0 } };
-  const falling = stone({ tint: NIGHT, moss: 0, key: 'temple-crumble', after: WET, vertexHead: CRUMBLE_HEAD, vertex: CRUMBLE, uniforms });
+  const lamps = { uLamps: { value: Array.from({ length: LAMPS }, () => new THREE.Vector4()) } };
+  const rock = stone({ tint: NIGHT, moss: 0, key: 'temple', ...LIT, uniforms: lamps });
+  // Cliff: darker than the cut stone, its strata in bands, the flat tops pale and wet, the cracks deep.
+  const cliff = stone({ tint: 0x58607a, moss: 0, key: 'temple-rock', ...LIT, uniforms: lamps,
+    albedo: 'diffuseColor.rgb *= mix(.5, 1.25, smoothstep(.45, .9, n.y)) * (.8 + .35 * vnoise(vec2(vAt.y * 2.6, vAt.x * .08 + vAt.z * .08))); ao *= mix(.55, 1., smoothstep(.2, .7, vStone.r));' });
+  const lost = new Array(METRES).fill(1e9), uniforms = { uLost: { value: lost }, uTick: { value: 0 }, ...lamps };
+  const falling = stone({ tint: NIGHT, moss: 0, key: 'temple-crumble', ...LIT, vertexHead: CRUMBLE_HEAD, vertex: CRUMBLE, uniforms });
 
   for (const name of PIECES) {
-    const mesh = parts[name];
-    mesh.material = rock;
-    mesh.castShadow = mesh.receiveShadow = true;
+    const mesh = parts[name], land = name === 'island';
+    mesh.material = land ? cliff : rock;
+    mesh.castShadow = !land;
+    mesh.receiveShadow = true;
     group.add(mesh);
   }
   const placed = layout();
@@ -78,31 +93,34 @@ export async function build(kit, { temple: file }, breathe) {
   }
   await breathe();
 
-  // Far island: the kit's rocks, very large and low.
-  const far = [];
-  ISLAND.forEach(([x, z, y], i) => {
-    for (let k = 0; k < 5; k++) {
-      const a = k * 2.4 + i, r = 18 + k * 9;
-      far.push({ piece: `k_rock${(i + k) % 3}`, x: x + Math.cos(a) * r, y: SEA + y * (.4 + .12 * k) - 4, z: z + Math.sin(a) * r, sx: 30 + k * 6, sy: y * (.95 - k * .12), sz: 26 + k * 5, yaw: a, tilt: 0 });
-    }
-  });
-  for (const [piece, stones] of Object.entries(byPiece(far))) group.add(instances(shape(piece), cliff, stones, false));
 
   // Fires: braziers, the island's four with their reflections, the smoke of each that dies.
   const flames = [
     ...placed.braziers.map(b => ({ x: b.x, y: b.y + 1.12, z: b.z, size: .9 })),
-    ...ISLAND.map(([x, z, y]) => ({ x, y: SEA + y, z, size: 13 })),
+    ...ISLAND.map(([x, z, y]) => ({ x, y: SEA + y - 1, z, size: 9 })),
     ...ISLAND.map(([x, z]) => {
       // On open water between the island's shore and the terrace, where the eye is.
       const d = Math.hypot(25 - x, -135 - z);
       return { x: x + (25 - x) / d * 62, y: SEA + .15, z: z + (-135 - z) / d * 62, size: 13, kind: 1 };
     }),
-    ...ISLAND.map(([x, z, y]) => ({ x, y: SEA + y + 8, z, size: 26, kind: 2, life: 0 }))
+    ...ISLAND.map(([x, z, y]) => ({ x, y: SEA + y + 8, z, size: 26, kind: 2, life: 0 })),
+    ...ISLAND.map(([x, z, y]) => ({ x, y: SEA + y + 1.5, z, size: 90, kind: 3 }))
   ];
+  // Smoke that rises off the Shadow's hem and gathers before it stands up; it follows the body.
+  const hemAt = flames.length;
+  for (let i = 0; i < 4; i++) flames.push({ x: 0, y: -100, z: 0, size: 3.4 + i * .5, kind: 2, life: 0 });
   // The wall of smoke that shuts the door court once the Shadow is up.
   const smokeAt = flames.length;
   for (let i = 0; i < 4; i++) flames.push({ x: GATES.smoke.x + (i % 2) * .3, y: land.height(GATES.smoke.x, GATES.smoke.z) - .6, z: GATES.smoke.z - 2.7 + i * 1.8, size: 3.2, kind: 2, life: 0 });
   const fires = makeFires(flames), first = placed.braziers.length, island = ISLAND.length;
+  // The open door: a deep warm glow behind the frames, the one light the whole climb looks up to.
+  const portal = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 8.3).translate(0, 4.15, 0), new THREE.ShaderMaterial({
+    uniforms: { uPower: { value: 1 }, uTime: kit.shared.uTime }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+    fragmentShader: 'varying vec2 vUv; uniform float uPower; uniform float uTime; void main() { float k = (1. - vUv.y * .55) * smoothstep(0., .25, vUv.x) * smoothstep(1., .75, vUv.x) * (.92 + .08 * sin(uTime * 2.3)); gl_FragColor = vec4(vec3(1.5, .62, .18) * k * uPower, 1.); }'
+  }));
+  portal.position.set(52, 33.5, -156.1);
+  group.add(portal);
   // Under the hole a deep dark, so the gap reads as a drop and not as a seam in the floor.
   const void_ = new THREE.Mesh(new THREE.PlaneGeometry(9.4, 3.2), toon({ key: 'temple-void', color: 0x010103, after: 'outgoingLight = vec3(.004, .004, .008);' }));
   void_.rotation.x = -Math.PI / 2;
@@ -149,6 +167,11 @@ export async function build(kit, { temple: file }, breathe) {
   }
 
   const shot = makeShots();
+  const hemMatrix = new THREE.Matrix4(), isShadow = e => e.type === 'shadow';
+  const sources = [...placed.braziers.map(b => ({ x: b.x, y: b.y + 1.5, z: b.z, power: 1 })), { x: 52, y: 36, z: -151, power: 1.6, door: true }];
+  const order = new Int8Array(sources.length);
+  let hx = 0, hz = 0;
+  const away = i => (sources[i].x - hx) ** 2 + (sources[i].z - hz) ** 2, nearer = (a, b) => away(a) - away(b);
   const views = [
     picture('climb', 5, [0, 4, 12], [0, 20, -60], 48),
     picture('terrace', 5, [4, 36, -132], [30, 33, -138], 48),
@@ -177,17 +200,29 @@ export async function build(kit, { temple: file }, breathe) {
       smoke = run.gates.smoke === 'shut' ? Math.min(1, smoke + frame.real / 1.2) : Math.max(0, smoke - frame.real);
       const wall = fires.values[smokeAt] !== smoke;
       for (let i = 0; i < 4; i++) fires.values[smokeAt + i] = smoke;
+      portal.material.uniforms.uPower.value = lights[3];
+      let moved = false;
+      const body = run.enemies.find(isShadow);
+      const rising = body ? (body.state === 'wake' ? 1 - .6 * Math.min(1, body.stateTick / body.stateTicks) : .45) : 0;
+      for (let i = 0; i < 4; i++) {
+        const a = i * 1.7 + frame.time * .3, was = fires.values[hemAt + i];
+        fires.values[hemAt + i] = rising;
+        if (body) fires.mesh.setMatrixAt(hemAt + i, hemMatrix.makeTranslation(body.x + Math.cos(a) * 1.3, land.height(body.x, body.z) - .4, body.z + Math.sin(a) * 1.3));
+        if (was !== rising) moved = true;
+      }
+      if (body) fires.mesh.instanceMatrix.needsUpdate = true;
       uniforms.uTick.value = run.tick + (frame.mix ?? 1);
       parts.lip_south.visible = !(lost[METRES - 1] < uniforms.uTick.value - 40);   // the near lip goes with the last metre
       const { story } = run, dt = frame.real, life = fires.values;
       // A dying fire sinks in a second and a half and leaves smoke for a few more.
-      let moved = wall;
+      moved ||= wall;
       for (let i = 0; i < island; i++) {
         moved ||= life[first + i] !== burn[i] || burn[i] > 0 && burn[i] < 1;
         const want = story.fires?.[i] ?? 1;
         burn[i] = want ? 1 : Math.max(0, burn[i] - dt / 1.5);
         life[first + i] = burn[i];
         life[first + island + i] = burn[i];
+        life[first + island * 3 + i] = burn[i];
         life[first + island * 2 + i] = want ? 0 : Math.min(1, burn[i] * 3) * .4 + Math.max(0, 1 - Math.abs(1 - burn[i] - .3) * 1.3) * .8;
       }
       if (moved) fires.changed();
@@ -204,6 +239,15 @@ export async function build(kit, { temple: file }, breathe) {
         for (const key in base) air[key].value.copy(base[key]).multiplyScalar(k).multiply(colder.set(1 - cold * .05, 1 - cold * .03, 1));
       }
       storm.update(frame, frame.calm, frame.camera);
+      // The nearest fires to the hero light the stone; the door always glows on its court.
+      hx = run.hero.x;
+      hz = run.hero.z;
+      for (let i = 0; i < sources.length; i++) order[i] = i;
+      order.sort(nearer);
+      for (let i = 0; i < LAMPS; i++) {
+        const s = sources[order[i]], flicker = .85 + .15 * Math.sin(frame.time * (7 + i) + i * 1.7) * Math.sin(frame.time * 3.1 + i);
+        lamps.uLamps.value[i].set(s.x, s.y, s.z, s.power * flicker * (s.door ? lights[3] : 1));
+      }
     }
   };
 }

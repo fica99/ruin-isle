@@ -27,7 +27,7 @@ void main() {
 }`,
     fragmentShader: /* glsl */`
 uniform float uStorm; varying float vA; varying float vX;
-void main() { float a = vA * (1. - abs(vX)) * (.30 + uStorm * .8); gl_FragColor = vec4(vec3(.55, .65, .85) * a, 1.); }`
+void main() { float a = vA * (1. - abs(vX)) * (.42 + uStorm * .9); gl_FragColor = vec4(vec3(.55, .65, .85) * a, 1.); }`
   });
   const mesh = new THREE.InstancedMesh(geometry, material, MOST);
   mesh.frustumCulled = false;

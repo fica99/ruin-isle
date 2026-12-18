@@ -277,19 +277,20 @@ varying float vPart;
 
 function shadowGeometry() {
   const profile = (points, count) => new THREE.LatheGeometry(points.map(p => new THREE.Vector2(...p)), count);
-  const body = profile([[0, -.04], [1.99, .02], [1.82, .20], [1.18, .75], [1.02, 1.25], [1.07, 2.0], [1.43, 3.02],
-    [1.57, 3.64], [1.35, 4.02], [.91, 4.29], [.45, 4.45], [0, 4.47]], 32);
+  const body = profile([[0, -.04], [1.99, .02], [1.92, .13], [1.79, .27], [1.64, .41], [1.44, .56],
+    [1.24, .75], [1.12, .96], [1.05, 1.25], [1.06, 1.60], [1.12, 2.0], [1.29, 2.51], [1.43, 3.02],
+    [1.57, 3.64], [1.35, 4.02], [.91, 4.29], [.45, 4.45], [0, 4.47]], 48);
   body.scale(1, 1, .70);
-  const hood = profile([[0, 3.87], [.67, 4.01], [.97, 4.36], [1.05, 4.92], [.91, 5.42], [.56, 5.8],
-    [.21, 6.01], [0, 6.06]], 32);
+  const hood = profile([[0, 3.87], [.67, 4.01], [.97, 4.36], [1.02, 4.73], [.99, 4.99], [.84, 5.33],
+    [.61, 5.65], [.37, 5.85], [.15, 6.01], [0, 6.06]], 40);
   const p = hood.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const y = p.getY(i), z = p.getZ(i);
     p.setZ(i, Math.min(.81, z) - smoothstep(5.1, 6.06, y) * .28);
   }
   hood.computeVertexNormals();
-  const sleeve = () => profile([[.66, 0], [.67, .12], [.61, .29], [.52, .45], [.40, .62], [.35, .77], [.24, .89],
-    [.13, .96], [.02, 1]], 16);
+  const sleeve = () => profile([[.61, 0], [.59, .10], [.54, .20], [.46, .30], [.38, .40], [.32, .50],
+    [.26, .60], [.20, .70], [.15, .80], [.09, .90], [.04, .96], [0, 1]], 20).scale(1, 1, .42);
   const core = new THREE.SphereGeometry(1, 14, 10).scale(.33, .58, .22).translate(0, 2.25, .82);
   const pieces = [body, hood, sleeve(), sleeve(), core];
   for (let i = 0; i < pieces.length; i++) {
@@ -319,7 +320,8 @@ if (aPart > 1.5 && aPart < 3.5) {
   vec3 mid = mix(shoulder, elbow, t), end = mix(elbow, tip, t);
   vec3 d = normalize(end - mid);
   vec3 across = normalize(cross(d, vec3(.12, .17, 1.)));
-  transformed = mix(mid, end, t) + across * position.x + cross(d, across) * position.z * mix(.94, .35, t);
+  transformed = mix(mid, end, t) + across * (position.x + s * .16 * sin(t * 3.14159))
+    + cross(d, across) * position.z * mix(1., .45, t);
 }
 if (aPart > .5 && aPart < 1.5) {
   float peak = smoothstep(4.7, 6.06, transformed.y);
@@ -327,35 +329,54 @@ if (aPart > .5 && aPart < 1.5) {
   transformed.y = mix(transformed.y, 4.26 + (transformed.y - 4.26) * .88 + peak * peak * .38, uHood);
   transformed.z += peak * uHood * .18;
 }
-float sheet = vnoise(transformed.xy * 2.8 + vec2(transformed.z * 2., -uTime * .72));
-transformed.x += (sheet - .5) * .24 * (1. - smoothstep(.45, 1.55, transformed.y));
-transformed.xz += vec2(sin(uTime * 2. + transformed.y * 3.), cos(uTime * 1.3 - transformed.y * 2.)) * .065;
+float gather = smoothstep(.33, .85, uRise);
+float billow = aPart < .5 ? .12 + .54 * (1. - smoothstep(.15, 1.9, transformed.y)) + .32 * (1. - gather)
+  : aPart < 1.5 ? .07 + .20 * smoothstep(5.3, 6.06, transformed.y)
+  : aPart < 3.5 ? .09 + .21 * smoothstep(.45, 1., position.y) : 0.;
+vec2 flow = transformed.xy * 1.4 + vec2(transformed.z * .9, -uTime * .48);
+vec2 sheet = vec2(vnoise(flow), vnoise(flow + vec2(13.4, 7.1))) - .5;
+transformed.xz += sheet * billow;
+transformed.y += (vnoise(flow * .8 + 19.2) - .5) * billow * .45 * smoothstep(.05, .45, transformed.y);
 transformed.z += uBend * pow(max(0., transformed.y / 6.), 2.) * 2.7;
-transformed.y *= mix(1., .72, uOpen);
-transformed.y -= (1. - uRise) * 6.01;
+// The same cloak starts as a low mound and unfurls from the ground.
+transformed.xz *= mix(1.12, 1., gather);
+transformed.y *= 1.24 * mix(.18, 1., gather) * mix(1., .72, uOpen);
 vBody = transformed;`,
     albedo: /* glsl */`
-if (vBody.y < .025) discard;
-float smoke = vnoise(vProfile.xy * 3.9 + vec2(vProfile.z * 4.2, -uTime * .91));
+float gather = smoothstep(.33, .85, uRise);
+float form = smoothstep(.33, .76, uRise);
+float smoke = fbm(vAt.xy * 1.85 + vec2(vAt.z * 1.17, -uTime * .82));
 float seam = vnoise(vProfile.xz * 7. + vProfile.y * 2. - uTime * .39);
-if (vPart > 1.5 && vPart < 3.5) {
+if ((vPart > 1.5 && vPart < 3.5) || gather < .95) {
   n = normalize(cross(dFdx(vAt), dFdy(vAt)));
 }
-float edge = 1. - abs(dot(n, v));
-float shred = smoothstep(.61, 1., edge) * .61 + (1. - smoothstep(.04, .85, vBody.y)) * .34;
-if (smoke * .79 + .21 * hash1(gl_FragCoord.xy) < shred) discard;
-vec3 cold = mix(vec3(.045, .034, .095), vec3(.138, .118, .25), smoke);
+if (vBody.y < .015) discard;
+float edge = clamp(1. - abs(dot(n, v)), 0., 1.);
+float fray = vPart < .5 ? 1. - smoothstep(.03, 1.2, vBody.y / mix(.18, 1., gather))
+  : vPart < 1.5 ? smoothstep(5.45, 6.06, vProfile.y)
+  : vPart < 3.5 ? smoothstep(.65, 1., vProfile.y) : 0.;
+float shred = max(fray * .76, smoothstep(.72, 1., edge) * .36);
+if (vPart < .5) shred = max(shred, (1. - form) * .64 * smoothstep(2.3, 4.45, vProfile.y));
+else shred = mix(1.1, shred, form);
+float coverage = smoothstep(shred - .19, shred + .19, smoke);
+if (hash1(floor(gl_FragCoord.xy)) >= coverage) discard;
+vec3 cold = mix(vec3(.015, .010, .023), vec3(.024, .018, .040), smoke);
 diffuseColor.rgb = cold;
 float front = smoothstep(.24, .61, vProfile.z);
+float eyesOpen = smoothstep(.80, 1., uRise);
 if (vPart > .5 && vPart < 1.5) {
-  float mask = front * (1. - smoothstep(.56, .87, abs(vProfile.x)));
-  diffuseColor.rgb *= 1. - mask * .84;
+  float cavity = length(vec2(vProfile.x / .78, (vProfile.y - 4.87) / .76));
+  float mask = front * (1. - smoothstep(.75, 1.04, cavity));
+  diffuseColor.rgb *= 1. - mask * .94;
   float x = abs(vProfile.x) - .36;
   float y = vProfile.y - 4.88 - x * .30;
-  float eyes = (1. - smoothstep(.73, 1., abs(x) / .21 + abs(y) / .065)) * front;
-  glow += vec3(2.6, .58, .11) * eyes * mix(1., .24, uOpen);
+  float eyes = (1. - smoothstep(.67, 1., abs(x) / .24 + abs(y) / mix(.015, .052, eyesOpen))) * front;
+  float inner = (1. - smoothstep(.03, .16, abs(cavity - .87))) * front * (1. - smoothstep(.10, .42, abs(y)));
+  glow += (vec3(2.6, .58, .11) * eyes + vec3(.12, .029, .008) * inner) * eyesOpen * mix(1., .24, uOpen);
 }
 if (vPart < .5 && front > .15) {
+  float coal = smoothstep(.38, .68, smoke) * (1. - smoothstep(.45, 1.25, abs(vProfile.y - 2.1)));
+  glow += vec3(.16, .035, .006) * coal * front * (1. - smoothstep(.33, .68, uRise));
   float aperture = length(vec2(vProfile.x / .55, (vProfile.y - 2.25) / .83)) + .15 * seam;
   if (aperture < uOpen * .92) discard;
   glow += vec3(1.18, .23, .05) * (1. - smoothstep(.0, .22, abs(aperture - uOpen * .91))) * uOpen;
@@ -373,7 +394,7 @@ if (vPart < .5) for (int i = 0; i < 4; ++i) {
   glow += vec3(2.05, .48, .07) * hole.w * (1. - smoothstep(.012, .10, abs(gap - hole.w * .25)));
 }`,
     // Smoke takes little light: a dark shape against the stone, a cold violet edge, the embers as the brightest thing on it.
-    after: 'outgoingLight = (outgoingLight - glow) * .28 + glow + vec3(.11, .07, .24) * pow(edge, 2.2) * (.3 + smoke * .9);'
+    after: 'outgoingLight = (outgoingLight - glow) * .095 + glow + vec3(.045, .025, .10) * pow(edge, 4.5) * (.35 + smoke * .65);'
   });
   const mesh = new THREE.Mesh(shadowGeometry(), skin);
   mesh.frustumCulled = false;
@@ -387,7 +408,7 @@ if (vPart < .5) for (int i = 0; i < 4; ++i) {
     reset() { cast = lastCut = null; cutSlot = 0; for (const hole of holes) hole.w = 0; },
     update(e, dt, tick, run) {
       const k = Math.min(1, tick / (e.stateTicks || 1));
-      uniforms.uRise.value = e.state === 'wake' ? smoothstep(0, 1, tick / run.tuning.shadow.wake) : 1;
+      uniforms.uRise.value = e.state === 'wake' ? Math.min(1, tick / run.tuning.shadow.wake) : 1;
       const tell = e.state === 'tell', strike = e.state === 'strike', recover = e.state === 'recover';
       const attack = tell || strike || recover;
       let bend = 0, hood = 0, open = 0;
