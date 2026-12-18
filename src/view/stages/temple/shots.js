@@ -82,10 +82,14 @@ export function makeShots() {
       if (!wide) {
         // Close beside him as he goes over: the eye rides along at his side, looking down past him to the sea, so he
         // fills the picture and the Shadow stays behind the eye.
-        at.set(hero.x - THROW.x * 2.4 + THROW.z * 2.3, hero.y + 1.5, hero.z - THROW.z * 2.4 - THROW.x * 2.3);
+        // A tall screen is narrow: the eye stands further off and opens up. Reduced motion keeps the eye where the
+        // throw began and only turns it.
+        const tall = typeof innerWidth === 'number' && innerWidth < innerHeight, back = tall ? 4.4 : 2.4, side = tall ? 3.6 : 2.3;
+        const ride = calm ? from : hero, rideY = calm ? (from.y ?? hero.y) : hero.y;
+        at.set(ride.x - THROW.x * back + THROW.z * side, rideY + 1.5, ride.z - THROW.z * back - THROW.x * side);
         // At first he rises with the blow: the eye looks level with him, then down past him as he drops.
         to.set(hero.x + THROW.x * 1.5, hero.y - .9 * smoothstep(20, 90, t), hero.z + THROW.z * 1.5);
-        lens = 50;
+        lens = tall ? 64 : 50;
       } else {
         at.set(84 - near * 6, 7 - near * 9, -100 + near * 6);
         const lean = .12 * (1 - near);

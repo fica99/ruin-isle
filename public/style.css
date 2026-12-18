@@ -95,7 +95,7 @@ kbd:last-of-type { margin-right: 3px; }
 
 /* ---- first paint: the night temple, a thin bar */
 #loading-screen { position: absolute; inset: 0; z-index: 6; display: grid; align-content: end; justify-items: center; padding: var(--top) var(--right) max(9vh, var(--bottom)) var(--left); color: #e8eef2; background: #0e1420; transition: opacity 900ms cubic-bezier(.16, 1, .3, 1), visibility 0s 900ms; }
-#poster { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 38%; }
+#poster { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 24% 38%; }   /* a tall screen keeps the hero, who stands left of the middle */
 #loading-screen::after { content: ""; position: absolute; inset: 55% 0 0; background: linear-gradient(#0e142000, #0e1420d9); }
 #loading { position: relative; z-index: 1; display: grid; gap: 12px; justify-items: center; font-size: 17px; letter-spacing: .04em; color: #cfdbe3; }
 #loading.progress::after { content: ""; width: min(56vw, 220px); height: 2px; background: linear-gradient(to right, #f2b35b calc(var(--done, 0) * 100%), #e8eef22e 0); }

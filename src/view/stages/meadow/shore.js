@@ -83,7 +83,7 @@ export function makeShore({ toon }) {
         s.on = 1;
         s.lens = rig.camera.aspect < 1 ? 48 : 34;          // a tall screen is narrow: its lens opens up
         s.at.copy(low);
-        s.to.set(CLOAK.x - .3, sand + .16, CLOAK.z - 2.2);
+        s.to.set(CLOAK.x - .3, sand + .08, CLOAK.z - 2.2);
         const gx = CLOAK.x - h.x, gz = CLOAK.z - .8 - h.z, far = Math.hypot(gx, gz);
         if (t > 1.1 && far > .15) order = { x: gx / far * .38, z: gz / far * .38 };
       } else {
