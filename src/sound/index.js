@@ -39,6 +39,8 @@ export function createSound({ music = .8, effects = .8 } = {}) {
       flashes.clear();
     }
     queue.prioritize(name, opts?.level);
+    // A cut (skip, reset, retry) or the silence leaves no thunder on its way to play into it.
+    if (engine.open && (opts?.now || name === 'silence')) engine.drop(false, true);
     score.scene(name, opts);
   }
   function event(e, ear) {

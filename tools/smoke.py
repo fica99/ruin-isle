@@ -110,6 +110,8 @@ def sound(page, url, _extra_context):
     assert page.evaluate("() => __sound.state !== 'none'")
     audible(page)
     assert page.evaluate("() => Number.isFinite(__sound.call) && __sound.call >= 0")
+    # One game at a time: a software card in CI cannot load the next tab while this one still renders and plays.
+    page.goto('about:blank')
 
     browser = page.context.browser
     with browser.new_context(reduced_motion='reduce') as mouse:

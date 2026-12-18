@@ -21,7 +21,7 @@ Input and menus
 12. read: a held stick cycles the card focus every 150 ms. input.js
 13. read: Skip cannot be clicked while the mouse is locked (Space, Enter work). main.js:168
 14. FIXED: the wind fades on pause and when the tab is hidden.
-15. FIXED: Warden stones now play the stone impact.
+15. FIXED: a Warden stone sounds once, at its impact (`stone`); the throw itself is a gust.
 Look
 16. read: a dying raider's blade and mask do not dissolve. foes.js:112
 17. unverified: pow() of a slightly negative base may give NaN pixels. light.js:90, sky.js:130

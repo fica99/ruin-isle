@@ -325,7 +325,8 @@ export const SOUNDS = {
   spawn: null, // Room for the first warning.
   step: null, // This marks a level change. Feet are driven by movement.
   stone: fixed('stone', 3),
-  strike: sound(e => e.enemyType === 'shadow' ? shadowStrike[e.move] : e.enemyType === 'warden' && e.move === 'stones' ? 'stone' : strikeBy[e.enemyType], 3),
+  // The Warden's stones: the strike is the throw; each stone's impact is its own `stone` event.
+  strike: sound(e => e.enemyType === 'shadow' ? shadowStrike[e.move] : e.enemyType === 'warden' && e.move === 'stones' ? 'gust' : strikeBy[e.enemyType], 3),
   swing: sound(e => (swings[e.index] ?? swings[0])[Number(!!e.cut) + (e.fire ? 2 : 0)], 2),
   tell: sound(e => e.enemyType === 'shadow' ? shadowTell[e.move] : tellBy[e.enemyType], 3),
   tired: fixed('tired'), wake: fixed('wake'),

@@ -311,7 +311,7 @@ export function createLab(game) {
     const device = window.__speedDevice;
     const browser = device?.browser ?? browserName(navigator.userAgent, navigator.webdriver);
     const webkit = device?.webkit;
-    const result = { valid: !error, error: error ?? null, ...(!error && numbers()), coldMs: cold === null ? null : round(cold), soundMs: round(soundMs),
+    const result = { valid: !error, error: error ?? null, ...(!error && numbers()), coldMs: cold === null ? null : round(cold), soundMs: round(soundMs), sound: game.sound === 'running' ? 'on' : 'off',
       card, browser, screen: { width: screen.width, height: screen.height }, viewport: { width: innerWidth, height: innerHeight },
       ratio: devicePixelRatio, automated: !!navigator.webdriver || !!device, emulated: !!device?.emulated,
       gameVersion: document.querySelector('meta[name="game-version"]')?.content ?? null, routeVersion: ROUTE.v,
@@ -327,7 +327,7 @@ export function createLab(game) {
     const size = result.picture;
     const values = error ? [] : [[result.fps, 'pictures / second'], [pct(result.missedShare), 'missed pictures'],
       [ms(result.longest), 'longest pause'], [`${size.width} × ${size.height}`, `picture · tier ${size.tier}`],
-      [result.slow ? 'On' : 'Off', 'slow mode used'], [`${round(result.coldMs / 1000)} s`, 'until playable'], [`${round(result.soundMs / 1000)} s`, 'preparing sound']];
+      [result.slow ? 'On' : 'Off', 'slow mode used'], [`${round(result.coldMs / 1000)} s`, 'until playable'], result.sound === 'on' ? [`${round(result.soundMs / 1000)} s`, 'preparing sound'] : ['Off', 'sound']];
     metrics.replaceChildren(...values.map(([value, label]) => {
       const cell = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
       dt.textContent = label;

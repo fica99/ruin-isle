@@ -289,7 +289,8 @@ export function createEngine(makeContext) {
     return voice.from + (voice.to - voice.from) * (at - voice.rampAt) / (voice.rampEnd - voice.rampAt);
   }
 
-  function drop(all = false) {
+  // all: every one-shot at once (a hidden tab); pendingOnly: only cues still waiting for their time (thunder on its way).
+  function drop(all = false, pendingOnly = false) {
     const time = now();
     for (let i = layers.length; i < voices.length; i++) {
       const voice = voices[i];
@@ -297,7 +298,7 @@ export function createEngine(makeContext) {
       for (const source of voice.shots) {
         if (source.end <= time) continue;
         const pending = source.startAt > time;
-        if (all || pending || source.kind === 'world') {
+        if (all || pending || !pendingOnly && source.kind === 'world') {
           const end = all || pending ? time : Math.min(source.end, time + .06);
           if (!all && !pending) fade(voice.gain, 0, time, .06);
           stop(source, end);
