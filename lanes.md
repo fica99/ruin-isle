@@ -15,3 +15,4 @@ Design gate: 6 of 6 validated by codex gpt-6.2-sol/high, all "sound with refinem
 Departure: from 17 Dec ~23:00 three lanes run (stage finishing, lab in review, temple), one above the profile's cap of 2, because two of them mostly wait for reviews and temple is the critical path. Benches still run one at a time.
 
 ## Final Review 1 (18 Dec): REVIEW COMPLETE, 38 findings (1 high: CI smoke red on #7/#8). Person: «Исправить всё». Fix round sent to all six lanes (fix-round.md). Next: restack chain onto main 06758b8 bottom-up with floors, CI green on every PR, then Final Review 2 over the fix ranges.
+- chain: sim fixed (21) and restacked onto main 06758b8 -> b2e38dc, floor PASS. sound fixed (2ccd057, CI pending). temple fixed (f9b27a6), gate sinking after restack. stage, lab, shell fixing.
