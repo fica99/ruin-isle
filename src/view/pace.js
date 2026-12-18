@@ -38,6 +38,7 @@ export function createPace({ sharp = false } = {}) {
   let stepCount = 0, nextStep = 0, probe = 0, nextProbe = 0, probeWait = 2000;
   let settleUntil = 0, provisional = 0;
   let windowDrawn = 0, windowLost = 0, lost1 = 0, lost2 = 0, floorWindows = 0, calmSince = 0, raisedAt = -Infinity;
+  let slowSince = 0, fastTriedAt = -Infinity, fastFailures = 0, fastBlockedUntil = 0;
   let drawn = 0, sampleCount = 0, counted = 0, base = 0, longest = 0;
 
   // Slow mode halves a 60 Hz screen. At 48 or 50 Hz there is no even rhythm left above 30, so every refresh stays.
@@ -77,6 +78,7 @@ export function createPace({ sharp = false } = {}) {
     provisional = clock + 2000;                            // the long sample may still correct it for two seconds
     settleUntil = clock + 400;                             // a new rhythm settles before it may judge the pictures
     lost1 = lost2 = 0;                                     // windows of the old rhythm judge nothing
+    forget();
     regrid();
   }
 
@@ -90,9 +92,7 @@ export function createPace({ sharp = false } = {}) {
   function place() {
     rung = 0;
     slow = false;
-    raisedAt = -Infinity;
-    failures.fill(0);
-    blockedUntil.fill(0);
+    forget();
     restart();
     drawn = sampleCount = counted = longest = 0;
   }
@@ -200,11 +200,20 @@ export function createPace({ sharp = false } = {}) {
     if (Math.abs(measured - period) < period * .01) period += (measured - period) * .2;
   }
 
+  /** What failed before belongs to the old screen or place. */
+  function forget() {
+    raisedAt = fastTriedAt = -Infinity;
+    fastFailures = fastBlockedUntil = 0;
+    failures.fill(0);
+    blockedUntil.fill(0);
+  }
+
+  // A rung or the full rhythm that was tried and did not hold waits 30 s, then 60, 120, at most 4 minutes: the load may
+  // have been a fight that is over.
+  const backoff = count => clock + 30000 * 2 ** Math.min(3, count - 1);
+
   function lower() {
-    if (clock - raisedAt <= 4000) {                         // the rung just tried did not hold: not again soon
-      failures[rung]++;
-      blockedUntil[rung] = clock + 30000;
-    }
+    if (clock - raisedAt <= 4000) blockedUntil[rung] = backoff(++failures[rung]);   // the rung just tried did not hold
     rung = Math.min(LAST, rung + 1);
     raisedAt = -Infinity;
     clearWindows();
@@ -219,22 +228,34 @@ export function createPace({ sharp = false } = {}) {
     if (windowLost >= 4 && rung < LAST && !sharp) return lower();
     if (windowDrawn === 20) {
       const recent = windowLost + lost1 + lost2;
-      floorWindows = rung === LAST && (windowLost >= 3 || recent >= 5) ? floorWindows + 1 : 0;
+      // A late window at the floor is late itself: one burst must not count in two windows.
+      floorWindows = rung === LAST && (windowLost >= 3 || windowLost >= 2 && recent >= 5) ? floorWindows + 1 : 0;
       if (windowLost >= 2) calmSince = clock;
       lost2 = lost1;
       lost1 = windowLost;
       windowDrawn = windowLost = 0;
       if (recent >= 5 && rung < LAST && !sharp) return lower();
       if (floorWindows === 2 && !slow && !sharp) {
+        if (clock - fastTriedAt <= 4000) fastBlockedUntil = backoff(++fastFailures);
         slow = true;
+        slowSince = clock;
         every = drawEvery();
         clearWindows();
         return;
       }
     }
-    if (sharp || rung === 0 || clock - calmSince < 4000) return;
+    if (sharp || clock - calmSince < 4000) return;
+    if (rung === 0) {
+      // All the pixels and detail are back in the half rhythm: try the full one again after 8 calm seconds.
+      if (!slow || clock - Math.max(calmSince, slowSince) < 8000 || clock < fastBlockedUntil) return;
+      slow = false;
+      every = drawEvery();
+      fastTriedAt = clock;
+      clearWindows();
+      return;
+    }
     const next = rung - 1;
-    if (failures[next] >= 2 || clock < blockedUntil[next]) return;
+    if (clock < blockedUntil[next]) return;
     rung = next;
     calmSince = raisedAt = clock;
     windowDrawn = windowLost = lost1 = lost2 = 0;

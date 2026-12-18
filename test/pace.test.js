@@ -108,9 +108,11 @@ test('scale drops quickly, recovers slowly and settles below the GPU limit', () 
   assert.ok(firstUp > 0 && changes[firstUp][0] - changes[firstUp - 1][0] >= 3900);
   const failedHeight = changes[firstUp][1];
   const attempts = changes.filter(([, value], i) => value === failedHeight && value > changes[i - 1]?.[1]);
-  assert.equal(attempts.length, 2);
-  assert.ok(attempts[1][0] - changes[firstUp + 1][0] >= 30000);
-  assert.ok(changes.length < 18, JSON.stringify(changes));
+  // A height that failed is tried again later each time (30 s, 60, 120, 240), never given up for good: a fight ends.
+  assert.ok(attempts.length >= 3 && attempts.length <= 5, JSON.stringify(attempts));
+  const waits = attempts.slice(1).map(([time], i) => time - attempts[i][0]);
+  assert.ok(waits[0] >= 30000 && waits.every((wait, i) => !i || wait >= waits[i - 1] * 1.5), JSON.stringify(waits));
+  assert.ok(changes.length < 40, JSON.stringify(changes));
   assert.ok(scale >= .6 && scale <= (1000 / 60 - 3) / 19, String(scale));
   const fixed = createPace({ sharp: true });
   screen(fixed, 60, () => 22).run(10);
@@ -218,7 +220,7 @@ function lateOneInEight(work) {
     const frame = pace.tick(Math.round(now));
     if (!frame.draw) continue;
     drawn++;
-    if (now > 20000 && previous !== null && now - previous > pace.every * 1000 / 60 * 1.5) late++;
+    if (now > 20000 && previous !== null && now - previous > (pace.every + .5) * 1000 / 60) late++;
     previous = now;
     skip = Math.floor((drawn % 8 === 0 ? work(pace.scale, pace.detail) : 10) / (1000 / 60));
   }
@@ -235,4 +237,32 @@ test('a phone late one picture in eight ends steady: fewer pixels, less detail, 
   // Nothing helps: the rhythm halves and stays steady at 30.
   const busy = lateOneInEight(() => 22);
   assert.ok(busy.late <= 2 && busy.pace.slow && busy.pace.every === 2, JSON.stringify({ late: busy.late, slow: busy.pace.slow }));
+});
+
+test('a fight that ends gives back the full rhythm, the pixels and the detail', () => {
+  const pace = createPace();
+  let now = 0, skip = 0, drawn = 0;
+  const run = (seconds, cost) => {
+    const end = now + seconds * 1000;
+    while (now < end) {
+      now += 1000 / 60 * (1 + skip);
+      skip = 0;
+      if (pace.tick(Math.round(now)).draw) skip = Math.floor(cost(++drawn, pace.detail) / (1000 / 60));
+    }
+  };
+  run(20, n => n % 8 === 0 ? 22 : 10);                     // a fight nothing helps: half rhythm
+  assert.equal(pace.slow, true);
+  run(120, () => 8);                                        // then a quiet walk
+  assert.equal(pace.slow, false);
+  assert.equal(pace.scale, 1);
+  assert.equal(pace.detail, 1);
+  // One burst at the floor counts in one window only: no half rhythm from it.
+  const burst = createPace();
+  let t = 0;
+  for (let i = 0; i < 60 * 30; i++) {
+    t += 1000 / 60;
+    if (i > 600 && i < 620 && i % 4 === 0) t += 1000 / 60;      // five late pictures in one window, nothing else
+    burst.tick(Math.round(t));
+  }
+  assert.equal(burst.slow, false);
 });
