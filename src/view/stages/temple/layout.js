@@ -60,6 +60,7 @@ export function layout() {
     const nx = Math.round(x1 - x0), nz = Math.round(z1 - z0), w = (x1 - x0) / nx, d = (z1 - z0) / nz;
     for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) {
       const x = x0 + w * (i + .5), z = z0 + d * (k + .5), s = stone(`k_flag${pick(3)}`, x, ground.height(x, z) - r() * .02, z, w * 1.005, 1, d * 1.005, (r() - .5) * .02);
+      if (Math.hypot(x - SPOTS.doorCourt.x, z - SPOTS.doorCourt.z) < 12) continue;   // the door court has its own rings
       if (metreOf(z) >= 0) crumbling.push({ ...s, metre: metreOf(z) });
       else flags.push(s);
     }

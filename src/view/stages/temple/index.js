@@ -148,15 +148,17 @@ export async function build(kit, { temple: file }, breathe) {
     for (let i = 0; i < list.length && i < METRES; i++) lost[i] = list[i];
   }
 
+  const shot = makeShots();
   const views = [
     picture('climb', 5, [0, 4, 12], [0, 20, -60], 48),
     picture('terrace', 5, [4, 36, -132], [30, 33, -138], 48),
     picture('shadow', 120, [44, 37, -130], [52, 38, -146], 50)
   ];
   return {
-    name: 'temple', group, mood, camera, views, reach: 40, shot: makeShots(), sea: SEA, floor: land.height,
+    name: 'temple', group, mood, camera, views, reach: 40, shot, sea: SEA, floor: land.height,
     ground: (x, z) => shown && land.hole(x, z, shown) ? null : land.height(x, z),
     reset(run) {
+      shot.reset();
       shown = null;
       sunk = run.gates.court === 'open' ? 1 : 0;
       smoke = run.gates.smoke === 'shut' ? 1 : 0;
@@ -173,12 +175,13 @@ export async function build(kit, { temple: file }, breathe) {
       slab.position.set(court.x, land.height(court.x, court.z) + court.tall * (1 - sunk * sunk) - .02, court.z);
       slab.visible = sunk < 1;
       smoke = run.gates.smoke === 'shut' ? Math.min(1, smoke + frame.real / 1.2) : Math.max(0, smoke - frame.real);
+      const wall = fires.values[smokeAt] !== smoke;
       for (let i = 0; i < 4; i++) fires.values[smokeAt + i] = smoke;
       uniforms.uTick.value = run.tick + (frame.mix ?? 1);
       parts.lip_south.visible = !(lost[METRES - 1] < uniforms.uTick.value - 40);   // the near lip goes with the last metre
       const { story } = run, dt = frame.real, life = fires.values;
       // A dying fire sinks in a second and a half and leaves smoke for a few more.
-      let moved = false;
+      let moved = wall;
       for (let i = 0; i < island; i++) {
         moved ||= life[first + i] !== burn[i] || burn[i] > 0 && burn[i] < 1;
         const want = story.fires?.[i] ?? 1;

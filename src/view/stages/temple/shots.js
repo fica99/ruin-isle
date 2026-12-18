@@ -19,7 +19,7 @@ export function makeShots() {
   let on = 0;
   let last = null;
   /** Sets eye.shot from the run. `hero` is the drawn position of the hero. */
-  return function shot(run, eye, hero, real, calm) {
+  function shot(run, eye, hero, real, calm) {
     const rig = eye.shot;
     const { stepName: step, stepTick: t, story } = run, h = run.hero;
     let want = 0, lens = 48;
@@ -35,9 +35,11 @@ export function makeShots() {
       // A fire dies: the eye turns to it for a moment, from over the hero's shoulder.
       const since = run.tick - story.fireTick, index = Math.max(0, story.fires.lastIndexOf(0));
       const [fx, fz] = ISLAND[index];
-      want = .6 * swell(since, 0, 30, 110, 170);
-      at.set(hero.x - 3.2, hero.y + 2.6, hero.z - 3.4);
-      to.set(fx, SEA + 14, fz);
+      want = .45 * swell(since, 0, 30, 110, 170);
+      // Look a short way towards it, so the turn stays small and the hero stays in the picture.
+      const dx = fx - hero.x, dz = fz - hero.z, d = Math.hypot(dx, dz);
+      at.set(hero.x - dx / d * 4, hero.y + 2.6, hero.z - dz / d * 4);
+      to.set(hero.x + dx / d * 14, hero.y - 1, hero.z + dz / d * 14);
       lens = 40;
     } else if (step === 'shadow') {
       const shadow = run.enemies.find(e => e.type === 'shadow');
@@ -67,7 +69,8 @@ export function makeShots() {
     if (step !== 'fall') want *= agrees(eye, at, to);
     // A run shown afresh (load, retry, restore) starts where its beat is, not where the last one left the eye.
     if (run !== last) { last = run; on = want; }
-    on = calm ? (want > .3 ? Math.min(want, .85) : 0) : ease(on, want, 3.2, real);
+    // Giving way is quick, so a turn of the hand shows at once; leaning in is slow.
+    on = calm ? (want > .3 ? Math.min(want, .85) : 0) : ease(on, want, want < on ? 12 : 3.2, real);
     rig.on = on;
     if (on < .001) return;
     rig.at.copy(at);
@@ -75,5 +78,8 @@ export function makeShots() {
     rig.lens = lens;
     rig.free = true;
     if (h.y < SEA && step === 'fall') rig.at.y = Math.max(rig.at.y, SEA + .4);   // the eye stays over the water
-  };
+  }
+  // A run shown afresh (load, retry, restore) starts where its beat is.
+  shot.reset = () => { last = null; };
+  return shot;
 }
