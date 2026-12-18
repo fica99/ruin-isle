@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#2b2638">
+  <meta name="theme-color" content="#0e1420">
   <title>Ruin Isle</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232b2638'/%3E%3Ccircle cx='16' cy='16' r='5' fill='none' stroke='%23f2b35b' stroke-width='2.4'/%3E%3Cpath stroke='%23f2b35b' stroke-width='2.4' stroke-linecap='round' d='M16 4v4m0 16v4M4 16h4m16 0h4'/%3E%3C/svg%3E">
   <link rel="preload" href="./almendra-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -40,13 +40,69 @@
       <button id="jump" class="thumb" type="button" aria-label="Jump"><svg aria-hidden="true"><use href="#i-jump"/></svg></button>
     </div>
     <p id="label" hidden>Strike to turn</p>
-    <button id="skip" type="button" hidden>Skip</button>
+    <p id="sound-hint" class="hint" role="status" hidden>Press a key or tap for sound</p>
+    <button id="skip" class="pill" type="button" hidden aria-describedby="skip-how">
+      <svg class="ring" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15"/><circle id="skip-fill" cx="18" cy="18" r="15" pathLength="1"/></svg>
+      <span id="skip-text">Skip intro</span><span id="skip-how" class="away">Hold for one second</span>
+    </button>
 
-    <section id="ready" aria-labelledby="title">
+    <section id="loading-screen" aria-labelledby="loading-title">
+      <h1 id="loading-title" class="away" translate="no">Ruin Isle</h1>
+      <p id="loading" class="progress" role="status">The night is coming…</p>
+      <button id="loading-retry" class="main" type="button" style="position: relative; z-index: 1" hidden>Retry</button>
+    </section>
+
+    <section id="water" aria-hidden="true" hidden>
+      <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+      <div id="water-failed" hidden><p role="alert">The island could not be loaded.</p><button id="water-retry" class="main" type="button">Retry</button></div>
+    </section>
+
+    <section id="menu" class="screen" aria-labelledby="title" hidden>
       <h1 id="title" translate="no">Ruin Isle</h1>
-      <p id="loading" class="progress" role="status">The island is waking…</p>
-      <button id="play" class="main" type="button" hidden>Play</button>
-      <p id="ready-hint" class="hint"></p>
+      <nav id="menu-list" class="list" aria-label="Main menu">
+        <button type="button" data-choice="continue">Continue</button>
+        <button type="button" data-choice="new">New Game</button>
+        <button type="button" data-choice="settings">Settings</button>
+        <button type="button" data-choice="credits">Credits</button>
+      </nav>
+      <p id="menu-hint" class="hint"></p>
+    </section>
+
+    <section id="confirm" class="cover" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-text" hidden>
+      <h2 id="confirm-title">Start a new game?</h2>
+      <p id="confirm-text">The night of the temple plays again, and the island forgets what you found.</p>
+      <div class="list">
+        <button id="confirm-yes" type="button">Start a new game</button>
+        <button id="confirm-no" type="button">Keep my game</button>
+      </div>
+    </section>
+
+    <section id="credits" class="cover" role="dialog" aria-modal="true" aria-labelledby="credits-title" hidden>
+      <h2 id="credits-title">Credits</h2>
+      <dl class="credits">
+        <div><dt>Hero and raider</dt><dd>KayKit character packs by Kay Lousberg, CC0</dd></div>
+        <div><dt>Typefaces</dt><dd>Almendra by Ana Sanfelippo, Alegreya Sans by Huerta Tipográfica, SIL Open Font License</dd></div>
+        <div><dt>3D engine</dt><dd>three.js, MIT</dd></div>
+        <div><dt>Everything else</dt><dd>made for this game: the island, the temple, the music and every sound</dd></div>
+      </dl>
+      <div class="list"><button class="back" type="button">Back</button></div>
+    </section>
+
+    <section id="settings" class="cover" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
+      <h2 id="settings-title">Settings</h2>
+      <form id="settings-form" class="fields">
+        <label class="field"><span>Music</span><input name="music" type="range" min="0" max="1" step=".1"><output></output></label>
+        <label class="field"><span>Sounds</span><input name="effects" type="range" min="0" max="1" step=".1"><output></output></label>
+        <label class="field"><span>Camera speed</span><input name="camera" type="range" min=".5" max="2" step=".1"><output></output></label>
+        <label class="field"><span>Camera shake</span><input name="shake" type="range" min="0" max="1" step=".1"><output></output></label>
+        <fieldset class="field choice"><legend>Picture</legend>
+          <label><input type="radio" name="picture" value="auto"><span>Auto</span></label>
+          <label><input type="radio" name="picture" value="sharp"><span>Sharp</span></label>
+          <label><input type="radio" name="picture" value="smooth"><span>Smooth</span></label>
+        </fieldset>
+        <div class="field controls"><span>Controls</span><ul id="controls"></ul></div>
+      </form>
+      <div class="list"><button class="back" type="button">Back</button></div>
     </section>
 
     <section id="choosing" class="cover" role="dialog" aria-modal="true" aria-labelledby="choose-title" hidden>
@@ -56,16 +112,22 @@
 
     <section id="paused" class="cover" role="dialog" aria-modal="true" aria-labelledby="pause-title" hidden>
       <h2 id="pause-title">Paused</h2>
-      <button id="resume" class="main" type="button">Resume</button>
-      <button id="restart" class="plain" type="button">Start again</button>
-      <button id="sound" class="plain" type="button">Sound on</button>
+      <div class="list">
+        <button id="resume" type="button">Resume</button>
+        <button id="to-settings" type="button">Settings</button>
+        <button id="skip-intro" type="button">Skip intro</button>
+        <button id="to-menu" type="button">Main Menu</button>
+      </div>
     </section>
 
     <section id="result" role="dialog" aria-modal="true" aria-labelledby="result-title" hidden>
-      <h2 id="result-title">One light of three.<br>The temple waits.</h2>
+      <h2 id="result-title">One fire of four.<br>The temple waits.</h2>
       <dl id="facts"></dl>
       <div id="result-cards"></div>
-      <button id="again" class="main" type="button">Play again</button>
+      <div class="list row">
+        <button id="again" type="button">Play again</button>
+        <button id="result-menu" type="button">Main Menu</button>
+      </div>
     </section>
     <div id="live" class="away" aria-live="polite"></div>
   </main>

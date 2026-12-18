@@ -127,7 +127,9 @@ export function next(flow, event) {
       break;
     case 'menu':
       if (state === 'menu') return menuChoice(flow, event.choice);
-      if (state === 'result' && event.choice === 'main') return enter(flow, 'menu');
+      if (state === 'result' && event.choice === 'main') return enter(flow, 'menu', [
+        { type: 'start', level: 'meadow', from: 'shore' }
+      ]);
       break;
     case 'confirm-yes':
       if (state === 'confirm') return newRun(flow);
@@ -172,6 +174,12 @@ export function next(flow, event) {
       if (state === 'result') return enter(flow, 'playing', [
         { type: 'start', level: 'meadow', from: 'shore' }, { type: 'resume', level: 'meadow' }
       ]);
+      break;
+    // The speed lab restarts its measured route without going through the player's menu.
+    case 'lab-start':
+      if (event.part?.level === flow.stage) return enter(flow, 'playing', [
+        { type: 'start', ...event.part }
+      ], { level: flow.stage });
       break;
     case 'lost': {
       // Settings opened from a pause still stand on a run: what lies at the bottom of the stack decides.

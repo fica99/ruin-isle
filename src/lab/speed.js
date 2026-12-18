@@ -147,7 +147,7 @@ export function createLab(game) {
   const params = new URLSearchParams(location.search);
   const api = window.__speed = { state: 'loading', result: null };
   const canvas = document.getElementById('world');
-  const title = document.getElementById('ready');
+  const title = document.getElementById('menu');       // the main menu, hidden under the panel
   const style = document.createElement('style');
   style.textContent = CSS;
   document.head.append(style);

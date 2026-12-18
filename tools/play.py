@@ -17,6 +17,7 @@
   node tools/replay.mjs FILE
   uv run tools/play.py stop
 
+--fresh (ftue=1) starts the first-launch flow and leaves it to the agent.
 Add --json to any command for structured output. With Playwright installed,
 python tools/play.py works too. Only start needs Playwright. Pictures and the
 background process log are in .local/play/.
@@ -429,7 +430,7 @@ class Hands:
     def phone_menu(self, action):
         if action == 'pause':
             state, scene = self.page.evaluate("() => [__game.state, __game.scene]")
-            name = 'Skip' if scene == 'ending' else {'playing': 'Pause', 'paused': 'Resume'}.get(state)
+            name = 'Skip' if scene == 'ending' else {'playing': 'Pause', 'paused': 'Resume', 'prologue': 'Pause', 'shore': 'Skip'}.get(state)
             return self.button(name) if name else None
         if action == 'confirm':
             focus = self.page.locator('button:focus')
@@ -529,9 +530,11 @@ class Session:
                 state = self.lab('state', 'state')
                 status = self.lab('state', 'status')
                 idle = not (order['hold'] or order['tap'] or order['turn'])
-                waiting = status if state == 'playing' and status in ('down', 'won') and idle else None
-                if (state != 'playing' or status != 'play') and not waiting:
-                    return f'Stopped at segment {i}: {state if state != "playing" else status}.'
+                playing = state in ('playing', 'prologue')
+                # A wait may also watch a scene that plays by itself, such as the shore.
+                waiting = status if playing and status in ('down', 'won') and idle else state if state == 'shore' and idle else None
+                if (not playing or status != 'play') and not waiting:
+                    return f'Stopped at segment {i}: {status if playing else state}.'
                 self.hands.segment(order)
                 ticks = order['ticks']
                 for j in range(ticks if live else min(2, ticks)):
@@ -695,24 +698,37 @@ def browser_session(url, options):
                 page.add_init_script(TOUCH_ACK)
             if device == 'pad':
                 page.add_init_script(PAD)
-            page.goto(url + '?' + query(options), wait_until='domcontentloaded', timeout=30000)
+            # --fresh leaves the first-launch flow in the agent's hands (ftue=1).
+            suffix = query(options) + ('&ftue=1' if options['fresh'] else '')
+            page.goto(url + '?' + suffix, wait_until='domcontentloaded', timeout=30000)
             page.bring_to_front()
             if not page.evaluate('() => document.hasFocus()'):
                 raise PlayError('The browser page did not get focus.')
             try:
-                page.wait_for_function("window.__lab && window.__game?.state === 'ready'", timeout=45000)
+                page.wait_for_function("window.__lab && ['menu','prologue','playing','water','shore'].includes(__game.state)", timeout=45000)
+                # Water must finish loading asynchronously; the shore then has its own nine-second scene,
+                # which --fresh leaves to the agent with the rest of the first launch.
+                for transitional, limit in [('water', 11)] + ([] if options['fresh'] else [('shore', 40)]):
+                    for _ in range(limit):
+                        if page.evaluate('() => __game.state') != transitional:
+                            break
+                        page.evaluate('() => __lab.advance(15, {draw: false})')
+                    if transitional == 'water' and page.evaluate("() => __game.state === 'water'"):
+                        page.wait_for_function("() => __game.state !== 'water'", timeout=45000)
+                if page.evaluate("() => !['menu','prologue','playing','shore'].includes(__game.state)"):
+                    raise PlayError('The lab did not reach the menu. ' + ' | '.join(errors[-8:]))
             except Error as error:
-                raise PlayError('The lab did not reach Play. ' + ' | '.join(errors[-8:])) from error
+                raise PlayError('The lab did not reach the menu. ' + ' | '.join(errors[-8:])) from error
             session = Session(browser, page, engine, device, errors)
             if options['at']:
                 level, _, step = options['at'].partition(':')
                 actual_level, actual_step = session.lab('state', 'level'), session.lab('state', 'step')
                 if actual_level != level or step and actual_step != step:
                     asked = f'{level}/{step}' if step else level
-                    why = ': main.js does not read ?level= yet' if actual_level != level else ': unknown step for this level'
+                    why = ": the requested level's stage is unavailable" if actual_level != level else ': unknown step for this level'
                     raise PlayError(f'The game started at {actual_level}/{actual_step}, not {asked}{why}.')
             session.lab('advance', 0)
-            if not options['fresh']:
+            if not options['fresh'] and session.lab('state', 'state') == 'menu':
                 session.action_key('Enter', 1)
                 if session.lab('state', 'state') != 'playing':
                     raise PlayError('Enter did not start the game.')
@@ -720,10 +736,8 @@ def browser_session(url, options):
                     if session.lab('state', 'scene') != 'opening':
                         break
                     session.lab('advance', 15, {'draw': False})
-                if session.lab('state', 'scene') == 'opening':
-                    raise PlayError('The opening scene did not finish.')
-                if session.hands.touch:
-                    session.hands.touch_mode()
+            if not options['fresh'] and session.hands.touch:
+                session.hands.touch_mode()
             yield session
         finally:
             browser.close()
