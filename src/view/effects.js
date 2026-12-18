@@ -431,7 +431,9 @@ export function makeEffects() {
         u.uFill.value = Math.min(1, mark.low ? t / (1 - 8 / mark.total) : t);
         u.uAlpha.value = Math.min(1, mark.t / 6) * (t > 1 ? .55 : 1);
         const x = mark.forced ? hero.x : mark.x, z = mark.forced ? hero.z : mark.z;
-        u.uMeet.value = mark.low ? Math.min(1, Math.max(.12, Math.hypot(hero.x - x, hero.z - z) / mark.r)) : 1;
+        // The crest meets the edge of the hero's body; it eases after him so a dash does not make it leap.
+        const meet = mark.low ? Math.min(1, Math.max(.12, (Math.hypot(hero.x - x, hero.z - z) - .35) / mark.r)) : 1;
+        u.uMeet.value = m.id !== mark.id ? meet : u.uMeet.value + (meet - u.uMeet.value) * Math.min(1, dt * 8);
         const yaw = Math.atan2(mark.fx ?? 0, mark.fz ?? 1);
         if (m.id !== mark.id || m.mesh.position.x !== x || m.mesh.position.z !== z || m.mesh.rotation.y !== yaw) {
           m.id = mark.id;

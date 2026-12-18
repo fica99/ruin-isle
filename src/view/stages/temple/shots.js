@@ -77,10 +77,10 @@ export function makeShots() {
       to.set(hero.x + (52 - hero.x) * lean, hero.y + (52 - hero.y) * lean, hero.z + (-160 - hero.z) * lean);
       lens = 40 - 6 * wide + near * 8;
       if (calm) {
-        // Reduced motion: one still picture over the water that holds the cliff, the temple and the sea he falls into.
-        at.set(84, 7, -100);
-        to.set(60, 18, -128);
-        lens = 40;
+        // Reduced motion: one still picture from out over the water, wide enough for the whole throw and the splash.
+        at.set(100, 10, -82);
+        to.set(62, 12, -124);
+        lens = 58;
       }
     }
     if (step !== 'fall') want *= agrees(eye, at, to);

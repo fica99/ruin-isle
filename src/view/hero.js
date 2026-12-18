@@ -413,7 +413,7 @@ ao = mix(.62, 1., smoothstep(0., .4, vUv2.y));`;
       last.set(x, y, z);
       // Placed on every picture, also a still one (first frame, poster, paused): only the cloth's motion needs time.
       // A cloth never stepped settles once, so it hangs from the shoulders instead of lying where it was made.
-      const clothDt = dt > 0 ? dt : cape.fresh ? 1 / 60 : 0;
+      const clothDt = dt > 0 ? dt : cape.fresh ? 1 / 60 : 1e-4;   // a still picture still pins the cloth to where he is drawn
       {
         const chest = bones.chest;
         time = shared.uTime.value;
