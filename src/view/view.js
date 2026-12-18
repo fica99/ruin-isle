@@ -9,7 +9,7 @@ import { makeFoes } from './foes.js';
 import { makeEffects } from './effects.js';
 import { makePost } from './post.js';
 import { createPace } from './pace.js';
-import { batchCost, chooseTier, pictureTiers } from './tiers.js';
+import { MEMORY, batchCost, chooseTier, pictureTiers } from './tiers.js';
 
 const COMMON = ['hero', 'kit'];
 
@@ -19,6 +19,11 @@ function textures(material, add) {
     if (uniforms) for (const { value } of Object.values(uniforms)) if (value?.isTexture) add(value);
   }
 }
+
+// Bytes of one texel: channels by format times bytes by type.
+const CHANNELS = { [THREE.RedFormat]: 1, [THREE.RedIntegerFormat]: 1, [THREE.RGFormat]: 2, [THREE.RGIntegerFormat]: 2, [THREE.RGBFormat]: 3 };
+const SIZE = { [THREE.UnsignedByteType]: 1, [THREE.ByteType]: 1, [THREE.HalfFloatType]: 2, [THREE.UnsignedShortType]: 2, [THREE.ShortType]: 2 };
+const texelBytes = t => (CHANNELS[t.format] ?? 4) * (SIZE[t.type] ?? 4);
 
 function materials(o, visit) {
   if (Array.isArray(o.material)) for (const m of o.material) visit(m);
@@ -323,9 +328,8 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
   function accountMemory() {
     let total = 0, shadows = 0, buffers = 0;
     for (const t of sceneTextures()) {
-      if (!renderer.properties.has(t) || !t.image) continue;
-      const size = t.type === THREE.HalfFloatType ? 8 : t.type === THREE.FloatType ? 16 : t.format === THREE.RedFormat ? 1 : 4;
-      total += t.image.width * t.image.height * size * (t.generateMipmaps ? 4 / 3 : 1);
+      if (!t.image?.width) continue;
+      total += t.image.width * t.image.height * texelBytes(t) * (t.generateMipmaps ? 4 / 3 : 1);
     }
     const attributes = new Set();
     const count = a => { if (a) attributes.add(a.isInterleavedBufferAttribute ? a.data : a); };
@@ -417,7 +421,11 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
   }
 
   async function preparePicture(breathe, report, warm, again = true) {
-    const list = rows(), first = list[quality ?? (phone ? 1 : 2)], old = tier;
+    accountMemory();
+    const list = rows(), old = tier, budget = phone ? MEMORY.phone : MEMORY.other;
+    // The highest tier whose targets, shadow and canvas fit beside what the place already holds.
+    const fits = row => post.bytesFor(row.w, row.h, row) + row.shadow ** 2 * 8 + row.w * row.h * 8 + memory.textures + memory.buffers <= budget;
+    const top = Math.max(0, list.findLastIndex(fits)), first = list[quality ?? Math.min(phone ? 1 : 2, top)];
     const measured = [], output = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
     const setup = row => { setTier(row); output.setSize(row.w, row.h); };
     selecting = true;
@@ -449,7 +457,7 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
         }
         report(.99);
         return worst;
-      });
+      }, top);
       readSize();
       const now = rows();
       if (now[chosen.index].w !== chosen.w || now[chosen.index].h !== chosen.h) {

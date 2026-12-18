@@ -21,7 +21,7 @@ export function createPace({ sharp = false } = {}) {
   const steps = new Float64Array(32), distances = new Float32Array(240);
   const failures = new Uint8Array(101), blockedUntil = new Float64Array(101);
   let scale = 100, period = 1000 / 60, every = 1, slow = false;
-  let previous = null, lastDraw = null, debt = 0, slots = 0;
+  let previous = null, lastDraw = null, debt = 0, slots = 0, due = 0;
   let clock = 0, calmSince = 0, raisedAt = -Infinity;
   let stepCount = 0, nextStep = 0, probe = 0, nextProbe = 0, probeWait = 10000;
   let windowDrawn = 0, windowLag = 0, calmLag = 0, smallWindows = 0, floorWindows = 0;
@@ -196,7 +196,8 @@ export function createPace({ sharp = false } = {}) {
     clock += step;
     const skip = !first && observe(step, drawing);
     frame.real = first ? 0 : timeStep(step);
-    frame.draw = drawing && !skip && (lastDraw === null || slots >= every);
+    // Every refresh when every is 1. Above that a draw clock keeps the cadence: jittery stamps would add slots and pictures.
+    frame.draw = drawing && !skip && (lastDraw === null || (every === 1 ? slots >= 1 : now >= due - Math.max(period / 2, Math.min(period * .9, 3))));     // stamps can jitter by more than half a 240 Hz refresh
     if (!drawing) {
       lastDraw = null;
       slots = missRun = 0;
@@ -216,6 +217,10 @@ export function createPace({ sharp = false } = {}) {
       longest = Math.max(longest, missRun);
       adjust(gap);
     }
+    // A first picture, every refresh, or a draw far behind its clock sets the clock anew; else it leans a little
+    // towards the stamps, so that it sits in their middle and their jitter falls inside its half refresh.
+    const next = now + every * period;
+    due = lastDraw === null || every === 1 || now - due > every * period ? next : due + every * period + (next - due - every * period) * .2;
     lastDraw = now;
     slots = 0;
     return frame;

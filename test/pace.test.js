@@ -42,6 +42,11 @@ test('rounded and jittery stamps give the screen rate and draw cadence', () => {
     display.run(5);
     const fps = (display.drawn - before) * 1000 / (display.now - start);
     assert.ok(Math.abs(fps - rate / every) < 1, `${rate} Hz: ${fps} fps`);
+    const noisy = createPace(), shaky = screen(noisy, rate, undefined, true);
+    shaky.run(2);
+    const from = shaky.drawn, at = shaky.now;
+    shaky.run(5);
+    assert.ok((shaky.drawn - from) * 1000 / (shaky.now - at) <= rate / every + 1, `${rate} Hz with 4 ms jitter`);
     assert.equal(pace.stats.missed, missed);
     if (every > 1) {
       while (!display.next().draw) {}

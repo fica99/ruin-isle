@@ -108,11 +108,14 @@ void main() {
       for (const material of [down, up, last]) material.dispose();
       allocated = false;
     },
-    bytes() {
-      if (!allocated) return 0;
-      const colorAndDepth = scene.width * scene.height * (pixelBytes + 4) * (1 + scene.samples);
-      return colorAndDepth + (glow ? steps.reduce((sum, t) => sum + t.width * t.height * pixelBytes, 0) : 0);
+    /** What the targets of a tier take at w x h: colour and depth, their samples, the glow's chain. */
+    bytesFor(w, h, tier) {
+      const count = tier.samples ? msaa : 0, bloom = hdr && tier.glow;
+      let sum = w * h * (pixelBytes + 4) * (1 + count);
+      if (bloom) for (let i = 1; i <= steps.length; i++) sum += Math.max(2, w >> i) * Math.max(2, h >> i) * pixelBytes;
+      return sum;
     },
+    bytes() { return allocated ? this.bytesFor(scene.width, scene.height, { samples: scene.samples, glow }) : 0; },
     /** Draws into the first pw x ph pixels of the target and spreads them over the output. */
     render(world, eye, pw, ph, output = null) {
       const w = scene.width, h = scene.height;

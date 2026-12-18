@@ -1,5 +1,6 @@
 // The largest picture of each tier, in pixels. Pace only changes the part drawn.
 // What a place may ask of the two phone tiers: 120 draws and 450 000 triangles in view, 90 MB; of the top tier 250, 1 900 000 and 260 MB.
+export const MEMORY = { phone: 90e6, other: 260e6 };
 const tiers = [
   { grass: .34, most: 800000, samples: 0, glow: false, shadow: 1024, rain: .35 },
   { grass: .50, most: 1000000, samples: 4, glow: true, shadow: 1024, rain: .50 },
@@ -17,9 +18,11 @@ export function pictureTiers(width, height, dpr, phone) {
 
 const rooms = { auto: [.70, .50], sharp: [.95, .70], smooth: [.45, .35] };
 
-export async function chooseTier(tiers, mode, slot, measure) {
-  const phone = tiers[0].phone, top = phone ? 1 : 3, room = slot * rooms[mode][Number(phone)];
-  let i = phone ? 1 : 2, cost = await measure(tiers[i]);
+/** top: the highest tier the memory allows. */
+export async function chooseTier(tiers, mode, slot, measure, top = 3) {
+  const phone = tiers[0].phone, room = slot * rooms[mode][Number(phone)];
+  top = Math.min(top, phone ? 1 : 3);
+  let i = Math.min(phone ? 1 : 2, top), cost = await measure(tiers[i]);
   // A card that was asleep answers slowly at first: ask twice before giving up quality.
   if (cost > room) cost = Math.min(cost, await measure(tiers[i]));
   if (cost > room) {
