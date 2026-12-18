@@ -7,7 +7,7 @@
 | lab | mcp:launch:e01b9e86e40f063b34f3c72bfad97c22bbafdaa2c1addc4e2cbc680536dfbfb2 | game/test-lab | b43ff29 (stage) | #5 | gates closed, floor green, head 524bfaa, CI green; receipt 7826550482; unread by first-order pass 416d30b, ac49546, 4dfd09f, 79190d3, 9d99957, 524bfaa | receipt, Final Review |
 | temple | mcp:launch:4562f765f450a0d51007e2c334bcd22bb586ac82a133e7acf069483723a921ff | game/temple-night | 79190d3? (restack sent) | #6 | art pass 1 done, restacked onto 524bfaa (04db984); final pass asked: clouds, island, lamps per tier, Mac bench | nothing | nothing |
 | sound | mcp:launch:4629f705ca601520734d0c5048da985c37ae93b00ed96790ccb8742e544ce43c | game/score-and-storm | 524bfaa (lab) | #7 | gates closed, floor green, head 250893d; receipt 7827626388; unread by first-order pass 86446fd..250893d | restack onto temple final |
-| shell | mcp:launch:5e4b419d0892df00ed7db47ef0037cf67f8e96e3a9c9347bbceb1920fbd2b59b | game/first-launch | 524bfaa -> 250893d (sound, restack sent) | | flow, menu, shore, check parts done (0cec73b); sound wiring next | temple final |
+| shell | mcp:launch:5e4b419d0892df00ed7db47ef0037cf67f8e96e3a9c9347bbceb1920fbd2b59b | game/first-launch | 250893d (sound) | #8 | sound wired, head 7b4bcf4; code review of the pre-temple part now | temple final |
 
 Stack: main <- sim <- stage <- lab <- temple <- sound <- shell (linear since 18 Dec). Driver thread 5a0a8522-5532-40df-8939-f043735e21b9.
 Design gate: 6 of 6 validated by codex gpt-6.2-sol/high, all "sound with refinements"; refinements folded into contract.md and the designs.
