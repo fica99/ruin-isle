@@ -43,7 +43,13 @@ export function writeSave(storage, { seen, checkpoint } = {}, known = 0) {
     if (checkpoint !== undefined) saved.checkpoint = meadowCheckpoint(checkpoint);
     // The counter first: a tab that hears the save change reads the new count with it.
     storage.setItem(COUNT_KEY, String(saved.n >= LAST ? 1 : saved.n + 1));
-    storage.setItem(SAVE_KEY, JSON.stringify({ v: 1, ftue: saved.seen ? 'seen' : undefined, checkpoint: saved.checkpoint ?? undefined }));
+    try {
+      storage.setItem(SAVE_KEY, JSON.stringify({ v: 1, ftue: saved.seen ? 'seen' : undefined, checkpoint: saved.checkpoint ?? undefined }));
+    } catch (error) {
+      // A full storage took the counter but not the save: put the counter back, or this tab would look outdated to itself.
+      storage.setItem(COUNT_KEY, String(saved.n));
+      throw error;
+    }
     return true;
   } catch { return false; }
 }
@@ -58,7 +64,8 @@ export function storeSave(storage, effect, known, outdated = false) {
     const { checkpoint, ...rest } = effect;
     effect = rest;
   }
-  if (effect.seen === undefined && effect.checkpoint === undefined) return { written: false, latest: null, outdated };
+  // Nothing left to write: still hand back what storage holds, so the run's flow sees the newer checkpoint.
+  if (effect.seen === undefined && effect.checkpoint === undefined) return { written: false, latest: readSave(storage), outdated };
   const written = writeSave(storage, effect, known.n), latest = readSave(storage);
   // Our own write raised the counter: adopt it without suspicion. A refusal means another tab saved meanwhile.
   if (written) return { written, latest, outdated };

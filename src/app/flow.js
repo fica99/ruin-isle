@@ -157,7 +157,7 @@ export function next(flow, event) {
       break;
     case 'pause':
       if (pausable) return open(flow, 'paused');
-      if (state === 'shore') return enter(flow, 'menu');
+      if (state === 'shore') return enter(flow, 'menu', [{ type: 'resume', level: null }]);
       if (['paused', 'settings', 'credits', 'confirm'].includes(state)) return returnTo(flow);
       break;
     case 'hidden':

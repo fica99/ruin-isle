@@ -143,6 +143,7 @@ export function createScreens(ui, { send, pick, guard, onHover, changeSettings, 
   }
   function updateSettings() {
     const value = Object.fromEntries(new FormData(form));
+    value.picture ??= settings.picture;                 // disabled radios (a ?quality link) send nothing: keep the choice
     for (const name of ['music', 'effects', 'camera', 'shake']) value[name] = Number(value[name]);
     if (Object.keys(settings).some(key => settings[key] !== value[key])) fill(changeSettings(value));
   }

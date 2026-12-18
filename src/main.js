@@ -103,6 +103,8 @@ function send(event) {
   flow = result.flow;
   if (flow.state !== before && chosen.has(event.type)) sound.event(confirm);
   if (event.type === 'won' && event.level === 'meadow') meadowWon = true;
+  // Leaving a run for the menu, or a New Game, ends what made this tab's run outdated: its clearing must go through.
+  if (event.type === 'confirm-yes' || flow.state === 'menu') outdated = false;
   if (event.type === 'confirm-yes') meadowWon = false;                // a new game forgets the old win too
   if (before === 'menu' && flow.state === 'playing' && !lab) lockWanted = input.device === 'keys';
   if (flow.state !== before) {
@@ -160,7 +162,8 @@ function adoptSave(value) {
   save = value;
   flow = next(flow, { type: 'save-updated', ...save }).flow;
 }
-const inRun = () => ['playing', 'choosing', 'paused', 'settings'].includes(flow.state) && !!run && run.level === 'meadow';
+// A meadow run is going on, also under its pause and that pause's settings (not under the main menu's settings).
+const inRun = () => ['playing', 'choosing'].includes(flow.stack[0] ?? flow.state) && !!run && run.level === 'meadow';
 function storeSaveEffect(effect) {
   if (testing) {
     if (effect.seen !== undefined) save.seen = effect.seen;
@@ -170,6 +173,12 @@ function storeSaveEffect(effect) {
   const result = storeSave(local, effect, save, outdated);
   outdated = result.outdated && inRun();
   if (result.latest) adoptSave(result.latest);
+  // Storage refused us and nobody else wrote (blocked, full): keep the progress in memory for this page at least.
+  if (!result.written && result.latest?.n === save.n && !outdated) {
+    if (effect.seen !== undefined) save.seen = effect.seen;
+    if (effect.checkpoint !== undefined) save.checkpoint = effect.checkpoint;
+    flow = next(flow, { type: 'save-updated', ...save }).flow;
+  }
 }
 window.addEventListener('storage', event => {
   if (testing || !flow || event.key !== SAVE_KEY || event.storageArea !== local) return;
@@ -482,7 +491,8 @@ function tick(order) {
   for (const name in run.gates) gatesWere[name] = run.gates[name];
   const events = step(run, order);
   // A gate that starts to sink sends no event of its own (only when it is open): its stone grinds as it goes.
-  for (const name in run.gates) if (run.gates[name] === 'opening' && gatesWere[name] !== 'opening') sound.event({ type: 'grind' });
+  // (The meadow's gate grinds with its puzzle's `solved`; only the temple's needs this.)
+  if (run.level === 'temple') for (const name in run.gates) if (run.gates[name] === 'opening' && gatesWere[name] !== 'opening') sound.event({ type: 'grind' });
   const distance = Math.hypot(run.hero.x - x, run.hero.z - z);
   let walked = distance <= 1 ? distance : 0;
   for (const e of events) if (e.type === 'back' || e.type === 'retry') { walked = 0; break; }
