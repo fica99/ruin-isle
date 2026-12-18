@@ -8,10 +8,11 @@ const stairs = z => smoothstep(-6, -14, z) * smoothstep(-128, -120, z);
 const HOLE = 30 * Math.PI / 180;
 const nearHole = z => smoothstep(-78, -88, z) * smoothstep(-101, -97.5, z);
 
-// Depth of the temple's face as tools/temple.py builds it, with .3 m to spare: buttresses and their caps stand out to
-// z -150.6 beyond 5.6 m from the door's axis, the plinth and the door's frames to -151.7 nearer it.
+// Depth of the temple's face as tools/temple.py builds it: buttresses and their caps stand out to z -150.6 beyond
+// 5.45 m from the door's axis (kept at -150.3), the plinth's lowest step to -150.95 nearer it (kept at -150.75, just
+// short of the door court's edge there, so the hero himself is never inside), the carved bands to -151.53.
 const FACE = { x0: 34, x1: 70, top: 33.5 + 17 };
-const faceZ = x => Math.abs(x - 52) > 5.5 ? -150.3 : -151.4;
+const faceZ = x => Math.abs(x - 52) > 5.4 ? -150.3 : -150.75;
 // The threshold (walkable to z -153) is the one way in, and it ends at the door.
 const inFront = (x, z, y) => z < faceZ(x) && x > FACE.x0 && x < FACE.x1 && y < FACE.top && !(z > -153.1 && Math.abs(x - 52) < 2.5 && y < 33.5 + 7.5);
 const frame = { wide: 0, foe: null };
@@ -28,16 +29,16 @@ export const camera = {
   // The temple's face is the one wall the eye can back into: its plinth and buttresses stand out to z -150.6, it rises
   // 16 m over the door court, and the open door leads into a dark it must not enter either.
   room(x, z, dx, dz, far) {
-    for (let s = .3; s < far + .3; s += .3) if (inFront(x + dx * Math.min(s, far), z + dz * Math.min(s, far), 0)) return Math.min(s, far);
+    for (let s = .15; s < far + .15; s += .15) if (inFront(x + dx * Math.min(s, far), z + dz * Math.min(s, far), 0)) return Math.max(.05, Math.min(s, far) - .15);
     return far;
   },
   clip(pivot, direction, length) {
     const { x: dx, y: dy, z: dz } = direction;
-    for (let step = .6; step < length + .45; step += .45) {
+    for (let step = .15; step < length + .15; step += .15) {
       const s = Math.min(step, length), px = pivot.x + dx * s, pz = pivot.z + dz * s, py = pivot.y + dy * s;
       if (ground.walk(px, pz) < 0 && py < ground.height(px, pz) + .42) return Math.max(2.4, s - .45);
       // Against the temple's face nothing may hold the eye out: it stops short of the stone, however close that is.
-      if (inFront(px, pz, py)) return Math.max(.3, s - .45);
+      if (inFront(px, pz, py)) return Math.max(.05, s - .45);
     }
     return length;
   }

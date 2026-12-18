@@ -79,8 +79,8 @@ export function makeShots() {
         // Reduced motion: one still picture from out over the water, looking back at the temple: the throw, the splash
         // and both towers' lights stand one above the other, so a tall phone screen holds them too.
         at.set(60, 36, -60);
-        to.set(55, 22, -140);
-        lens = 70;
+        to.set(55, 12, -140);
+        lens = 76;
       }
     }
     if (step !== 'fall') want *= agrees(eye, at, to);

@@ -135,15 +135,13 @@ class Cloth {
     at[a] += dx * push * fa; at[a + 1] += dy * push * fa; at[a + 2] += dz * push * fa;
     at[b] -= dx * push * fb; at[b + 1] -= dy * push * fb; at[b + 2] -= dz * push * fb;
   }
-  /** A still picture: no time passes, so nothing swings. A new cloth hangs straight from its pins; an old one is carried whole. */
+  /** A still picture: no time passes, so nothing swings; the cloth is carried whole to where its pins are now. */
   pin() {
     const { at, was, columns, rows, pins } = this;
-    if (this.fresh) { this.place(); this.mesh.geometry.computeVertexNormals(); } else {
-      const dx = pins[0].x - at[0], dy = pins[0].y - at[1], dz = pins[0].z - at[2];
-      for (let k = 0; k < columns * rows * 3; k += 3) {
-        at[k] += dx; at[k + 1] += dy; at[k + 2] += dz;
-        was[k] += dx; was[k + 1] += dy; was[k + 2] += dz;
-      }
+    const dx = pins[0].x - at[0], dy = pins[0].y - at[1], dz = pins[0].z - at[2];
+    for (let k = 0; k < columns * rows * 3; k += 3) {
+      at[k] += dx; at[k + 1] += dy; at[k + 2] += dz;
+      was[k] += dx; was[k + 1] += dy; was[k + 2] += dz;
     }
     this.mesh.geometry.attributes.position.needsUpdate = true;
   }
@@ -444,11 +442,12 @@ ao = mix(.62, 1., smoothstep(0., .4, vUv2.y));`;
         body[0][0] = v1.x + fx * .02; body[0][1] = (v1.y + v2.y) / 2 + .08; body[0][2] = v1.z + fz * .02;
         body[1][0] = v2.x + fx * .04; body[1][1] = v2.y - .06; body[1][2] = v2.z + fz * .04;
         neckBall[0] = v3.x; neckBall[1] = v3.y - .1; neckBall[2] = v3.z;
-        if (still) cape.pin(); else cape.step(dt, capeWind, body, hem, speed);
+        // A new cloth takes one step of no time: it hangs from its pins and is pushed out of the body, with no swing.
+        if (still && !cape.fresh) cape.pin(); else cape.step(still ? 0 : dt, capeWind, body, hem, speed);
         for (let n = 0; n < scarfs.length; n++) {
           const scarf = scarfs[n], s = n ? -.13 : -.05, mx = v3.x + sx * s - fx * .25, mz = v3.z + sz * s - fz * .25;
           for (let i = -1; i <= 1; i++) scarf.pins[i + 1].set(mx + sx * i * .045, neck + .02 + i * .014, mz + sz * i * .045);
-          if (still) scarf.pin(); else scarf.step(dt, scarfWind[n], scarfBody, hem, speed);
+          if (still && !scarf.fresh) scarf.pin(); else scarf.step(still ? 0 : dt, scarfWind[n], scarfBody, hem, speed);
         }
         collar.position.set(v3.x, neck - .03, v3.z);
         collar.rotation.set(tumble * .8, yaw, 0, 'YXZ');

@@ -432,7 +432,7 @@ export function makeEffects() {
         u.uAlpha.value = Math.min(1, mark.t / 6) * (t > 1 ? .55 : 1);
         const x = mark.forced ? hero.x : mark.x, z = mark.forced ? hero.z : mark.z;
         // The crest is where the hero's body is now, so where it stands says the time left: it reaches him as he must jump.
-        u.uMeet.value = mark.low ? Math.min(1, Math.max(.12, (Math.hypot(hero.x - x, hero.z - z) - .35) / mark.r)) : 1;
+        u.uMeet.value = mark.low ? Math.min(1, Math.max(.02, (Math.hypot(hero.x - x, hero.z - z) - .35) / mark.r)) : 1;
         const yaw = Math.atan2(mark.fx ?? 0, mark.fz ?? 1);
         if (m.id !== mark.id || m.mesh.position.x !== x || m.mesh.position.z !== z || m.mesh.rotation.y !== yaw) {
           m.id = mark.id;
