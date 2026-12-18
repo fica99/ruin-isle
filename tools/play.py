@@ -11,12 +11,13 @@
   uv run tools/play.py do "forward 1.2, jump, left+strike 0.3" [--picture] [--live]
   uv run tools/play.py press KEY [times] | tap X,Y | tap "Button name"
   uv run tools/play.py hold KEY seconds | menu up|down|left|right|confirm|pause
-  uv run tools/play.py state [path] | events [n] | errors
+  uv run tools/play.py state [path] | events [n] | sound | errors
   uv run tools/play.py run BOT [--until step=fight] [--for 20]
   uv run tools/play.py save-recording NAME [--force]
   node tools/replay.mjs FILE
   uv run tools/play.py stop
 
+--fresh (ftue=1) starts the first-launch flow and leaves it to the agent.
 Add --json to any command for structured output. With Playwright installed,
 python tools/play.py works too. Only start needs Playwright. Pictures and the
 background process log are in .local/play/.
@@ -429,7 +430,7 @@ class Hands:
     def phone_menu(self, action):
         if action == 'pause':
             state, scene = self.page.evaluate("() => [__game.state, __game.scene]")
-            name = 'Skip' if scene == 'ending' else {'playing': 'Pause', 'paused': 'Resume'}.get(state)
+            name = 'Skip' if scene == 'ending' else {'playing': 'Pause', 'paused': 'Resume', 'prologue': 'Pause', 'shore': 'Skip'}.get(state)
             return self.button(name) if name else None
         if action == 'confirm':
             focus = self.page.locator('button:focus')
@@ -529,11 +530,27 @@ class Session:
                 state = self.lab('state', 'state')
                 status = self.lab('state', 'status')
                 idle = not (order['hold'] or order['tap'] or order['turn'])
-                waiting = status if state == 'playing' and status in ('down', 'won') and idle else None
-                if (state != 'playing' or status != 'play') and not waiting:
-                    return f'Stopped at segment {i}: {state if state != "playing" else status}.'
-                self.hands.segment(order)
+                playing = state in ('playing', 'prologue')
+                # A wait may also watch what plays by itself: the dark water and the shore.
+                waiting = status if playing and status in ('down', 'won') and idle else state if state in ('shore', 'water') and idle else None
+                if (not playing or status != 'play') and not waiting:
+                    return f'Stopped at segment {i}: {status if playing else state}.'
                 ticks = order['ticks']
+                if waiting == 'water':
+                    # The next place is built in the page's own time: give it real time between small steps.
+                    done = 0
+                    while done < ticks:
+                        step = min(15, ticks - done)
+                        result = self.lab('advance', step, {'stop': True, 'waiting': waiting})
+                        done += result['frames']
+                        spent += result['frames']
+                        if result['reason'] == 'shore':
+                            waiting = 'shore'                     # the water became the shore: watch it on
+                        elif result['reason'] and result['reason'] != waiting:
+                            return f"Stopped at segment {i}: {result['reason']}."
+                        time.sleep(step / 60 if live else .05)
+                    continue
+                self.hands.segment(order)
                 for j in range(ticks if live else min(2, ticks)):
                     count = 1 if live or j == 0 else ticks - 1
                     if live:
@@ -584,6 +601,10 @@ class Session:
             reply['events'] = self.lab('events', bounded(args.get('n', 50), 0, 500, 'event count'))
         elif command == 'save-recording':
             reply = self.save_recording(args.get('name'), args.get('force', False))
+        elif command == 'sound':
+            # What an agent without ears can know: the audio state, the music's scene and every cue played so far.
+            reply['sound'] = self.page.evaluate(
+                "() => { const s = window.__sound; return s && { state: s.state, scene: s.scene, fires: s.fires, heard: s.heard }; }")
         elif command == 'errors':
             reply['errors'] = self.errors[:]
             self.errors.clear()
@@ -695,24 +716,37 @@ def browser_session(url, options):
                 page.add_init_script(TOUCH_ACK)
             if device == 'pad':
                 page.add_init_script(PAD)
-            page.goto(url + '?' + query(options), wait_until='domcontentloaded', timeout=30000)
+            # --fresh leaves the first-launch flow in the agent's hands (ftue=1).
+            suffix = query(options) + ('&ftue=1' if options['fresh'] else '')
+            page.goto(url + '?' + suffix, wait_until='domcontentloaded', timeout=30000)
             page.bring_to_front()
             if not page.evaluate('() => document.hasFocus()'):
                 raise PlayError('The browser page did not get focus.')
             try:
-                page.wait_for_function("window.__lab && window.__game?.state === 'ready'", timeout=45000)
+                page.wait_for_function("window.__lab && ['menu','prologue','playing','water','shore'].includes(__game.state)", timeout=45000)
+                # Water must finish loading asynchronously; the shore then has its own nine-second scene,
+                # which --fresh leaves to the agent with the rest of the first launch.
+                for transitional, limit in [('water', 11)] + ([] if options['fresh'] else [('shore', 40)]):
+                    for _ in range(limit):
+                        if page.evaluate('() => __game.state') != transitional:
+                            break
+                        page.evaluate('() => __lab.advance(15, {draw: false})')
+                    if transitional == 'water' and page.evaluate("() => __game.state === 'water'"):
+                        page.wait_for_function("() => __game.state !== 'water'", timeout=45000)
+                if page.evaluate("() => !['menu','prologue','playing','shore'].includes(__game.state)"):
+                    raise PlayError('The lab did not reach the menu. ' + ' | '.join(errors[-8:]))
             except Error as error:
-                raise PlayError('The lab did not reach Play. ' + ' | '.join(errors[-8:])) from error
+                raise PlayError('The lab did not reach the menu. ' + ' | '.join(errors[-8:])) from error
             session = Session(browser, page, engine, device, errors)
             if options['at']:
                 level, _, step = options['at'].partition(':')
                 actual_level, actual_step = session.lab('state', 'level'), session.lab('state', 'step')
                 if actual_level != level or step and actual_step != step:
                     asked = f'{level}/{step}' if step else level
-                    why = ': main.js does not read ?level= yet' if actual_level != level else ': unknown step for this level'
+                    why = ": the requested level's stage is unavailable" if actual_level != level else ': unknown step for this level'
                     raise PlayError(f'The game started at {actual_level}/{actual_step}, not {asked}{why}.')
             session.lab('advance', 0)
-            if not options['fresh']:
+            if not options['fresh'] and session.lab('state', 'state') == 'menu':
                 session.action_key('Enter', 1)
                 if session.lab('state', 'state') != 'playing':
                     raise PlayError('Enter did not start the game.')
@@ -720,10 +754,8 @@ def browser_session(url, options):
                     if session.lab('state', 'scene') != 'opening':
                         break
                     session.lab('advance', 15, {'draw': False})
-                if session.lab('state', 'scene') == 'opening':
-                    raise PlayError('The opening scene did not finish.')
-                if session.hands.touch:
-                    session.hands.touch_mode()
+            if not options['fresh'] and session.hands.touch:
+                session.hands.touch_mode()
             yield session
         finally:
             browser.close()
@@ -910,7 +942,7 @@ def parser():
     p.add_argument('bot')
     p.add_argument('--until')
     p.add_argument('--for', dest='seconds', type=float, default=20)
-    for name in ('look', 'errors', 'stop'):
+    for name in ('look', 'sound', 'errors', 'stop'):
         commands.add_parser(name)
     cli.add_argument('--json', action='store_true', help='print structured JSON (before or after the command)')
     return cli
@@ -935,6 +967,13 @@ def show(reply, as_json):
             print(f"tick {event['tick']}: {words}  {json.dumps(event, ensure_ascii=False)}")
         if not reply['events']:
             print('No events.')
+    if 'sound' in reply:
+        s = reply['sound']
+        if not s:
+            print('No sound in this page.')
+        else:
+            heard = ', '.join(f'{name} x{n}' for name, n in sorted(s['heard'].items())) or 'nothing yet'
+            print(f"Sound {s['state']}, music scene {s['scene'] or 'none'}, fires lit {s['fires']}.\nHeard: {heard}")
     if 'errors' in reply:
         print('\n'.join(reply['errors']) or 'No browser errors.')
     if reply.get('new_errors'):

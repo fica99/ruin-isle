@@ -532,6 +532,7 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
             if (lastRun) {
               // The measured pictures moved doors, cloth and lights: let them settle back before the one picture of a pause.
               clearBodies();
+              stage.reset?.(lastRun, false);
               place(lastRun, lastMix);
               for (let i = 0; i < 40; i++) updatePicture(lastRun, rig.camera, lastMix, 1 / 60, 1 / 60, true, pace.scale);
               present(lastRun, lastMix, 0, 0, lastCalm);

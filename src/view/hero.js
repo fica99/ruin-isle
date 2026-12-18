@@ -417,6 +417,10 @@ ao = mix(.62, 1., smoothstep(0., .4, vUv2.y));`;
         if (bladePoses.get(h) !== pose) bladePoses.set(h, pose);
         const t = shared.uTime.value;
         uFire.set(pose.light.x, pose.light.y, pose.light.z, 1.24 + Math.sin(t * 17) * .105 + Math.sin(t * 29.8) * .055);
+      } else if (run.stepName === 'fall' && run.story.sword === 'broken' && group.visible) {
+        // The broken blade still glows in his hand as he falls, and goes out before the sea: the last warm thing.
+        hand.localToWorld(pose.light.set(0, .35, 0));
+        uFire.set(pose.light.x, pose.light.y, pose.light.z, .95 * (1 - Math.min(1, run.stepTick / 330)));
       } else uFire.w = 0;
 
       // Cloth: pinned at the shoulders, dragged by how you move, stirred by the wind.

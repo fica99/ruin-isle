@@ -9,6 +9,7 @@ import { makeFarIslands, makeSea } from './sky.js';
 import { makeMeadowEffects } from './effects.js';
 import { camera } from './camera.js';
 import { mood } from './mood.js';
+import { makeShore } from './shore.js';
 
 export const files = ['ruins', 'raider'];
 // The pause between waves outlasts the corpses, and the court clears the field.
@@ -49,9 +50,9 @@ export async function build(kit, { ruins: file }, breathe) {
   const floor = await makeGround(heights, grass.uCut, breathe, kit.phone);
   const flowers = await makeFlowers(grassAt, grass.uCut, makeRandom(1946315554), breathe), trees = await makeTrees(makeRandom(1595498329), breathe);
   const islands = await makeFarIslands(toon, breathe, kit.phone), sea = makeSea(), sky = makeSky(renderer, mood, kit.phone);
-  const light = makeMeadowEffects(kit, ruins), statue = makeStatue(stones);
+  const light = makeMeadowEffects(kit, ruins), statue = makeStatue(stones), shore = makeShore(kit);
   statue.group.position.set(PLACES.statue.x, FLOOR, PLACES.statue.z);
-  group.add(floor.group, grass.group, flowers, trees, ruins.group, statue.group, sky.dome, sea, islands, light.group);
+  group.add(floor.group, grass.group, flowers, trees, ruins.group, statue.group, sky.dome, sea, islands, light.group, shore.group);
   group.updateMatrixWorld(true);
   for (const root of [floor.group, grass.group, flowers, trees, sky.dome, sea, islands]) {
     root.traverse(o => { o.matrixAutoUpdate = o.matrixWorldAutoUpdate = false; });
@@ -67,10 +68,10 @@ export async function build(kit, { ruins: file }, breathe) {
     picture('warden', 300, [-6, 6, -15], [1, 2.5, -30], 50)
   ];
   return {
-    name: 'meadow', group, mood, camera, views, ground, lampAt: ruins.lampAt, fade: ruins.fade,
+    name: 'meadow', group, mood, camera, views, ground, lampAt: ruins.lampAt, fade: ruins.fade, shore,
     lift: (x, z) => z < 3 ? .07 : .12,
     markDepth: (x, z) => z < 3,
-    reset(run, fresh) { if (fresh) grass.regrow(); light.reset(); },
+    reset(run, fresh) { if (fresh) grass.regrow(); light.reset(); shore.reset(); },
     dispose() { texture.dispose(); tone.dispose(); sky.dispose(); },
     event(e, run, calm) {
       light.event(e, run, calm);

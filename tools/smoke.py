@@ -16,7 +16,7 @@ from play import PlayError, alive, ask, session_info
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from check import Player
+from check import Player, SECOND_LAUNCH
 
 FLAGS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']
 NO_GL = 'no WebGL2 here: nothing was proven'
@@ -35,13 +35,18 @@ def state(page, value, timeout=15000):
     wait(page, 'value => window.__game?.state === value', value, timeout)
 
 
-def load(page, url, **options):
+def load(page, url, second=True, timeout=60000, **options):
+    if second:
+        page.add_init_script(SECOND_LAUNCH)
     page.goto(url + '?' + urlencode(dict(quality=0, seed=7, **options)), wait_until='commit')
-    state(page, 'ready', 60000)
+    wait(page, '() => ["menu", "playing"].includes(window.__game?.state)', timeout=timeout)
 
 
 def start(page):
-    page.get_by_role('button', name='Play', exact=True).click()
+    if page.evaluate('() => __game.state') == 'menu':
+        # The menu guard runs on game time, which advances slowly on software GL.
+        page.wait_for_timeout(2500)
+        page.keyboard.press('Enter')
     state(page, 'playing')
 
 
@@ -50,6 +55,18 @@ def boot(page, url, _extra_context):
     page.on('request', lambda request: requests.append(Path(urlsplit(request.url).path).name))
     load(page, url)
     assert not {'control.js', 'speed.js'}.intersection(requests), 'normal visit requested a lab file'
+
+
+def ftue(page, url, _extra_context):
+    """A fresh first launch opens the prologue; holding Enter one second skips it to the menu."""
+    # The lowest tier keeps a software card quick; ?quality alone still writes the save (it does not change the run).
+    page.goto(url + '?quality=0', wait_until='commit')
+    state(page, 'prologue', 90000)
+    page.keyboard.down('Enter')
+    wait(page, '() => __game.state !== "prologue"', timeout=30000)   # the hold runs on game time; a software card is slow
+    page.keyboard.up('Enter')
+    state(page, 'menu', 90000)
+    assert page.evaluate("() => JSON.parse(localStorage.getItem('ruin-isle.save')).ftue") == 'seen'
 
 
 def keys(page, url, _extra_context):
@@ -123,7 +140,8 @@ def sound(page, url, extra_context):
         tab = extra_context(has_touch=True).new_page()
         watch(tab)
         waiting(tab)
-        tab.get_by_role('button', name='Play', exact=True).tap()
+        tab.wait_for_timeout(2500)          # the menu's guard runs on game time
+        tab.get_by_role('button', name='Continue', exact=True).tap()
         audible(tab)
         tab.goto('about:blank')
     assert not notices, '\n'.join(notices)
@@ -134,6 +152,7 @@ def pause(page, url, _extra_context):
     start(page)
     page.keyboard.press('Escape')
     state(page, 'paused')
+    page.wait_for_timeout(2500)
     page.get_by_role('button', name='Resume', exact=True).click()
     state(page, 'playing')
 
@@ -159,10 +178,20 @@ def chest(page, url, _extra_context):
     start(page)
     player = Player(page)
     assert player.game()['step'] == 'puzzle'
-    for name, x, turns in [('A', 8, 1), ('B', 0, 2)]:
+    for name, x, target in [('A', 8, 7), ('B', 0, 3)]:
         walk(player, x, 14)
         walk(player, x, 12.7, .45)
+        # Returning players get a seeded puzzle rather than the first-visit layout.
+        turns = (target - player.game()['mirrors'][name]) % 8
         for _ in range(turns):
+            # A strike moves the hero. Face the mirror again before the next one.
+            game = player.game()
+            hero = game['hero']
+            player.go(game, x - hero['x'], 11.5 - hero['z'])
+            try:
+                wait(page, 'n => __game.tick >= n', game['tick'] + 4)
+            finally:
+                player.halt()
             before = player.game()['mirrors'][name]
             player.press('strike')
             wait(page, '([key, before]) => __game.mirrors[key] !== before', [name, before])
@@ -193,8 +222,10 @@ def speed(page, url, _extra_context):
     # An invalid result proves only the error screen: the measurement must really run here.
     assert result['valid'], result
     assert result['parts'] and result['verdict'] and math.isfinite(result['fps']), result
-    # Exercise the sound handler even though the report covers the pause menu.
-    page.locator('#sound').evaluate('button => button.click()')
+    # Exercise the settings handler even though the report covers the game screens.
+    page.locator('#settings input[name=music]').evaluate("""input => {
+      input.value = '0'; input.dispatchEvent(new Event('input', {bubbles: true}));
+    }""")
     assert page.evaluate('() => localStorage.length === 0 && sessionStorage.length === 0'), 'speed page wrote storage'
 
 
@@ -254,7 +285,9 @@ def run_lab(out):
         out.mkdir(parents=True, exist_ok=True)
         # The background process's own log says what the browser did.
         serve = ROOT / '.local' / 'play' / 'serve.log'
-        tail = serve.read_text(encoding='utf-8', errors='replace')[-4000:] if serve.exists() else ''
+        tail = ''
+        with suppress(OSError):
+            tail = serve.read_text(encoding='utf-8', errors='replace')[-4000:]
         (out / 'chromium-lab.log').write_text(f'{error}\n--- serve.log\n{tail}\n', encoding='utf-8')
         print(f'chromium-lab: {error}', file=sys.stderr, flush=True)
         return 1
@@ -336,7 +369,7 @@ def main():
                 code = max(code, first)
                 if first:
                     continue
-                cases = [boot, keys, sound, pause, speed]
+                cases = [boot, ftue, keys, sound, pause, speed]
                 if kind == 'chromium':
                     cases.append(chest)
                 for case in cases:

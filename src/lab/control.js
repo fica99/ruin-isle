@@ -79,7 +79,7 @@ export function createLab(game) {
     }, focus: game.focus, device: game.input.device, clock: game.now()
   });
   function reason() {
-    if (game.state !== 'playing') return game.state;
+    if (game.state !== 'playing' && game.state !== 'prologue') return game.state;
     if (game.run.status !== 'play') return game.run.status;
     return null;
   }
@@ -111,7 +111,7 @@ export function createLab(game) {
     try {
       for (; frames < ticks; frames++) {
         if (until && done(snapshot())) { stop = until; break; }
-        if (game.run !== run || !['playing', 'choosing'].includes(game.state) || !['play', 'choosing'].includes(run.status)) {
+        if (game.run !== run || !['playing', 'prologue', 'choosing'].includes(game.state) || !['play', 'choosing'].includes(run.status)) {
           stop = reason() ?? 'run changed';
           break;
         }
@@ -119,7 +119,7 @@ export function createLab(game) {
           driving = null;
           if (game.canPick()) game.pick(BOTS[name](run, memory).choose);
         }
-        if (game.state === 'playing') driving = () => BOTS[name](run, memory);
+        if (game.state === 'playing' || game.state === 'prologue') driving = () => BOTS[name](run, memory);
         game.advance(FRAME, false);
         if (frames % 60 === 59) await new Promise(resolve => setTimeout(resolve, 0));
       }
@@ -145,7 +145,7 @@ export function createLab(game) {
     eventId: () => eventId,
     menuWait() {
       // main.js ignores menu input for 350 ms after a screen opens (onMenu, pick); one press must not be lost to it.
-      if (game.state === 'playing') return;
+      if (game.state === 'playing' || game.state === 'prologue') return;
       for (let i = 0; i < 60 && game.now() - game.opened <= MENU_GUARD; i++) advance(1);
     },
     live(on) {

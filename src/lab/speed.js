@@ -6,16 +6,24 @@ const LIMITS = [
   { verdict: 'Almost steady', fps: 24, missed: .05, longest: 100, slow: true },
   { verdict: 'Not steady', fps: 0, missed: Infinity, longest: Infinity, slow: true }
 ];
-const ROUTE = { v: 2, parts: [
-  { level: 'meadow', step: 'grass', seed: 7, seconds: 4, bot: 'idle', name: 'Meadow start' },
+// The route is a first launch: the temple, its fall into the water, the shore, then the meadow.
+// A part with `until` ends at a game state or story step. `after: 'water'` goes on from the
+// part before and measures from the end of the dark water: behind the veil the next place is built, and no picture is
+// shown, so that time is reported apart (the veil's bubbles move on the compositor).
+const ROUTE = { v: 3, parts: [
+  { level: 'temple', step: 'climb', seed: 7, seconds: 150, until: { step: 'fight' }, bot: 'walker', name: 'Temple stairs' },
+  { level: 'temple', step: 'fight', seed: 7, seconds: 30, untilClear: true, bot: 'walker', name: 'Temple court' },
+  { level: 'temple', step: 'terrace', seed: 7, seconds: 100, until: { step: 'shadow' }, bot: 'walker', name: 'Temple terrace' },
+  { level: 'temple', step: 'shadow', seed: 7, seconds: 110, until: { step: 'fall' }, bot: 'careful', name: 'The Shadow' },
+  { level: 'temple', step: 'fall', seed: 7, seconds: 60, until: 'water', carry: true, bot: 'idle', name: 'The fall' },
+  { level: 'meadow', after: 'water', seconds: 60, until: 'menu', bot: 'idle', name: 'The shore' },
+  { level: 'meadow', from: 'shore', seed: 7, seconds: 8, bot: 'walker', name: 'Meadow from the cove' },
   { level: 'meadow', step: 'grass', seed: 7, seconds: 11, bot: 'walker', name: 'Meadow grass' },
   { level: 'meadow', step: 'court', seed: 7, seconds: 30, untilClear: true, bot: 'walker', name: 'Court fight' },
-  { level: 'meadow', step: 'warden', seed: 7, seconds: 16, bot: 'careful', name: 'The Warden' },
-  { level: 'temple', step: 'climb', seed: 7, seconds: 12, bot: 'walker', name: 'Temple stairs' },
-  { level: 'temple', step: 'fight', seed: 7, seconds: 30, untilClear: true, bot: 'walker', name: 'Temple court' },
-  { level: 'temple', step: 'shadow', seed: 7, seconds: 12, bot: 'careful', name: 'The Shadow' }
+  { level: 'meadow', step: 'warden', seed: 7, seconds: 16, bot: 'careful', name: 'The Warden' }
 ] };
 
+// A court part runs until its fight is over (bounded by its seconds), so every enemy of it is measured.
 export function courtDone(part, run) {
   if (!part.untilClear) return false;
   if (run.stepName !== part.step) return true;
@@ -71,6 +79,9 @@ function summarize({ gaps, cpu, drawn, missed, elapsed, longest }) {
     cpuP50: percentile(cpu, .5), cpuP95: percentile(cpu, .95) };
 }
 
+const rating = part => LIMITS.findIndex(limit => part.fps >= limit.fps && part.missedShare <= limit.missed &&
+  part.longest <= limit.longest && (!part.slow || limit.slow));
+
 function collect(total, part) {
   for (const key of ['drawn', 'missed', 'elapsed']) total[key] += part[key];
   total.longest = Math.max(total.longest, part.longest);
@@ -80,9 +91,9 @@ function collect(total, part) {
 
 function samples(part) {
   // Fixed storage keeps the observer out of the allocator while rendering.
-  const size = part.seconds * 1024;
+  const size = Math.min(part.seconds, 60) * 1024;          // a minute at 240 Hz fits; a slow device draws far fewer
   return { part, stamps: new Float64Array(size), cpu: new Float32Array(size),
-    slots: new Float32Array(size), count: 0, firstPictureMs: null, picture: null, screenHz: 0, slow: false };
+    slots: new Float32Array(size), count: 0, shown: false, firstPictureMs: null, picture: null, screenHz: 0, slow: false };
 }
 
 function readPart(record) {
@@ -147,7 +158,7 @@ export function createLab(game) {
   const params = new URLSearchParams(location.search);
   const api = window.__speed = { state: 'loading', result: null };
   const canvas = document.getElementById('world');
-  const title = document.getElementById('ready');
+  const title = document.getElementById('menu');       // the main menu, hidden under the panel
   const style = document.createElement('style');
   style.textContent = CSS;
   document.head.append(style);
@@ -186,17 +197,19 @@ export function createLab(game) {
   const copy = get('[data-action="copy"]'), share = get('[data-action="share"]'), save = get('[data-action="save"]');
   const status = get('.away'), selection = get('textarea');
   let route, skipped, totalSeconds, records, position, current, memory, bot, startAt, progressAt, raf;
+  const water = { longest: 0, seconds: 0, last: 0 };
   let cold = null, card = 'hidden', text, drawnAt = -1, cost = 0, slot = 0, soundMs = 0, attempt = 0, soundAtStart;
 
   function ready() {
+    if (api.state !== 'loading') return;           // a later place loading during a run is not a new start
     cold = performance.now();
     card = cardName(canvas);
-    route = ROUTE.parts.filter(part => part.level === game.view.stage.name);
-    skipped = ROUTE.parts.filter(part => !route.includes(part));
-    // ?lab=bench&short is the smoke route: eight seconds at the meadow start.
-    if (params.has('short')) route = [{ ...route[0], seconds: 8 }];
+    route = ROUTE.parts;
+    skipped = [];
+    // ?lab=bench&short is the smoke route: eight seconds on the temple stairs.
+    if (params.has('short')) route = [{ ...route[0], seconds: 8, until: undefined }];
     totalSeconds = route.reduce((sum, part) => sum + part.seconds, 0);
-    get('#speed-duration').textContent = `The game plays itself and measures how smoothly it runs for about ${totalSeconds} seconds.`;
+    get('#speed-duration').textContent = `The game plays itself and measures how smoothly it runs for up to ${totalSeconds} seconds.`;
     title.hidden = true;
     panel.hidden = false;
     api.state = 'ready';
@@ -212,6 +225,7 @@ export function createLab(game) {
     intro.hidden = true;
     status.textContent = '';
     api.result = null;
+    bot = null;
     api.state = 'running';
     // Sound is measured too, but not while its buffers are still being rendered: a player hears none of that time either.
     const since = performance.now();
@@ -227,6 +241,7 @@ export function createLab(game) {
     delete document.body.dataset.speed;
     if (document.hidden || !document.hasFocus()) return finish('The page was out of focus.');
     records = route.map(samples);
+    Object.assign(water, { longest: 0, seconds: 0, last: 0 });
     position = 0;
     startAt = progressAt = performance.now();
     startPart(startAt);
@@ -235,12 +250,14 @@ export function createLab(game) {
 
   function restartPart() {
     memory = newMemory(current.part.seed);
-    game.start(current.part);
+    if (!current.part.after && !current.part.carry) game.start(current.part);
   }
 
   function startPart(now) {
     current = records[position];
     current.start = now;
+    // The water begins on the frame that ended the part before: count from there.
+    if (current.part.after) water.last = now;
     game.pace.place();
     current.startSlot = game.pace.every * 1000 / game.pace.rate;
     bot = BOTS[current.part.bot];
@@ -251,7 +268,26 @@ export function createLab(game) {
     // Offers and the end screen are handled by the route itself.
     const offer = game.state === 'choosing' && game.run.status === 'choosing';
     const won = game.state === 'result' && game.run.status === 'won';
-    if (game.state !== 'playing' && !offer && !won) return finish('The game was paused during the test.');
+    // While a part plays by itself, the game crosses its own screens: the water, the shore, the menu.
+    const crossing = current.part.until && ['prologue', 'water', 'shore', 'menu'].includes(game.state);
+    if (current.part.after && !current.shown) {
+      // Behind the veil: keep the pauses apart, up to and including the first picture after it.
+      water.longest = Math.max(water.longest, now - water.last);
+      water.seconds += (now - water.last) / 1000;
+      water.last = now;
+      current.start = now;
+      if (water.seconds > 60) return finish('The next place did not load within a minute.');
+      if (current.part.after !== game.state) current.shown = true;
+      raf = requestAnimationFrame(frame);
+      return;
+    }
+    if (game.state === 'loading' && current.count === 0) {
+      // A part in another place loads it first (Again after the water): its clock starts with the first picture.
+      current.start = now;
+      raf = requestAnimationFrame(frame);
+      return;
+    }
+    if (game.state !== 'playing' && game.state !== 'prologue' && !offer && !won && !crossing) return finish('The game was paused during the test.');
     if (current.count === current.stamps.length) return finish('The frame sample buffer filled up.');
     const i = current.count++;
     // Main registers its next callback first, so both observers share this stamp.
@@ -261,7 +297,11 @@ export function createLab(game) {
     current.slots[i] = sampled ? slot : 0;
     if (sampled && slot && current.firstPictureMs === null) current.firstPictureMs = round(Math.max(0, now - current.start));
     current.slow ||= game.pace.slow;
-    if (now >= current.start + current.part.seconds * 1000 || courtDone(current.part, game.run)) {
+    const until = current.part.until;
+    const reached = typeof until === 'string' ? until === game.state : !!until && until.step === game.run?.stepName;
+    const late = now >= current.start + current.part.seconds * 1000;
+    if (late && until && !reached) return finish(`${current.part.name} did not reach its end in time.`);
+    if (late || reached || courtDone(current.part, game.run)) {
       current.end = now;
       // `pixels` is the drawn picture's side against the canvas's CSS size.
       const { level, pixels } = game.view.frame;
@@ -292,20 +332,21 @@ export function createLab(game) {
       const data = readPart(record);
       collect(steady, data.steady);
       collect(change, data.change);
-      return { ...record.part, ...summarize(data.steady), afterChange: summarize(data.change),
+      const part = { ...record.part, ...summarize(data.steady), afterChange: summarize(data.change),
         elapsedSeconds: round((record.end - record.start) / 1000),
         picture: record.picture, screenHz: record.screenHz, slow: record.slow, firstPictureMs: record.firstPictureMs };
+      return { ...part, verdict: LIMITS[rating(part)].verdict };
     });
-    const worst = [...parts].sort((a, b) => b.missedShare - a.missedShare || b.longest - a.longest || b.p95 - a.p95)[0];
+    const worst = [...parts].sort((a, b) => rating(b) - rating(a) || b.missedShare - a.missedShare || b.longest - a.longest || b.p95 - a.p95)[0];
     const stats = summarize(steady), slow = parts.some(part => part.slow);
-    const { verdict } = LIMITS.find(limit => stats.fps >= limit.fps && stats.missedShare <= limit.missed &&
-      stats.longest <= limit.longest && (!slow || limit.slow));
+    const { verdict } = worst;
     return { verdict, ...stats, afterChange: summarize(change), picture: worst.picture, screenHz: worst.screenHz,
       worst: worst.name, slow, parts };
   }
 
   function finish(error) {
     cancelAnimationFrame(raf);
+    bot = null;
     preparing.hidden = true;
     const wasRunning = api.state === 'running';
     if (!error && records.some(record => record.firstPictureMs === null)) error = 'No usable pictures were measured.';
@@ -318,6 +359,7 @@ export function createLab(game) {
       card, browser, screen: { width: screen.width, height: screen.height }, viewport: { width: innerWidth, height: innerHeight },
       ratio: devicePixelRatio, automated: !!navigator.webdriver || !!device, emulated: !!device?.emulated,
       gameVersion: document.querySelector('meta[name="game-version"]')?.content ?? null, routeVersion: ROUTE.v,
+      water: { seconds: round(water.seconds), longest: round(water.longest) },
       skipped: (skipped ?? []).map(part => part.name) };
     api.result = result;
     api.state = 'done';
@@ -339,13 +381,14 @@ export function createLab(game) {
       return cell;
     }));
     metrics.hidden = !!error;
-    summary.textContent = error ? `${error} Use Again to retry.` : `Worst place · ${result.worst}. After a change of place · ${pct(result.afterChange.missedShare)} missed, ${ms(result.afterChange.longest)} longest pause.`;
+    summary.textContent = error ? `${error} Use Again to retry.` : `Worst place · ${result.worst}. After a change of place · ${pct(result.afterChange.missedShare)} missed, ${ms(result.afterChange.longest)} longest pause. Behind the dark water · ${round(result.water.seconds)} s, ${ms(result.water.longest)} longest pause. ${result.parts.map(part => `${part.name} · ${part.verdict}`).join('. ')}.`;
     timingLine.hidden = !!error;
     timingLine.textContent = error ? '' : `${result.missed} missed slots · Picture gaps p50 ${ms(result.p50)}, p95 ${ms(result.p95)}, p99 ${ms(result.p99)}`;
     details.textContent = [card, browser, `${screen.width} × ${screen.height} screen @${devicePixelRatio}`,
       `${innerWidth} × ${innerHeight} viewport`, result.screenHz && `${result.screenHz} Hz`,
       result.emulated && 'Emulated size, not a phone', result.automated && 'Automated', webkit && 'Playwright WebKit is not Safari',
       result.gameVersion && `Game ${result.gameVersion}`, `Route v${ROUTE.v}`,
+      `sound ${result.sound}`,
       result.skipped.length && `Skipped (stage unavailable) · ${result.skipped.join(', ')}`].filter(Boolean).join(' · ');
     text = [heading.textContent, ...values.map(([value, label]) => `${label}: ${value}`), summary.textContent, timingLine.textContent, details.textContent].join('\n');
     copy.hidden = !!error;
@@ -391,5 +434,5 @@ export function createLab(game) {
   portrait.addEventListener('change', () => interrupt('The screen turned.'));
 
   return { speed: true, get measuring() { return api.state === 'running'; }, ready, failed: finish, picture,
-    order: run => bot?.(run, memory), stepped() {}, chose() {} };
+    order: run => api.state === 'running' ? bot?.(run, memory) : undefined, stepped() {}, chose() {} };
 }
