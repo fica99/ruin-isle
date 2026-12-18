@@ -21,11 +21,11 @@ export function createPace({ sharp = false } = {}) {
   const steps = new Float64Array(32), distances = new Float32Array(240);
   const failures = new Uint8Array(101), blockedUntil = new Float64Array(101);
   let scale = 100, period = 1000 / 60, every = 1, slow = false;
-  let previous = null, lastDraw = null, debt = 0, slots = 0, beat = 0, early = 0;
+  let previous = null, lastDraw = null, debt = 0, slots = 0, beat = 0, spare = 0, early = 0;
   let clock = 0, calmSince = 0, raisedAt = -Infinity;
   let stepCount = 0, nextStep = 0, probe = 0, nextProbe = 0, probeWait = 10000;
   let windowDrawn = 0, windowLag = 0, calmLag = 0, smallWindows = 0, floorWindows = 0;
-  let lag = 0, drawn = 0, sampleCount = 0, missed = 0, longest = 0;
+  let lag = 0, waited = 0, drawn = 0, sampleCount = 0, missed = 0, longest = 0;
 
   function clearWindows() {
     windowDrawn = windowLag = calmLag = smallWindows = floorWindows = 0;
@@ -47,7 +47,7 @@ export function createPace({ sharp = false } = {}) {
 
   function restart() {
     previous = null;
-    debt = beat = lag = stepCount = nextStep = probe = 0;
+    debt = beat = spare = lag = waited = stepCount = nextStep = probe = 0;
     cadence();
   }
 
@@ -86,7 +86,7 @@ export function createPace({ sharp = false } = {}) {
 
   function setPeriod(step) {
     period = refreshPeriod(step);
-    debt = beat = stepCount = 0;                           // what the wrong rhythm owed is forgiven
+    debt = beat = spare = stepCount = 0;                         // what the wrong rhythm owed is forgiven
     slow = false;                                          // a new screen rate is a new start, also for the slow mode
     cadence();
   }
@@ -181,8 +181,9 @@ export function createPace({ sharp = false } = {}) {
   function refreshes(step) {
     const late = (beat += step) - period;
     if (late > period * 8) { beat = 0; return Math.round(step / period); }
-    // An early callback, after one that came late, stands for no refresh of its own.
-    const n = late > period / 2 + 1 ? 1 + Math.round(late / period) : late < -period / 2 - 1 ? 0 : 1;
+    // An early callback stands for no refresh of its own only to pay back one that a late callback counted too many.
+    const n = late > period / 2 + 1 ? 1 + Math.round(late / period) : late < -period / 2 - 1 && spare ? 0 : 1;
+    spare = Math.min(2, n ? spare + n - 1 : spare - 1);
     beat -= n * period;
     beat *= .7;                                            // quick enough that a shift of the stamps settles in a few refreshes
     return n;
@@ -227,15 +228,18 @@ export function createPace({ sharp = false } = {}) {
     drawn++;
     const fresh = lastDraw === null;
     if (!fresh) {
-      distances[sampleCount++ % distances.length] = now - lastDraw;
+      const gap = now - lastDraw;
+      distances[sampleCount++ % distances.length] = gap;
       // Refreshes this picture came late, by the screen's phase. An early callback since pays one back: browsers
       // that hand out callbacks late and then catch up lose no picture. One late refresh stays pending, more are lost.
-      // The pending one fades, so that a lone late picture now and then never counts.
+      // One late refresh stays open while the time of the stamps can still pay it back (a browser that catches up
+      // loses nothing); it is lost when a second one comes or after 30 pictures. A long gap is lost whole.
       const late = Math.max(0, slots - every), owed = late - early;
-      lag = late >= 2 ? 0 : Math.max(0, lag * .9 + owed);     // a long gap is lost whole; one late refresh waits for pay
-      const lost = late >= 2 ? late : lag >= 2 ? Math.floor(lag) - 1 : 0;
-      missed += lost;
-      lag -= lost;
+      lag = Math.max(-period, lag + gap - every * period);
+      if (waited && lag <= period / 2) waited = 0;
+      if (late >= 2) { missed += late; lag = waited = 0; }
+      else if (late) { if (waited) { missed++; lag -= period; } waited = 1; }
+      else if (waited && ++waited > 30) { missed++; lag -= period; waited = 0; }
       longest = Math.max(longest, late);
       adjust(owed);
     }

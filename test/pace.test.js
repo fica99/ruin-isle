@@ -56,6 +56,14 @@ test('rounded and jittery stamps give the screen rate and draw cadence', () => {
       assert.equal(pictures, 800);
       assert.equal(steady240.stats.missed, 0);
     }
+    if (rate === 144) {
+      // One stamp in four 2 ms early at 180 Hz, the rest 2 ms late: every second refresh, 900 pictures in 10 s.
+      const steady180 = createPace();
+      let pictures = 0;
+      for (let i = 0; i < 180 * 12; i++) if (steady180.tick(Math.round(i * 1000 / 180 + (i % 4 === 0 ? -2 : 2))).draw && i >= 360) pictures++;
+      assert.equal(steady180.every, 2);
+      assert.equal(pictures, 900);
+    }
     if (every > 1) {
       while (!display.next().draw) {}
       display.miss(every - 1);
@@ -121,6 +129,15 @@ test('one long hitch keeps scale and cadence and drops excess time', () => {
   assert.ok(pace.stats.missed > 100);
   assert.equal(pace.stats.longest, pace.stats.missed);
   assert.ok(pace.stats.p50 > 14 && pace.stats.p99 <= 21);
+
+  // Every tenth callback missing at 60 Hz: each is a refresh without a new picture.
+  const gappy = createPace();
+  let when = 0;
+  for (let i = 0; i < 60 * 3; i++) gappy.tick(when += 1000 / 60);
+  const before = gappy.stats.missed;
+  for (let i = 0; i < 300; i++) if ((i + 1) % 10) gappy.tick(when += 1000 / 60); else when += 1000 / 60;
+  for (let i = 0; i < 40; i++) gappy.tick(when += 1000 / 60);
+  assert.equal(gappy.stats.missed - before, 30);
 
   // WebKit hands out callbacks late and catches up: no picture is lost, so nothing may change.
   const lagging = createPace();
