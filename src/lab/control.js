@@ -126,7 +126,8 @@ export function createLab(game) {
     state(path) {
       const value = at(snapshot(), path);
       // A misspelt path must not look like a real null.
-      if (path && value === undefined) throw new Error(`Unknown state path "${path}". Try hero, hero.x, enemies.0.hp, story, step or state.`);
+      // Only an unknown first name is a typo; an empty slot such as enemies.0 after the last enemy is null.
+      if (path && !Object.hasOwn(snapshot(), path.split('.')[0])) throw new Error(`Unknown state path "${path}". Try hero, hero.x, enemies.0.hp, story, step or state.`);
       return JSON.parse(JSON.stringify(value ?? null));
     },
     events: (n = 50, since = 0) => log.slice(Math.max(0, log.length - Math.max(0, Number(n) || 0), since - eventId + log.length)),

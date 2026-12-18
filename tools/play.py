@@ -189,13 +189,43 @@ def ask(session, cmd, args, timeout=TIMEOUT + 5):
     return json.loads(result)
 
 
-def wait_closed(session):
-    # The process holds serve.lock until its browser is closed; closing can take a while on a busy machine.
+def alive(pid):
+    if WIN:
+        import ctypes
+        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel.OpenProcess.restype = ctypes.c_void_p
+        handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        if not handle:
+            return False
+        try:
+            return kernel.WaitForSingleObject(ctypes.c_void_p(handle), 0) == 0x102  # WAIT_TIMEOUT: still running
+        finally:
+            kernel.CloseHandle(ctypes.c_void_p(handle))
     try:
-        with lock('serve.lock', wait=30):
-            pass
-    except PlayError as error:
-        raise PlayError('The session did not finish closing in 30 s. ' + last_log()) from error
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def wait_closed(session):
+    # Wait for the very process that took the stop: another one may already be starting.
+    until = time.monotonic() + 30
+    while time.monotonic() < until:
+        if not session.get('pid') or not alive(session['pid']):
+            return
+        time.sleep(.1)
+    raise PlayError('The session did not finish closing in 30 s. ' + last_log())
+
+
+def ended():
+    """Why the last session ended, when it was not a plain stop."""
+    lines = LOG.read_text(encoding='utf-8', errors='replace').splitlines() if LOG.exists() else []
+    # A traceback ends with indented lines; its first unindented line from the end says what went wrong.
+    reason = next((line for line in reversed(lines) if line.strip() and not line[0].isspace()), '')
+    return '' if reason in ('', 'Session stopped', 'Session ready') else reason
 
 
 def query(options):
@@ -505,6 +535,8 @@ class Session:
         return summary
 
     def command(self, command, args):
+        if command == 'stop':
+            return {'message': 'Stopped.'}             # no browser call: a hung page must not hold a stop
         self.hands.mode = ''
         since = self.lab('eventId')
         reply = {}
@@ -535,7 +567,8 @@ class Session:
                 raise PlayError('Use a key name such as KeyW, Enter, or ShiftLeft.')
             count = bounded(args.get('times', 1), 1, 100, 'press count')
             if command == 'hold' and key.lower() in MOVE and self.device != 'pc' and self.device != 'webkit':
-                reply['message'] = self.act(self.lab('plan', f"{key} {float(args['seconds']):.9f}"), False)
+                done = self.act(self.lab('plan', f"{key} {float(args['seconds']):.9f}"), False)
+                reply['message'] = f'Held {key}: {done}'
             else:
                 ticks = frames(args['seconds']) if command == 'hold' else 1
                 reply['message'] = self.action_key(key, count, ticks)
@@ -713,14 +746,15 @@ def serve(options):
     owner = False
     try:
         check_folder()
-        with lock('serve.lock'):
+        with lock('serve.lock', wait=10):
             try:
                 with site(ROOT / 'dist-lab') as url, browser_session(url, options) as session, socket.socket() as listener:
                     listener.bind(('127.0.0.1', 0))
                     listener.listen(8)
                     listener.settimeout(1)
                     token = secrets.token_urlsafe(32)
-                    save_session(dict(port=listener.getsockname()[1], token=token))
+                    save_session(dict(port=listener.getsockname()[1], token=token, pid=os.getpid(),
+                                      launch=options['launch']))
                     owner = True
                     print('Session ready', flush=True)
                     idle_until = time.monotonic() + IDLE
@@ -781,6 +815,7 @@ def start(options):
                 raise PlayError(result.stderr or result.stdout or 'Lab build failed.')
         if not (ROOT / 'dist-lab' / 'control.js').is_file():
             raise PlayError('Missing dist-lab/control.js. Run start without --no-build.')
+        options['launch'] = secrets.token_hex(8)       # tells this start's session from any other
         command = [sys.executable, str(Path(__file__).resolve()), '_serve', json.dumps(options)]
         kwargs = dict(cwd=ROOT, stdin=subprocess.DEVNULL)
         with LOG.open('wb') as log:
@@ -797,15 +832,13 @@ def start(options):
         until = time.monotonic() + 100
         while time.monotonic() < until and child.poll() is None:
             current = session_info()
-            if current:
+            if current and current.get('launch') == options['launch']:
                 return ask(current, 'look', {}, timeout=20)
             time.sleep(.15)
         if child.poll() is None:
             child.terminate()
             raise PlayError('The background session did not start in 100 s. ' + last_log())
-        # The process says why it ended in its last line, e.g. a refused --at.
-        lines = LOG.read_text(encoding='utf-8', errors='replace').strip().splitlines() if LOG.exists() else []
-        raise PlayError(lines[-1] if lines else 'The background session ended at once.')
+        raise PlayError(f"{ended() or 'The background session ended at once.'} (log: {LOG})")
 
 
 def parser():
@@ -883,8 +916,9 @@ def main():
             reply = start(options)
         else:
             current = session_info()
-            if current is None:
-                raise PlayError('No session. Run start.')
+            if current is None or 'pid' in current and not alive(current['pid']):
+                reason = ended()
+                raise PlayError('No session. Run start.' + (f' The last one ended: {reason} (log: {LOG})' if reason else ''))
             try:
                 reply = ask(current, command, options)
             except OSError as error:
