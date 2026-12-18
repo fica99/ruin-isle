@@ -169,7 +169,8 @@ def lab():
     finally:
         if started:
             # Stop quietly: a failed stop must not hide the first error.
-            subprocess.run([sys.executable, 'tools/play.py', 'stop'], cwd=ROOT, capture_output=True, timeout=30)
+            with suppress(subprocess.SubprocessError):
+                subprocess.run([sys.executable, 'tools/play.py', 'stop'], cwd=ROOT, capture_output=True, timeout=60)
 
 
 def run_lab(out):
@@ -178,7 +179,10 @@ def run_lab(out):
         return 0
     except Exception as error:  # noqa: BLE001 - any failure of the case is reported, with its log
         out.mkdir(parents=True, exist_ok=True)
-        (out / 'chromium-lab.log').write_text(str(error) + '\n', encoding='utf-8')
+        # The background process's own log says what the browser did.
+        serve = ROOT / '.local' / 'play' / 'serve.log'
+        tail = serve.read_text(encoding='utf-8', errors='replace')[-4000:] if serve.exists() else ''
+        (out / 'chromium-lab.log').write_text(f'{error}\n--- serve.log\n{tail}\n', encoding='utf-8')
         print(f'chromium-lab: {error}', file=sys.stderr, flush=True)
         return 1
 
