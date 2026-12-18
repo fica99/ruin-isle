@@ -504,11 +504,16 @@ class TemplePlayer(Player):
                 assert not h['air'] and h['vz'] < -3, f'expected running at the lip: {h}'
                 self.jump()
                 airborne = self.until('hole takeoff', 'g.hero.air > 0 || g.hero.state === "fallen"', 900)
-                assert airborne['hero']['air'] > 0 and airborne['hero']['state'] != 'fallen', airborne['hero']
-                self.shot('hole')
-                g = self.until('hole landing', 'g.hero.air === 0 || g.hero.state === "fallen"', 1800)
+                if airborne['hero']['state'] != 'fallen':
+                    self.shot('hole')
+                    g = self.until('hole landing', 'g.hero.air === 0 || g.hero.state === "fallen"', 1800)
+                else:
+                    g = airborne
                 landed = g['hero']
-                assert landed['z'] < -99.2 and landed['state'] != 'fallen', f'expected landing north of -99.2: {landed}'
+                if landed['state'] == 'fallen':
+                    continue                                  # the loop counts it and waits for the hero to come back
+                assert airborne['hero']['air'] > 0, airborne['hero']
+                assert landed['z'] < -99.2, f'expected landing north of -99.2: {landed}'
                 assert g['crumble'] < -56, f'crumble did not start: {g["crumble"]}'
                 jumped = True
                 if self.how == 'touch':

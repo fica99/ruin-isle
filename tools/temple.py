@@ -124,7 +124,7 @@ s.done()
 s = Stone('front')
 y0, door_w, door_h = 33.5, 5, 8
 for side in (-1, 1):
-    x_in, x_out = dx + side * (door_w / 2 + 1.9), dx + side * 17
+    x_in, x_out = dx + side * (door_w / 2 + 1.2), dx + side * 17
     # A stepped plinth the wall stands on, stopped short of the door.
     for k in range(3):
         a, b = sorted((x_in + side * k * .35, x_out + side * .4))
@@ -187,6 +187,7 @@ for edge_z, facing in ((-97, -1), (-99.2, 1)):
     s.done()
 
 # ---------------------------------------------------------------- the island below, seen from the terrace (src/view/stages/temple/layout.js HILLS)
+FIRE_SHIFT = [8, -10, 12, 6]           # layout.js ISLAND: each fire a little off its hill's top
 HILLS = [(150, -112, 21, 46), (210, -152, 27, 50), (268, -82, 36, 38), (190, -50, 17, 56), (215, -100, 11, 110)]
 
 
@@ -198,6 +199,7 @@ def island_height(x, z):
     return h
 
 
+FIRES = [(HILLS[i][0] + FIRE_SHIFT[i], HILLS[i][1]) for i in range(4)]
 import bmesh  # noqa: E402
 from mathutils import noise as nz  # noqa: E402
 s = Stone('island')
@@ -209,6 +211,10 @@ for j in range(int((Z1 - Z0) / STEP) + 1):
     for i in range(int((X1 - X0) / STEP) + 1):
         x, z = X0 + i * STEP, Z0 + j * STEP
         y = island_height(x, z) + nz.noise((x * .05, z * .05, 1.7)) * 3 + nz.noise((x * .13, z * .13, 4.2)) * 1.6 * max(0, island_height(x, z)) / 20 - 6
+        # Flat and true where the beacons stand, so their bowls sit on the land the stage expects.
+        for (fx, fz) in FIRES:
+            calm = math.exp(-((x - fx) ** 2 + (z - fz) ** 2) / 90)
+            y += (island_height(fx, fz) - 6 - y) * calm
         row.append(grid.verts.new((x, -z, y)))
     rows.append(row)
 for a, b in zip(rows, rows[1:]):

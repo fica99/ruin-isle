@@ -106,7 +106,7 @@ export async function build(kit, { temple: file }, breathe) {
       // On the water just off the shore, between the fire and the terrace where the eye is.
       const d = Math.hypot(25 - x, -135 - z);
       let k = 0;
-      while (k < d && islandHeight(x + (25 - x) / d * k, z + (-135 - z) / d * k) > -3.5) k += 4;
+      while (k < d && islandHeight(x + (25 - x) / d * k, z + (-135 - z) / d * k) > -1.5) k += 2;
       return { x: x + (25 - x) / d * (k + 6), y: SEA + .15, z: z + (-135 - z) / d * (k + 6), size: 7, kind: 1 };
     }),
     ...ISLAND.map(([x, z, y]) => ({ x, y: SEA + y + 5, z, size: 16, kind: 2, life: 0 })),
@@ -148,7 +148,7 @@ export async function build(kit, { temple: file }, breathe) {
 
   const sea = new THREE.Mesh(new THREE.PlaneGeometry(16000, 16000), toon({ key: 'temple-sea', color: 0x0b1c28,
     // The sea far below takes the sky: a faint shine that the dark land stands against.
-    after: 'outgoingLight = outgoingLight * .6 + skyColor(normalize(reflect(-v, vec3(0., 1., 0.)) + vec3(0., .02, 0.))) * (.8 + 1.2 * pow(1. - max(v.y, 0.), 3.)) + uStormColor * uStorm * .15;\n// Far out it is the sky at the horizon, so the sea has no edge.\nvec3 way = vAt - cameraPosition; outgoingLight = mix(outgoingLight, skyColor(normalize(vec3(way.x, 0., way.z))), smoothstep(600., 2500., length(way.xz)));' }));
+    after: 'outgoingLight = outgoingLight * .6 + skyColor(normalize(reflect(-v, vec3(0., 1., 0.)) + vec3(0., .02, 0.))) * (.8 + 1.2 * pow(1. - max(v.y, 0.), 3.)) + uStormColor * uStorm * .15;\n// Far out it is the sky at the horizon, so the sea has no edge.\nvec3 way = vAt - cameraPosition; outgoingLight = mix(outgoingLight, skyColor(normalize(vec3(way.x, 0., way.z))), smoothstep(300., 1200., length(way.xz)));' }));
   sea.rotation.x = -Math.PI / 2;
   sea.position.y = SEA;
   group.add(sea);
@@ -179,7 +179,7 @@ export async function build(kit, { temple: file }, breathe) {
   const sources = [...placed.braziers.slice(0, -ISLAND.length).map(b => ({ x: b.x, y: b.y + 1.5, z: b.z, power: 1 })), { x: 52, y: 36, z: -151, power: 1.6, door: true }];
   const order = new Int8Array(sources.length);
   let hx = 0, hz = 0;
-  const away = i => (sources[i].x - hx) ** 2 + (sources[i].z - hz) ** 2, nearer = (a, b) => away(a) - away(b);
+  const away = i => (sources[i].x - hx) ** 2 + (sources[i].z - hz) ** 2;
   const views = [
     picture('climb', 5, [0, 4, 12], [0, 20, -60], 48),
     picture('terrace', 5, [4, 36, -132], [30, 33, -138], 48),
@@ -250,8 +250,12 @@ export async function build(kit, { temple: file }, breathe) {
       // The nearest fires to the hero light the stone; the door always glows on its court.
       hx = run.hero.x;
       hz = run.hero.z;
-      for (let i = 0; i < sources.length; i++) order[i] = i;
-      order.sort(nearer);
+      // Insertion sort by hand: a comparator sort makes garbage every frame.
+      for (let i = 0; i < sources.length; i++) {
+        let j = i;
+        for (; j > 0 && away(order[j - 1]) > away(i); j--) order[j] = order[j - 1];
+        order[j] = i;
+      }
       for (let i = 0; i < LAMPS; i++) {
         const s = sources[order[i]], flicker = .85 + .15 * Math.sin(frame.time * (7 + i) + i * 1.7) * Math.sin(frame.time * 3.1 + i);
         lamps.uLamps.value[i].set(s.x, s.y, s.z, s.power * flicker * (s.door ? lights[3] : 1));

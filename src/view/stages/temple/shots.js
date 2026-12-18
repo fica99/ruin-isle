@@ -68,7 +68,8 @@ export function makeShots() {
     } else if (step === 'fall') {
       // Thrown over the edge: first close over the rim, the hero large against the sea far below; then from out over
       // the water the eye sees him fall, and the temple's lights die above him.
-      const from = story.from ?? hero, wide = smoothstep(150, 230, t), near = smoothstep(300, 430, t);
+      // A cut, not a move, between the two: a camera sliding past under him would lose him.
+      const from = story.from ?? hero, wide = t > 170 ? 1 : 0, near = smoothstep(300, 430, t);
       want = 1;
       const high = (from.y ?? 33.5) + 4;
       at.set(from.x - 2 + (84 - near * 6 - from.x + 2) * wide, high + (7 - near * 9 - high) * wide, from.z - 3 + (-100 + near * 6 - from.z + 3) * wide);
