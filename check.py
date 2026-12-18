@@ -641,6 +641,11 @@ def check_pause(browser, url, out):
     player.play(until='puzzle', limit=90)
     saved = page.evaluate("() => JSON.parse(localStorage.getItem('ruin-isle.save')).checkpoint")
     assert saved['step'] == 'puzzle', saved
+    # A run saves every checkpoint, not only its first one.
+    player.play(until='court', limit=120)
+    page.wait_for_timeout(300)
+    saved = page.evaluate("() => JSON.parse(localStorage.getItem('ruin-isle.save')).checkpoint")
+    assert saved['step'] == 'court', f'the second checkpoint was not saved: {saved}'
     page.keyboard.press('Escape')
     wait_state(page, 'paused', timeout=3000)
     page.wait_for_timeout(500)

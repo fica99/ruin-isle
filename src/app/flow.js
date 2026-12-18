@@ -4,7 +4,7 @@ const buttons = ['menu', 'confirm', 'credits', 'choosing', 'paused', 'settings',
 const emptyWater = () => ({ ready: false, long: false, failed: false });
 
 export function createFlow({ seen, checkpoint, resume = null, at = null }) {
-  const level = at?.level ?? (resume === 'meadow' && checkpoint ? 'meadow' : resume === 'temple' || !seen ? 'temple' : 'meadow');
+  const level = at?.level ?? (resume === 'shore' || resume === 'meadow' && checkpoint ? 'meadow' : resume === 'temple' || !seen ? 'temple' : 'meadow');
   return {
     state: 'loading', back: null, stack: [], fresh: false, level, seen: !!seen, checkpoint: !!checkpoint,
     after: 'shore', water: emptyWater(), stage: level, resume, at
@@ -42,6 +42,10 @@ function loaded(flow) {
   if (stage === 'temple') return enter(flow, 'prologue', [
     { type: 'start', level: 'temple' }, { type: 'resume', level: 'temple' }
   ], fields);
+  // A reload behind the water or during the shore scene goes on to the shore, as the water would have.
+  if (resume === 'shore') return enter(flow, 'shore', [
+    { type: 'start', level: 'meadow', from: 'shore' }, { type: 'scene', name: 'shore' }
+  ], { ...fields, resume: 'shore', fresh: true });
   if (resume === 'meadow' && checkpoint) return enter(flow, 'playing', [
     { type: 'start', level: 'meadow', checkpoint: true }, { type: 'resume', level: 'meadow' }
   ], fields);
@@ -50,7 +54,7 @@ function loaded(flow) {
 
 function crossWater(flow, after) {
   return enter(flow, 'water', [
-    { type: 'save', seen: true }, { type: 'resume', level: null }, { type: 'veil', on: true }, { type: 'load', stage: 'meadow' }
+    { type: 'save', seen: true }, { type: 'resume', level: after === 'shore' ? 'shore' : null }, { type: 'veil', on: true }, { type: 'load', stage: 'meadow' }
   ], { seen: true, after, stage: 'meadow', level: 'meadow', water: emptyWater() });
 }
 
@@ -124,7 +128,7 @@ export function next(flow, event) {
       ], { checkpoint: false });
       break;
     case 'shore-done':
-      if (state === 'shore') return enter(flow, 'menu');
+      if (state === 'shore') return enter(flow, 'menu', [{ type: 'resume', level: null }]);
       break;
     case 'menu':
       if (state === 'menu') return menuChoice(flow, event.choice);
@@ -199,6 +203,7 @@ export function next(flow, event) {
       // Settings opened from a pause still stand on a run: what lies at the bottom of the stack decides.
       const under = flow.stack[0] ?? state;
       const level = under === 'loading' ? (flow.stage === 'temple' ? 'temple' : flow.resume)
+        : under === 'water' ? (flow.after === 'shore' ? 'shore' : null) : under === 'shore' ? 'shore'
         : ['playing', 'prologue', 'choosing'].includes(under) ? flow.level : null;
       return enter(flow, 'loading', [{ type: 'resume', level }, { type: 'reload' }]);
     }

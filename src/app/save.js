@@ -48,16 +48,34 @@ export function writeSave(storage, { seen, checkpoint } = {}, known = 0) {
   } catch { return false; }
 }
 
+/**
+ * One write of the save from a run, and what it means for that run. `outdated`: another tab saved a newer revision
+ * while this run played; such a run's checkpoints (and its clearing of one) are dropped and nothing is written for
+ * them, so no counter rises. Returns { written, latest (the save to adopt, or null), outdated }.
+ */
+export function storeSave(storage, effect, known, outdated = false) {
+  if (outdated) {
+    const { checkpoint, ...rest } = effect;
+    effect = rest;
+  }
+  if (effect.seen === undefined && effect.checkpoint === undefined) return { written: false, latest: null, outdated };
+  const written = writeSave(storage, effect, known.n), latest = readSave(storage);
+  // Our own write raised the counter: adopt it without suspicion. A refusal means another tab saved meanwhile.
+  if (written) return { written, latest, outdated };
+  if (latest.n > known.n) return { written, latest, outdated: outdated || effect.checkpoint !== undefined };
+  return { written, latest: null, outdated };
+}
+
 export function readResume(storage) {
   try {
     const level = storage.getItem(RESUME_KEY);
-    return level === 'temple' || level === 'meadow' ? level : null;
+    return level === 'temple' || level === 'meadow' || level === 'shore' ? level : null;
   } catch { return null; }
 }
 
 export function writeResume(storage, level) {
   try {
-    if (level === 'temple' || level === 'meadow') storage.setItem(RESUME_KEY, level);
+    if (level === 'temple' || level === 'meadow' || level === 'shore') storage.setItem(RESUME_KEY, level);
     else storage.removeItem(RESUME_KEY);
     return true;
   } catch { return false; }

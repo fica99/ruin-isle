@@ -180,7 +180,7 @@ export function createInput({ surface, stick, strikeButton, dashButton, jumpButt
     if (!now) { endHold('pad'); checkHold(); return; }
     // A pad that appears counts the press that revealed it; a switch between pads only takes the new one's state.
     let settle = false;
-    if (now.index !== padIndex) { endHold('pad'); padWas = padIndex === null ? {} : null; padIndex = now.index; padAxes = []; settle = true; }
+    if (now.index !== padIndex) { endHold('pad'); padWas = padIndex === null ? {} : null; settle = padIndex !== null; padIndex = now.index; padAxes = []; }
     const axis = (a, b) => {
       const x = now.axes[a] || 0, y = now.axes[b] || 0, l = Math.hypot(x, y), gain = l > .18 ? Math.min(1, (l - .18) / .78) / l : 0;
       return [x * gain, y * gain];

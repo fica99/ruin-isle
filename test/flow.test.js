@@ -38,7 +38,7 @@ test('first launch goes from the prologue through the water and the shore to the
   assert.equal(screenOf(game.flow), null);
   assert.deepEqual(game.send('checkpoint', { value: saved }), []);
   assert.deepEqual(game.send('won', { level: 'temple' }), [
-    { type: 'save', seen: true }, { type: 'resume', level: null }, { type: 'veil', on: true }, { type: 'load', stage: 'meadow' }
+    { type: 'save', seen: true }, { type: 'resume', level: 'shore' }, { type: 'veil', on: true }, { type: 'load', stage: 'meadow' }
   ]);
   assert.equal(game.flow.state, 'water');
   assert.equal(game.flow.seen, true);
@@ -50,7 +50,7 @@ test('first launch goes from the prologue through the water and the shore to the
     { type: 'veil', on: false }, { type: 'start', level: 'meadow', from: 'shore' }, { type: 'scene', name: 'shore' }
   ]);
   assert.equal(game.flow.state, 'shore');
-  assert.deepEqual(game.send('shore-done'), [{ type: 'focus', state: 'menu' }]);
+  assert.deepEqual(game.send('shore-done'), [{ type: 'resume', level: null }, { type: 'focus', state: 'menu' }]);
   assert.equal(game.flow.state, 'menu');
   assert.deepEqual(game.send('menu', { choice: 'continue' }), [
     { type: 'start', level: 'meadow', from: 'shore', keep: true }, { type: 'resume', level: 'meadow' }
@@ -221,4 +221,12 @@ test('a lost graphics context reloads into the checkpoint', () => {
   assert.deepEqual(at.send('boot'), [{ type: 'load', stage: 'temple' }]);
   assert.deepEqual(at.send('loaded'), [{ type: 'start', level: 'temple', step: 'climb' }]);
   assert.equal(at.flow.state, 'prologue');
+  // Behind the water on the way to the shore, a reload goes on to the shore.
+  const fall = boot();
+  fall.send('won', { level: 'temple' });
+  assert.deepEqual(fall.send('lost'), [{ type: 'resume', level: 'shore' }, { type: 'reload' }]);
+  const shore = drive(make({ seen: true, resume: 'shore' }));
+  assert.deepEqual(shore.send('boot'), [{ type: 'load', stage: 'meadow' }]);
+  assert.deepEqual(shore.send('loaded'), [{ type: 'start', level: 'meadow', from: 'shore' }, { type: 'scene', name: 'shore' }]);
+  assert.equal(shore.flow.state, 'shore');
 });

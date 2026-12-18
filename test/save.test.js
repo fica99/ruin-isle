@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { SAVE_KEY, RESUME_KEY, readSave, writeSave, readResume, writeResume, COUNT_KEY } from '../src/app/save.js';
+import { SAVE_KEY, RESUME_KEY, readSave, writeSave, storeSave, readResume, writeResume, COUNT_KEY } from '../src/app/save.js';
 import { SETTINGS_KEY, DEFAULTS, readSettings, writeSettings, clean } from '../src/app/settings.js';
 import { checkpoint, createRun } from '../src/sim.js';
 
@@ -44,7 +44,28 @@ test('the save round-trips and broken values count as none', () => {
   assert.equal(storage.getItem('ruin-isle.visited'), 'yes');
   assert.deepEqual(readSave(storage), { seen: true, checkpoint: saved, n: 1 });
 
-  for (const level of ['meadow', 'temple', null]) {
+  // A run saves every checkpoint: its own writes never make it outdated.
+  const later = checkpoint(createRun({ level: 'meadow', step: 'warden' }));
+  let known = readSave(storage), step = storeSave(storage, { checkpoint: saved }, known);
+  assert.equal(step.written, true);
+  assert.equal(step.outdated, false);
+  step = storeSave(storage, { checkpoint: later }, (known = step.latest));
+  assert.equal(step.written, true);
+  assert.equal(step.outdated, false);
+  assert.deepEqual(readSave(storage).checkpoint, later);
+  // Another tab saved meanwhile: the refused write makes this run outdated, and from then on its checkpoints, also
+  // the clearing one of a win, write nothing and raise no counter.
+  writeSave(storage, { checkpoint: saved }, step.latest.n);
+  step = storeSave(storage, { checkpoint: later }, step.latest);
+  assert.equal(step.written, false);
+  assert.equal(step.outdated, true);
+  const count = storage.getItem(COUNT_KEY);
+  step = storeSave(storage, { checkpoint: null }, step.latest, true);
+  assert.equal(step.written, false);
+  assert.equal(storage.getItem(COUNT_KEY), count);
+  assert.deepEqual(readSave(storage).checkpoint, saved);
+
+  for (const level of ['meadow', 'temple', 'shore', null]) {
     writeResume(storage, level);
     assert.equal(readResume(storage), level);
   }

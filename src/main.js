@@ -8,9 +8,9 @@ import { createPace } from './view/pace.js';
 import { DT, choose, createRun, checkpoint, dropPresses, step } from './sim.js';
 import { CARDS } from './cards.js';
 import { LEVELS } from './levels/index.js';
-import { FLOOR, PLACES, height } from './levels/meadow/land.js';
+import { FLOOR, PLACES, height, land } from './levels/meadow/land.js';
 import { createFlow, next, playable } from './app/flow.js';
-import { SAVE_KEY, readSave, writeSave, readResume, writeResume } from './app/save.js';
+import { SAVE_KEY, readSave, storeSave, readResume, writeResume } from './app/save.js';
 import { DEFAULTS, clean, readSettings, writeSettings } from './app/settings.js';
 import { createScreens } from './app/screens.js';
 
@@ -140,7 +140,7 @@ function send(event) {
       case 'load': loadStage(effect.stage); break;
       case 'start': startRun(effect); break;
       case 'save':
-        storeSave(effect);
+        storeSaveEffect(effect);
         break;
       case 'resume': if (!testing) writeResume(session, effect.level); break;
       case 'scene': startShore(); break;
@@ -157,23 +157,29 @@ function send(event) {
   syncSoundScene(flow.state !== before && (event.type === 'skip' || event.type === 'shore-done' || result.effects.some(e => e.type === 'start')));
 }
 function adoptSave(value) {
-  if (['playing', 'choosing', 'paused', 'settings'].includes(flow.state) && value.n > save.n) outdated = true;
   save = value;
   flow = next(flow, { type: 'save-updated', ...save }).flow;
 }
-function storeSave(effect) {
-  if (outdated && effect.checkpoint) effect = { ...effect, checkpoint: undefined };
-  if (!testing) {
-    const written = writeSave(local, effect, save.n), latest = readSave(local);
-    if (written || latest.n > save.n) { adoptSave(latest); return; }
+const inRun = () => ['playing', 'choosing', 'paused', 'settings'].includes(flow.state) && !!run && run.level === 'meadow';
+function storeSaveEffect(effect) {
+  if (testing) {
+    if (effect.seen !== undefined) save.seen = effect.seen;
+    if (effect.checkpoint !== undefined && !outdated) save.checkpoint = effect.checkpoint;
+    return;
   }
-  if (effect.seen !== undefined) save.seen = effect.seen;
-  if (effect.checkpoint !== undefined) save.checkpoint = effect.checkpoint;
+  const result = storeSave(local, effect, save, outdated);
+  outdated = result.outdated && inRun();
+  if (result.latest) adoptSave(result.latest);
 }
 window.addEventListener('storage', event => {
   if (testing || !flow || event.key !== SAVE_KEY || event.storageArea !== local) return;
   const latest = readSave(local);
-  if (latest.n > save.n) { adoptSave(latest); show(); }
+  if (latest.n > save.n) {
+    // Another tab saved: this run's own later checkpoints must not replace that.
+    if (inRun()) outdated = true;
+    adoptSave(latest);
+    show();
+  }
 });
 const OVER = new Set(['paused', 'settings', 'credits', 'confirm']);
 const chosen = new Set(['menu', 'pause-menu', 'confirm-yes', 'confirm-no', 'again', 'back', 'resume', 'retry']);
@@ -250,8 +256,7 @@ function openCards() {
 }
 const canPick = () => flow.state === 'choosing' && guard();
 function pick(index) {
-  if (!canPick()) return;
-  lab?.stepping?.(run);
+  if (!canPick() || pictureChange) return;              // nothing moves on while the picture is measured
   const events = choose(run, index);
   if (!events.length) return;
   lab?.chose(run, index, events);
@@ -471,10 +476,13 @@ function happen(events) {
   }
 }
 
+const gatesWere = {};
 function tick(order) {
-  lab?.stepping?.(run);
   const { x, z } = run.hero;
+  for (const name in run.gates) gatesWere[name] = run.gates[name];
   const events = step(run, order);
+  // A gate that starts to sink sends no event of its own (only when it is open): its stone grinds as it goes.
+  for (const name in run.gates) if (run.gates[name] === 'opening' && gatesWere[name] !== 'opening') sound.event({ type: 'grind' });
   const distance = Math.hypot(run.hero.x - x, run.hero.z - z);
   let walked = distance <= 1 ? distance : 0;
   for (const e of events) if (e.type === 'back' || e.type === 'retry') { walked = 0; break; }
@@ -607,7 +615,8 @@ function listenToSteps(moving) {
   air.time = clock.now() / 1000;
   air.ground = hero.air === 0 && run.status !== 'down' && hero.state !== 'fallen' && hero.state !== 'held';
   air.moving = air.ground ? moving : 0;
-  air.surface = run.level === 'meadow' && hero.z > 3 ? (hero.z > 94 ? 'sand' : 'grass') : 'stone';
+  // Sand where the island's own map has no grass (beaches), grass elsewhere on the meadow, stone in the ruin and temple.
+  air.surface = run.level === 'meadow' && hero.z > 3 ? (land(hero.x, hero.z) > -.4 ? 'sand' : 'grass') : 'stone';
   sound.air(air);
 }
 
@@ -755,6 +764,11 @@ async function openLab() {
   settings = labPage ? { ...DEFAULTS } : readSettings(local);
   apply(settings);
   screens.fill(settings);
+  // A ?quality link fixes the picture: the Picture choice says so instead of seeming to do nothing.
+  if (quality !== null) {
+    for (const radio of ui['settings-form'].elements.namedItem('picture')) radio.disabled = true;
+    ui['settings-form'].querySelector('.choice legend').textContent = 'Picture (set by the link)';
+  }
   flow = createFlow({ ...save, resume: labPage ? null : readResume(session), at });
   show();
   requestAnimationFrame(frame);                          // the pace learns the screen's rate while the place loads
