@@ -188,3 +188,38 @@ test('after every step Continue restores this tab\'s newest intent, whatever sto
     }
   }
 });
+
+test('a refused clear stays this page\'s word, and an outdated run never writes its own checkpoint back', () => {
+  const warden = checkpoint(createRun({ level: 'meadow', step: 'warden', seed: 7 }));
+  const court = checkpoint(createRun({ level: 'meadow', step: 'court', seed: 7 }));
+  // An outdated run that adopted another tab's Warden: that tab starts a New Game; this run's checkpoints and win
+  // write nothing, so the cleared save stays cleared.
+  const shared = memory();
+  let a = commitSave(shared, readSave(shared), { checkpoint: court }, { inRun: true });
+  writeSave(shared, { checkpoint: warden }, a.memory.n);
+  a = commitSave(shared, a.memory, { checkpoint: court }, { inRun: true });
+  assert.equal(a.outdated, true);
+  writeSave(shared, { checkpoint: null, newGame: true }, readSave(shared).n);
+  a = commitSave(shared, a.memory, { checkpoint: court }, { outdated: true, inRun: true });
+  a = commitSave(shared, a.memory, { checkpoint: null }, { outdated: true, inRun: false });
+  assert.equal(readSave(shared).checkpoint, null, 'an outdated run wrote its old checkpoint back');
+  // A New Game that storage refused is still this page's word when storage recovers before the prologue's 'seen'.
+  const flaky = memory(), set = flaky.setItem;
+  writeSave(flaky, { checkpoint: warden });
+  let page = readSave(flaky);
+  flaky.setItem = () => { throw new Error('quota'); };
+  ({ memory: page } = commitSave(flaky, page, { checkpoint: null, newGame: true }));
+  flaky.setItem = set;
+  writeSave(flaky, { checkpoint: warden }, readSave(flaky).n);               // another tab, meanwhile
+  ({ memory: page } = commitSave(flaky, page, { seen: true }));
+  assert.equal(page.checkpoint, null);
+  assert.equal(readSave(flaky).checkpoint, null, 'the recovered storage kept the checkpoint New Game cleared');
+  // A counter storage could not take back is this page's own: it does not make the page think another tab wrote.
+  const stuck = memory(), put = stuck.setItem;
+  let calls = 0;
+  stuck.setItem = (key, value) => { if (key === SAVE_KEY || ++calls > 1) throw new Error('quota'); put(key, value); };
+  let lone = commitSave(stuck, readSave(stuck), { checkpoint: warden }, { inRun: true });
+  stuck.setItem = put;
+  lone = commitSave(stuck, lone.memory, { checkpoint: court }, { inRun: true });
+  assert.equal(lone.outdated, false);
+});

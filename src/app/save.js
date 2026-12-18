@@ -92,7 +92,7 @@ function storeIntent(storage, intent, known, { newGame = false, checkpoint = fal
       storage.setItem(SAVE_KEY, JSON.stringify({ v: 1, ftue: intent.seen ? 'seen' : undefined, checkpoint: intent.checkpoint ?? undefined }));
     } catch (error) {
       // A full storage took the counter but not the save: put the counter back, or this tab would look outdated to itself.
-      storage.setItem(COUNT_KEY, String(saved.n));
+      try { storage.setItem(COUNT_KEY, String(saved.n)); } catch { return { kind: 'failed', counter: n }; }
       throw error;
     }
   } catch { return { kind: 'failed' }; }
@@ -108,15 +108,22 @@ function storeIntent(storage, intent, known, { newGame = false, checkpoint = fal
  * Returns { memory, outdated }.
  */
 export function commitSave(storage, memory, effect, { outdated = false, inRun = false } = {}) {
+  // An outdated run's checkpoint (or win) writes nothing: the newer save of the other tab stays as it is.
+  if (outdated && effect.checkpoint !== undefined && !effect.newGame && effect.seen === undefined) return { memory, outdated: inRun };
   const intent = { seen: memory.seen, checkpoint: memory.checkpoint ?? null };
   if (effect.seen !== undefined) intent.seen = !!effect.seen;
-  const touches = effect.checkpoint !== undefined && (!outdated || effect.newGame);
-  if (touches) intent.checkpoint = effect.checkpoint === null ? null : meadowCheckpoint(effect.checkpoint);
-  const result = storeIntent(storage, intent, memory.n ?? 0, { newGame: !!effect.newGame, checkpoint: touches });
+  // A checkpoint (or a clear) storage refused earlier is still this page's word: it goes with this write.
+  const pending = memory.pending && !outdated;
+  const touches = effect.checkpoint !== undefined && (!outdated || effect.newGame) || !!pending;
+  if (effect.checkpoint !== undefined && touches) intent.checkpoint = effect.checkpoint === null ? null : meadowCheckpoint(effect.checkpoint);
+  const newGame = !!effect.newGame || !!memory.pending?.newGame;
+  const result = storeIntent(storage, intent, memory.n ?? 0, { newGame, checkpoint: touches });
   if (result.kind === 'stored') return { memory: { ...result.intent, n: result.n }, outdated: outdated && inRun };
   if (result.kind === 'newer') return { memory: { ...result.latest, seen: result.latest.seen || intent.seen }, outdated: inRun };
   // Storage took nothing: the page keeps its intent, and writes it whole with the next write storage takes.
-  return { memory: { ...intent, n: memory.n ?? 0 }, outdated: outdated && inRun };
+  // (A counter it could not take back is ours: knowing it keeps this page from thinking another tab wrote.)
+  const wanted = touches ? { newGame: newGame || !!memory.pending?.newGame } : memory.pending;
+  return { memory: { ...intent, n: result.counter ?? memory.n ?? 0, pending: wanted || undefined }, outdated: outdated && inRun };
 }
 
 export function readResume(storage) {

@@ -35,7 +35,8 @@ const ear = { x: 0, z: 0, rx: 1, rz: 0 }, air = { moving: 0, ground: false, surf
 const soundWhere = {}, hover = { type: 'hover' }, confirm = { type: 'confirm' };
 let soundScene = null, soundFires = 0, soundLevel;
 const storage = name => { try { return window[name]; } catch { return null; } };
-const local = storage('localStorage'), session = storage('sessionStorage');
+// Storage is asked for again at each use: blocked at startup, it may open later.
+const local = () => storage('localStorage'), session = storage('sessionStorage');
 // Lab pages play on a blank slate; all debug links leave the player's storage alone.
 const labPage = params.has('lab');
 // Links that change the run (place, step, seed) or open the lab never write the player's storage; ?quality only picks
@@ -62,7 +63,7 @@ const screens = createScreens(ui, { send, pick, guard, onHover: () => sound.even
   changeSettings(value) {
     const updated = clean(value);
     apply(updated);
-    if (!testing) writeSettings(local, updated);
+    if (!testing) writeSettings(local(), updated);
     return updated;
   }, now: clock.now
 });
@@ -171,15 +172,16 @@ function storeSaveEffect(effect) {
     if (effect.checkpoint !== undefined && !outdated) save.checkpoint = effect.checkpoint;
     return;
   }
-  const result = commitSave(local, save, effect, { outdated, inRun: inRun() });
+  const result = commitSave(local(), save, effect, { outdated, inRun: inRun() });
   outdated = result.outdated;
   adoptSave(result.memory);
 }
 window.addEventListener('storage', event => {
-  if (testing || !flow || event.key !== SAVE_KEY || event.storageArea !== local) return;
-  const latest = readSave(local);
-  // Another tab saved. Its checkpoint becomes this page's only if it is further on; then this run is behind it.
-  if (further(latest.checkpoint, save.checkpoint)) {
+  if (testing || !flow || event.key !== SAVE_KEY || event.storageArea !== local()) return;
+  const latest = readSave(local());
+  // Another tab saved. Its checkpoint becomes this page's only if it is a revision this page has not seen yet and it
+  // is further on (then this run is behind it); a late event of an older revision never undoes this page's word.
+  if (latest.n > save.n && !save.pending && further(latest.checkpoint, save.checkpoint)) {
     if (inRun()) outdated = true;
     adoptSave({ ...latest, seen: latest.seen || save.seen });
     show();
@@ -771,8 +773,8 @@ async function openLab() {
 (async () => {
   if (params.has('lab')) await openLab();
   // The speed page measures a first launch; the lab tools start where an agent asks.
-  save = labPage ? { seen: params.get('lab') !== 'bench' && params.get('ftue') !== '1', checkpoint: null, n: 0 } : readSave(local);
-  settings = labPage ? { ...DEFAULTS } : readSettings(local);
+  save = labPage ? { seen: params.get('lab') !== 'bench' && params.get('ftue') !== '1', checkpoint: null, n: 0 } : readSave(local());
+  settings = labPage ? { ...DEFAULTS } : readSettings(local());
   apply(settings);
   screens.fill(settings);
   // A ?quality link fixes the picture: the Picture choice says so instead of seeming to do nothing.
