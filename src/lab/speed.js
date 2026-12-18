@@ -12,16 +12,25 @@ const LIMITS = [
 // shown, so that time is reported apart (the veil's bubbles move on the compositor).
 const ROUTE = { v: 3, parts: [
   { level: 'temple', step: 'climb', seed: 7, seconds: 150, until: { step: 'fight' }, bot: 'walker', name: 'Temple stairs' },
-  { level: 'temple', step: 'fight', seed: 7, seconds: 12, bot: 'walker', name: 'Temple court' },
+  { level: 'temple', step: 'fight', seed: 7, seconds: 30, untilClear: true, bot: 'walker', name: 'Temple court' },
   { level: 'temple', step: 'terrace', seed: 7, seconds: 100, until: { step: 'shadow' }, bot: 'walker', name: 'Temple terrace' },
   { level: 'temple', step: 'shadow', seed: 7, seconds: 110, until: { step: 'fall' }, bot: 'careful', name: 'The Shadow' },
   { level: 'temple', step: 'fall', seed: 7, seconds: 60, until: 'water', carry: true, bot: 'idle', name: 'The fall' },
   { level: 'meadow', after: 'water', seconds: 60, until: 'menu', bot: 'idle', name: 'The shore' },
   { level: 'meadow', from: 'shore', seed: 7, seconds: 8, bot: 'walker', name: 'Meadow from the cove' },
   { level: 'meadow', step: 'grass', seed: 7, seconds: 11, bot: 'walker', name: 'Meadow grass' },
-  { level: 'meadow', step: 'court', seed: 7, seconds: 14, bot: 'walker', name: 'Court fight' },
+  { level: 'meadow', step: 'court', seed: 7, seconds: 30, untilClear: true, bot: 'walker', name: 'Court fight' },
   { level: 'meadow', step: 'warden', seed: 7, seconds: 16, bot: 'careful', name: 'The Warden' }
 ] };
+
+// A court part runs until its fight is over (bounded by its seconds), so every enemy of it is measured.
+export function courtDone(part, run) {
+  if (!part.untilClear) return false;
+  if (run.stepName !== part.step) return true;
+  // Both courts have a quiet gap between waves; only the last wave counts.
+  const lastWave = part.level === 'meadow' ? run.story.chests.big !== 'hidden' : run.story.wave === 2;
+  return lastWave && run.enemies.every(enemy => !enemy.hp);
+}
 
 const CSS = `
 #speed { position: absolute; inset: 0; z-index: 8; color: var(--stone); overflow: auto;
@@ -292,7 +301,7 @@ export function createLab(game) {
     const reached = typeof until === 'string' ? until === game.state : !!until && until.step === game.run?.stepName;
     const late = now >= current.start + current.part.seconds * 1000;
     if (late && until && !reached) return finish(`${current.part.name} did not reach its end in time.`);
-    if (late || reached) {
+    if (late || reached || courtDone(current.part, game.run)) {
       current.end = now;
       // `pixels` is the drawn picture's side against the canvas's CSS size.
       const { level, pixels } = game.view.frame;
@@ -324,6 +333,7 @@ export function createLab(game) {
       collect(steady, data.steady);
       collect(change, data.change);
       const part = { ...record.part, ...summarize(data.steady), afterChange: summarize(data.change),
+        elapsedSeconds: round((record.end - record.start) / 1000),
         picture: record.picture, screenHz: record.screenHz, slow: record.slow, firstPictureMs: record.firstPictureMs };
       return { ...part, verdict: LIMITS[rating(part)].verdict };
     });

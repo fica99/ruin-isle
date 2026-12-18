@@ -266,6 +266,7 @@ function openCards() {
 const canPick = () => flow.state === 'choosing' && guard();
 function pick(index) {
   if (!canPick() || pictureChange) return;              // nothing moves on while the picture is measured
+  lab?.stepping?.(run);
   const events = choose(run, index);
   if (!events.length) return;
   lab?.chose(run, index, events);
@@ -487,6 +488,7 @@ function happen(events) {
 
 const gatesWere = {};
 function tick(order) {
+  lab?.stepping?.(run);
   const { x, z } = run.hero;
   for (const name in run.gates) gatesWere[name] = run.gates[name];
   const events = step(run, order);
