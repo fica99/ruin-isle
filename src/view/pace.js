@@ -1,129 +1,161 @@
-const rates = [30, 48, 50, 60, 72, 75, 85, 90, 100, 120, 144, 165, 180, 200, 240, 360];
-// A screen's rate is one of these. A rate guessed from a lag or a probe is believed only when it is one of them.
-const known = step => step > 0 && rates.some(hz => Math.abs(hz - 1000 / step) < hz * .045);
-const floor = 55;
+// The rhythm of pictures: which callback draws, how much time the game gets, and how many pixels a picture may have.
+// Pure: stamps in, decisions out. One idea carries it: the screen refreshes on a grid of its own period, and every
+// callback is put on that grid by a smoothed phase. Its place on the grid says when to draw and what was lost.
 
-function refreshPeriod(step, tolerance = .045) {
-  const rate = 1000 / step;
-  let near = rate, distance = rate * tolerance;
-  for (const hz of rates) {
-    const difference = Math.abs(hz - rate);
-    if (difference < distance) {
-      near = hz;
-      distance = difference;
-    }
+const RATES = [30, 48, 50, 60, 72, 75, 85, 90, 100, 120, 144, 165, 180, 200, 240, 360];
+const FLOOR = 55;
+
+/** The known screen rate a step belongs to (as a period), or 0 when it is none. */
+function known(step) {
+  if (!(step > 0)) return 0;
+  let best = 0, distance = Infinity;
+  for (const hz of RATES) {
+    const d = Math.abs(hz - 1000 / step);
+    if (d < hz * .045 && d < distance) { best = 1000 / hz; distance = d; }
   }
-  return 1000 / near;
+  return best;
 }
 
 export function createPace({ sharp = false } = {}) {
   const frame = { real: 0, draw: false };
-  const steps = new Float64Array(32), distances = new Float32Array(240);
+  const steps = new Float64Array(64), distances = new Float32Array(240);
   const failures = new Uint8Array(101), blockedUntil = new Float64Array(101);
+  // The lowest count of lost refreshes over the last second: a callback that rounded one refresh late and the next
+  // that rounds one early leave no trace in it, a callback that never came does (a monotone queue of [time, count]).
+  const lowTimes = new Float64Array(1024), lowValues = new Float64Array(1024);
+  let lowHead = 0, lowTail = 0;
   let scale = 100, period = 1000 / 60, every = 1, slow = false;
-  let previous = null, lastDraw = null, debt = 0, slots = 0, beat = 0, spare = 0, early = 0;
-  let clock = 0, calmSince = 0, raisedAt = -Infinity;
-  let stepCount = 0, nextStep = 0, probe = 0, nextProbe = 0, probeWait = 10000;
-  let windowDrawn = 0, windowLag = 0, calmLag = 0, smallWindows = 0, floorWindows = 0;
-  let lag = 0, waited = 0, drawn = 0, sampleCount = 0, missed = 0, longest = 0;
-
-  function clearWindows() {
-    windowDrawn = windowLag = calmLag = smallWindows = floorWindows = 0;
-  }
+  let previous = null, clock = 0, debt = 0;
+  let anchor = 0, behind = false, fresh = true, index = 0, callbacks = 0, target = -1, lastDraw = null;
+  let stepCount = 0, nextStep = 0, probe = 0, candidate = 0, settleUntil = 0, provisional = 0, lateAtFull = 0, lastLate = 0, deafUntil = 0, nextProbe = 0, probeWait = 2000;
+  let windowDrawn = 0, windowLate = 0, smallWindows = 0, floorWindows = 0, calmSince = 0, raisedAt = -Infinity;
+  let drawn = 0, sampleCount = 0, counted = 0, base = 0, longest = 0;
 
   // Slow mode halves a 60 Hz screen. At 48 or 50 Hz there is no even rhythm left above 30, so every refresh stays.
-  function drawEvery() {
+  // 180 Hz sits on the tie of rate / 72 = 2.5 and keeps every second refresh.
+  const drawEvery = () => {
     const rate = Math.round(1000 / period);
-    return Math.max(1, slow ? Math.floor(rate / 30) : Math.round(rate / 72 - .05));     // 180 Hz sits on the edge: keep it on one side
+    return Math.max(1, slow ? Math.floor(rate / 30) : Math.round(rate / 72 - .05));
+  };
+
+  function clearWindows() {
+    windowDrawn = windowLate = smallWindows = floorWindows = 0;
+    calmSince = clock;
   }
 
-  function cadence() {
-    every = drawEvery();
+  /** A new grid: what the old one counted as lost and is now sure of stays, the rest was a wrong rhythm. */
+  function regrid() {
+    counted += sure();
+    base = index - callbacks;
+    lowHead = lowTail = 0;
+    fresh = true;
+    target = -1;
     lastDraw = null;
-    slots = 0;
-    calmSince = clock;
+    every = drawEvery();
+    settleUntil = clock + 1000;
     clearWindows();
+  }
+
+  function setPeriod(step) {
+    period = step;
+    slow = false;                                          // a new screen rate is a new start, also for the slow mode
+    scale = sharp ? 100 : scale === FLOOR ? 100 : scale;   // and what a wrong rhythm made it give up comes back
+    debt = 0;                                              // what the wrong rhythm owed is forgiven
+    regrid();
   }
 
   function restart() {
     previous = null;
-    debt = beat = spare = lag = waited = stepCount = nextStep = probe = 0;
-    cadence();
+    debt = stepCount = nextStep = probe = 0;
+    regrid();
   }
 
   function place() {
     scale = 100;
     slow = false;
-    drawn = sampleCount = missed = longest = 0;
+    drawn = sampleCount = counted = longest = deafUntil = 0;
     raisedAt = -Infinity;
     failures.fill(0);
     blockedUntil.fill(0);
     restart();
   }
 
-  function steady(n, minimum = 0, maximum = Infinity) {
-    if (stepCount < n) return 0;
-    let sum = 0, weights = 0, lo = Infinity, hi = 0;
-    for (let i = 1; i <= n; i++) {
-      const step = steps[(nextStep + steps.length - i) % steps.length];
-      const weight = n === steps.length ? Math.min(i, n + 1 - i, 8) : 1;
-      sum += weight * step;
-      weights += weight;
-      lo = Math.min(lo, step);
-      hi = Math.max(hi, step);
-    }
-    const mean = sum / weights;
-    return lo >= minimum && hi <= maximum && hi - lo <= Math.max(9, mean * .22) ? mean : 0;
+  /** Lost refreshes this grid is sure of: the lowest count of the last second. */
+  const sure = () => lowHead === lowTail ? 0 : Math.max(0, lowValues[lowHead] - base);
+
+  function remember(time, lost) {
+    while (lowTail > lowHead && lowValues[(lowTail - 1) & 1023] >= lost) lowTail--;
+    lowTimes[lowTail & 1023] = time;
+    lowValues[lowTail & 1023] = lost;
+    lowTail++;
+    while (lowTail - lowHead > 1 && lowTimes[lowHead & 1023] < time - 1000) lowHead++;
+    if (lowTail - lowHead > 1000) lowHead = lowTail - 1000;
   }
 
-  /** Missing callbacks only make steps longer, so a short mean is always a faster screen. */
-  function sampled(n) {
-    if (stepCount < n) return 0;
+  /** The last n steps are one rhythm: all but a fifth lie near their middle (a missing callback is allowed). */
+  function alike(n) {
+    const m = middle(n);
+    let near = 0;
+    for (let i = 1; i <= n; i++) {
+      const s = steps[(nextStep + steps.length - i) % steps.length];
+      if (s > m * .75 - 1 && s < m * 1.33 + 1) near++;
+    }
+    return m > 0 && near >= n * .8;
+  }
+  const mean = n => {
     let sum = 0;
     for (let i = 1; i <= n; i++) sum += steps[(nextStep + steps.length - i) % steps.length];
     return sum / n;
+  };
+  // The typical step: missing callbacks (long steps) and jittery stamps do not move it.
+  const sorted = new Float64Array(64);
+  function middle(n) {
+    if (stepCount < n) return 0;
+    for (let i = 0; i < n; i++) sorted[i] = steps[(nextStep + steps.length - 1 - i) % steps.length];
+    const part = sorted.subarray(0, n).sort(), m = part[n >> 1];
+    // The mean of the steps near the median: a lost callback's double step and a stamp jumping back are left out.
+    let sum = 0, count = 0;
+    for (let i = 0; i < n; i++) if (part[i] > m * .5 && part[i] < m * 1.5) { sum += part[i]; count++; }
+    return sum / count;
   }
 
-  function setPeriod(step) {
-    period = refreshPeriod(step);
-    debt = beat = spare = stepCount = 0;                         // what the wrong rhythm owed is forgiven
-    slow = false;                                          // a new screen rate is a new start, also for the slow mode
-    cadence();
-  }
 
+  /** The screen's rate from the steps between callbacks. Returns true when this callback must not draw (a probe). */
   function observe(step, drawing) {
     steps[nextStep] = step;
     nextStep = (nextStep + 1) % steps.length;
     stepCount = Math.min(stepCount + 1, steps.length);
     if (probe) {
+      // A probe draws nothing for four callbacks: if the last three stay long without the load, it is the screen.
       if (--probe) return true;
-      const clear = steady(3);
-      if (clear > period * 1.07 && known(clear)) setPeriod(clear);
-      lastDraw = null;
-      slots = early = stepCount = 0;
+      for (let i = 0; i < 3; i++) sorted[i] = steps[(nextStep + steps.length - 1 - i) % steps.length];
+      const clear = sorted.subarray(0, 3).sort()[1];          // the median: one missing callback among them does not count
+      if (clear > period * 1.07 && clear > candidate * .85) { setPeriod(candidate); provisional = clock + 2000; probeWait = 2000; }
+      else probeWait = Math.min(probeWait * 2, 16000);
+      stepCount = 0;
       return false;
     }
-    const estimate = steady(10);
-    const drift = Math.max(period * .08, 5 / 10);
-    const longer = estimate > period + drift && steady(10, period);
-    // A browser that catches up after a lag gives a few short steps too: believe a run of clearly short ones, or a long sample.
-    const quick = steady(10, 0, period * .8), long = sampled(32);
-    const shorter = (known(quick) && quick) || (long < period * .97 && known(long) && Math.abs(refreshPeriod(long) - period) > period * .03 && long);
-    if (shorter || (!drawing && longer && known(longer))) {
-      setPeriod(shorter || longer);
-    } else if (drawing && clock >= nextProbe &&
-        (longer || steady(4, period * 1.08) > period * 1.12)) {
-      // Leave three complete callback intervals free of draw work.
-      probe = 3;
-      nextProbe = clock + probeWait;
-      probeWait *= 2;
-      return true;
-    } else if (nextStep % 8 === 0) {
-      // A longer sample rejects the endpoint jitter of short estimates at high rates.
-      const measured = steady(32);
-      if (measured && Math.abs(measured - period) <= drift) {
-        period += .2 * (refreshPeriod(measured, .02) - period);
-        if (every !== drawEvery()) cadence();
+    // Faster: the plain mean of 32 steps (jitter cancels out, a missing callback only makes it longer), or ten
+    // clearly short steps when the rate is far off.
+    const plain = stepCount >= 32 ? known(mean(32)) : 0, quick = alike(10) && known(middle(10));
+    // A first guess (ten steps, or a probe) may still be corrected either way by the long sample for two seconds.
+    if (plain && plain < period * .95) { setPeriod(plain); provisional = 0; return false; }
+    // (Only where the typical step and the plain mean tell the same story: lost callbacks may make the mean a little
+    // longer, a rhythm of long and short steps makes the typical step meaningless.)
+    const typical = clock < provisional && stepCount >= 48 ? middle(Math.min(64, stepCount)) : 0;
+    const settled = typical && typical < mean(32) * 1.02 && typical > mean(32) * .85 && known(typical);
+    if (settled && Math.abs(settled - period) > period * .02) { setPeriod(settled); provisional = 0; return false; }
+    if (quick && quick < period * .8) { setPeriod(quick); provisional = clock + 2000; return false; }
+    if (stepCount < 16) return false;                     // 48 and 50 Hz lie 4 % apart: sixteen steps tell them apart
+    const usualStep = middle(Math.min(64, stepCount)), whole = mean(Math.min(32, stepCount));
+    const usual = usualStep < whole * 1.02 && usualStep > whole * .85 && known(usualStep);
+    if (usual > period * 1.07) {
+      if (!drawing) { setPeriod(usual); provisional = clock + 2000; return false; }     // slower while nothing is drawn
+      if (clock >= nextProbe) {                                                 // slower while drawing: load or screen?
+        candidate = usual;
+        probe = 4;
+        nextProbe = clock + probeWait;
+        return true;
       }
     }
     return false;
@@ -134,35 +166,34 @@ export function createPace({ sharp = false } = {}) {
       failures[scale]++;
       blockedUntil[scale] = clock + 30000;
     }
-    scale = Math.max(floor, scale - 8);
+    if (scale === 100) lateAtFull = windowLate;
+    scale = Math.max(FLOOR, scale - 8);
     raisedAt = -Infinity;
     clearWindows();
   }
 
-  // Browsers deliver callbacks some milliseconds late and catch up later without losing a picture. So slots are
-  // counted over a window: time that passed against pictures drawn. One gap counts as one late frame, however long.
-  function adjust(extra) {
-    const behind = Math.min(extra, 1) * period;          // refreshes this picture came late, one at most per picture
+  // Resolution: windows of 20 pictures. Late refreshes are those the grid says no callback came for; one per gap
+  // at most, so a lone hitch changes nothing.
+  function adjust(late) {
+    if (clock < settleUntil) return;                       // a new rhythm settles before it may judge the pictures
+    windowLate = late > 0 ? windowLate + 1 : late < 0 && windowLate ? windowLate - 1 : windowLate;
     windowDrawn++;
-    windowLag += behind;
-    calmLag = Math.max(0, calmLag + behind);
-    const late = Math.round(windowLag / period);
-    if (calmLag > period * 1.5) {
-      calmLag = 0;
-      calmSince = clock;
-    }
-    if (late >= 4 && scale > floor && !sharp) {
-      lower();
-      return;
-    }
+    if (clock < deafUntil) { if (windowDrawn === 20) windowDrawn = windowLate = 0; return; }
+    if (windowLate >= 4 && scale > FLOOR && !sharp) return lower();
     if (windowDrawn === 20) {
-      smallWindows = late >= 2 ? smallWindows + 1 : 0;
-      floorWindows = scale === floor && late >= 4 ? floorWindows + 1 : 0;
-      windowDrawn = windowLag = 0;
-      if (smallWindows === 3 && scale > floor && !sharp) lower();
+      smallWindows = windowLate >= 3 ? smallWindows + 1 : 0;      // the design: 3 late of 20 in three windows
+      floorWindows = scale === FLOOR && windowLate >= 4 ? floorWindows + 1 : 0;
+      lastLate = windowLate;
+      if (windowLate >= 2) calmSince = clock;
+      windowDrawn = windowLate = 0;
+      if (smallWindows === 3 && scale > FLOOR && !sharp) lower();
       if (floorWindows === 2 && !slow) {
+        // Now and then late, as often at the floor as at full size: the pictures are not what costs. Give the pixels
+        // back and leave the rhythm. Late all the time is load, and half the pictures help.
+        if (lastLate >= lateAtFull - 1 && lastLate < 10) { scale = 100; deafUntil = clock + 30000; clearWindows(); return; }
         slow = true;
-        cadence();
+        every = drawEvery();
+        clearWindows();
       }
     }
     if (sharp || scale === 100 || clock - calmSince < 4000) return;
@@ -170,42 +201,23 @@ export function createPace({ sharp = false } = {}) {
     if (failures[next] >= 2 || clock < blockedUntil[next]) return;
     scale = next;
     calmSince = raisedAt = clock;
-    clearWindows();
+    windowDrawn = windowLate = smallWindows = 0;
   }
 
-  // Refreshes since the last callback, for the cadence of pictures. The phase of the screen is followed smoothly, so the
-  // jitter of one stamp does not add a refresh (at 240 Hz with 4 ms of jitter step counting drew 89 pictures a second, not 80),
-  // while a callback that really went missing leaves the phase a whole refresh behind.
-  const carry = n => Math.min(Math.max(0, n - every), Math.max(0, every - 2));
-
-  function refreshes(step) {
-    const late = (beat += step) - period;
-    if (late > period * 8) { beat = 0; return Math.round(step / period); }
-    // An early callback stands for no refresh of its own only to pay back one that a late callback counted too many.
-    const n = late > period / 2 + 1 ? 1 + Math.round(late / period) : late < -period / 2 - 1 && spare ? 0 : 1;
-    spare = Math.min(2, n ? spare + n - 1 : spare - 1);
-    beat -= n * period;
-    beat *= .7;                                            // quick enough that a shift of the stamps settles in a few refreshes
-    return n;
-  }
-
+  /** Time for the game: whole refreshes, a small lag paid back slowly, a hitch capped at .1 s. */
   function timeStep(step) {
-    // One long step is a lost slot. A small lag is paid back below; only a whole slot of it is passed on, or held back, at once.
-    const elapsed = debt + step, gap = step > period + Math.max(period * .6, Math.min(5, period * .8));
-    const passed = gap ? Math.max(1, Math.round(elapsed / period)) : elapsed > period * 2.5 ? 2 : elapsed < period * -.5 ? 0 : 1;
-    const n = refreshes(step);
-    slots += n;
-    if (!n) early++;
-    const snapped = passed * period;
     if (step >= 100) {
       debt = 0;
       return .1;
     }
+    // Whole refreshes by the step itself; a lag of the stamps is paid back slowly, a whole refresh of it at once.
+    const elapsed = debt + step, gap = step > period + Math.max(period * .6, Math.min(5, period * .8));
+    const n = gap ? Math.max(1, Math.round(elapsed / period)) : elapsed > period * 2.5 ? 2 : elapsed < period * -.5 ? 0 : 1;
+    const snapped = n * period;
     debt += step - snapped;
-    const pay = Math.max(-snapped * .05, Math.min(snapped * .05, debt));
-    const real = Math.min(100, snapped + pay);
+    const pay = Math.max(-period * .05, Math.min(period * .05, debt));
     debt -= pay;
-    return real / 1000;
+    return Math.max(0, snapped + pay) / 1000;
   }
 
   // Loading passes false so refresh changes can be measured without probing.
@@ -215,39 +227,47 @@ export function createPace({ sharp = false } = {}) {
     previous = first ? now : previous + step;
     clock += step;
     const skip = !first && observe(step, drawing);
+
+    // The grid: which refresh this callback belongs to. A callback is one refresh after the last unless its stamp is
+    // more than three quarters of a refresh off the grid: jitter of a stamp is common, a lost callback is not, and a
+    // lost one whose stamp came early is still found by the next, which is then a whole refresh late.
+    let n = first ? 0 : Math.max(1, Math.round(step / period));
+    if (fresh) { anchor = now; fresh = false; }
+    else {
+      const off = (now - anchor - period) / period;
+      n = off > .75 ? 1 + Math.round(off) : off < -.75 ? 0 : 1;
+      // Half a refresh late twice in a row is no jitter: a callback was lost whose next came early.
+      if (n === 1 && off > .5 && behind) { n = 2; behind = false; } else behind = n === 1 && off > .5;
+      if (n > 9) anchor = now - n * period;                // after a hitch the phase starts anew
+      anchor += n * period;
+      anchor += Math.max(-period * .02, Math.min(period * .02, (now - anchor) * .1));     // follows a rate a hair off, not a lost callback
+    }
+    index += n;
+    callbacks++;
+    const lost = index - callbacks;
+    remember(clock, lost);
+    longest = Math.max(longest, n - 1);
+
     frame.real = first ? 0 : timeStep(step);
-    frame.draw = drawing && !skip && (lastDraw === null || slots >= every || every === 1);     // at every refresh, every callback draws
+    frame.draw = drawing && !skip && (target < 0 || every === 1 || index >= target);
     if (!drawing) {
+      target = -1;
       lastDraw = null;
-      slots = early = 0;
-      calmSince = clock;
       clearWindows();
     }
     if (!frame.draw) return frame;
 
     drawn++;
-    const fresh = lastDraw === null;
-    if (!fresh) {
-      const gap = now - lastDraw;
-      distances[sampleCount++ % distances.length] = gap;
-      // Refreshes this picture came late, by the screen's phase. An early callback since pays one back: browsers
-      // that hand out callbacks late and then catch up lose no picture. One late refresh stays pending, more are lost.
-      // Late time stays open while the stamps can still pay it back (a browser that catches up loses nothing); what
-      // is still owed 30 pictures later was lost. A gap of two late refreshes or more is lost whole at once.
-      const late = Math.max(0, slots - every), owed = late - early;
-      lag = Math.max(-period, (Math.abs(lag) < period * .8 ? lag * .99 : lag) + gap - every * period);     // a rate a hair off must not add up
-      if (late >= 2) { missed += late; lag -= late * period; }
-      if (lag <= period / 2) waited = 0;
-      else if (++waited > 30) { const lost = Math.round(lag / period); missed += lost; lag -= lost * period; waited = 0; }
-      longest = Math.max(longest, late);
-      adjust(owed);
+    if (lastDraw !== null) {
+      // A picture later than its refresh on the grid, one at most per picture: a hitch is not a slow machine.
+      // A picture that rounded early pays a late one back (every refresh drawing, jittery stamps).
+      const late = index - target;
+      distances[sampleCount++ % distances.length] = now - lastDraw;
+      adjust(late);
     }
+    // The next picture's refresh on the grid; far behind (a hitch) the grid starts again from here.
+    target = target < 0 || index - target >= every ? index + every : target + every;
     lastDraw = now;
-    // A refresh too many, owed to jitter, is kept for the next picture.
-    // What a picture's carry leaves out, an early callback must not pay back later.
-    if (every > 1) spare = Math.max(0, spare - Math.max(0, slots - every - carry(slots)));
-    slots = fresh ? 0 : carry(slots);
-    early = 0;
     return frame;
   }
 
@@ -260,7 +280,7 @@ export function createPace({ sharp = false } = {}) {
     get stats() {
       const sorted = distances.slice(0, Math.min(sampleCount, distances.length)).sort();
       const pick = p => sorted[Math.ceil(sorted.length * p) - 1] ?? 0;
-      return { drawn, missed, longest, p50: pick(.5), p95: pick(.95), p99: pick(.99) };
+      return { drawn, missed: counted + sure(), longest, p50: pick(.5), p95: pick(.95), p99: pick(.99) };
     }
   };
 }
