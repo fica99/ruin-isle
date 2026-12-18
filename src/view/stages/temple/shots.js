@@ -76,12 +76,18 @@ export function makeShots() {
       const lean = .12 * wide * (1 - near);
       to.set(hero.x + (52 - hero.x) * lean, hero.y + (52 - hero.y) * lean, hero.z + (-160 - hero.z) * lean);
       lens = 40 - 6 * wide + near * 8;
+      if (calm) {
+        // Reduced motion: one still picture over the water that holds the cliff, the temple and the sea he falls into.
+        at.set(84, 7, -100);
+        to.set(60, 18, -128);
+        lens = 40;
+      }
     }
     if (step !== 'fall') want *= agrees(eye, at, to);
     // A run shown afresh (load, retry, restore) starts where its beat is, not where the last one left the eye.
     if (run !== last) { last = run; on = want; }
     // Giving way is quick, so a turn of the hand shows at once; leaning in is slow.
-    on = calm ? (want > .3 ? Math.min(want, .85) : 0) : ease(on, want, want < on ? 12 : 3.2, real);
+    on = calm ? (step === 'fall' ? 1 : want > .3 ? Math.min(want, .85) : 0) : ease(on, want, want < on ? 12 : 3.2, real);
     rig.on = on;
     if (on < .001) return;
     rig.at.copy(at);

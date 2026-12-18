@@ -411,7 +411,10 @@ ao = mix(.62, 1., smoothstep(0., .4, vUv2.y));`;
       speed.set(x, y, z).sub(last);
       if (speed.length() > 1.2) { speed.set(0, 0, 0); cape.fresh = true; for (const s of scarfs) s.fresh = true; }
       last.set(x, y, z);
-      if (dt > 0) {
+      // Placed on every picture, also a still one (first frame, poster, paused): only the cloth's motion needs time.
+      // A cloth never stepped settles once, so it hangs from the shoulders instead of lying where it was made.
+      const clothDt = dt > 0 ? dt : cape.fresh ? 1 / 60 : 0;
+      {
         const chest = bones.chest;
         time = shared.uTime.value;
         chest.getWorldPosition(v1);
@@ -427,11 +430,11 @@ ao = mix(.62, 1., smoothstep(0., .4, vUv2.y));`;
         body[0][0] = v1.x + fx * .02; body[0][1] = (v1.y + v2.y) / 2 + .08; body[0][2] = v1.z + fz * .02;
         body[1][0] = v2.x + fx * .04; body[1][1] = v2.y - .06; body[1][2] = v2.z + fz * .04;
         neckBall[0] = v3.x; neckBall[1] = v3.y - .1; neckBall[2] = v3.z;
-        cape.step(dt, capeWind, body, hem, speed);
+        if (clothDt) cape.step(clothDt, capeWind, body, hem, speed);
         for (let n = 0; n < scarfs.length; n++) {
           const scarf = scarfs[n], s = n ? -.13 : -.05, mx = v3.x + sx * s - fx * .25, mz = v3.z + sz * s - fz * .25;
           for (let i = -1; i <= 1; i++) scarf.pins[i + 1].set(mx + sx * i * .045, neck + .02 + i * .014, mz + sz * i * .045);
-          scarf.step(dt, scarfWind[n], scarfBody, hem, speed);
+          if (clothDt) scarf.step(clothDt, scarfWind[n], scarfBody, hem, speed);
         }
         collar.position.set(v3.x, neck - .03, v3.z);
         collar.rotation.set(tumble * .8, yaw, 0, 'YXZ');

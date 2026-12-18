@@ -81,7 +81,7 @@ void main() {
 
 // ---------------------------------------------------------------- warnings: the same shapes that do the damage
 const MARK = /* glsl */`
-varying vec2 vLocal; uniform float uKind; uniform vec2 uSize; uniform float uHalf; uniform float uFill; uniform float uAlpha; uniform float uTime;
+varying vec2 vLocal; uniform float uKind; uniform vec2 uSize; uniform float uHalf; uniform float uFill; uniform float uAlpha; uniform float uTime; uniform float uMeet;
 ${NOISE}
 void main() {
   float edge, inside, fill;
@@ -89,7 +89,8 @@ void main() {
     float r = length(vLocal), limit = uSize.x;
     if (r > limit) discard;
     bool low = uKind < 3.5;
-    float front = limit * (low ? mix(.12, 1., uFill) : mix(1., .095, uFill));
+    // The low wave reaches the hero exactly when it hits: a jump timed by the picture clears it.
+    float front = limit * (low ? mix(.08, uMeet, uFill) : mix(1., .095, uFill));
     float gap = low ? front - r : abs(r - front);
     float crest = 1. - smoothstep(low ? .14 : .055, low ? .36 : .13, abs(r - front));
     float band = (1. - smoothstep(.14, low ? 1.3 : .25, gap)) * (low ? step(0., gap) : 1.);
@@ -116,7 +117,7 @@ void main() {
   gl_FragColor = vec4(mix(vec3(1.05, .10, .06), vec3(1.7, .50, .30), max(edge, ring) * .5) * k, k * .95);
 }`;
 function makeMark() {
-  const uniforms = { uKind: { value: 0 }, uSize: { value: new THREE.Vector2() }, uHalf: { value: 0 }, uFill: { value: 0 }, uAlpha: { value: 0 }, uTime: shared.uTime, ...world, uLift: { value: 0 }, uBase: { value: 0 } };
+  const uniforms = { uKind: { value: 0 }, uSize: { value: new THREE.Vector2() }, uHalf: { value: 0 }, uFill: { value: 0 }, uMeet: { value: 1 }, uAlpha: { value: 0 }, uTime: shared.uTime, ...world, uLift: { value: 0 }, uBase: { value: 0 } };
   const geometry = new THREE.PlaneGeometry(1, 1, 18, 18).rotateX(-Math.PI / 2);
   const heights = new THREE.BufferAttribute(new Float32Array(geometry.attributes.position.count), 1).setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute('aGround', heights);
@@ -426,9 +427,11 @@ export function makeEffects() {
         u.uKind.value = mark.low ? 3 : mark.forced ? 4 : mark.kind === 'circle' ? 0 : mark.kind === 'sector' ? 1 : 2;
         u.uSize.value.set(mark.kind === 'line' ? mark.length : mark.r, mark.width ?? 0);
         u.uHalf.value = mark.half ?? 0;
-        u.uFill.value = Math.min(1, t);
+        // The low wave meets the hero 8 ticks before it lands: a jump started then is above its reach (.35 m) in time.
+        u.uFill.value = Math.min(1, mark.low ? t / (1 - 8 / mark.total) : t);
         u.uAlpha.value = Math.min(1, mark.t / 6) * (t > 1 ? .55 : 1);
         const x = mark.forced ? hero.x : mark.x, z = mark.forced ? hero.z : mark.z;
+        u.uMeet.value = mark.low ? Math.min(1, Math.max(.12, Math.hypot(hero.x - x, hero.z - z) / mark.r)) : 1;
         const yaw = Math.atan2(mark.fx ?? 0, mark.fz ?? 1);
         if (m.id !== mark.id || m.mesh.position.x !== x || m.mesh.position.z !== z || m.mesh.rotation.y !== yaw) {
           m.id = mark.id;
