@@ -1,4 +1,5 @@
 import { readCheckpoint } from '../sim.js';
+import { LEVELS } from '../levels/index.js';
 
 export const SAVE_KEY = 'ruin-isle.save', RESUME_KEY = 'ruin-isle.resume';
 // The write counter lives beside the save, so the save keeps the shape every earlier build can read.
@@ -58,44 +59,64 @@ export function writeSave(storage, { seen, checkpoint, newGame = false } = {}, k
   } catch { return false; }
 }
 
+// How far a meadow checkpoint is: its step, then the gifts taken. None is before every step.
+const progress = value => value ? LEVELS.meadow.steps.indexOf(value.step) * 100 + value.cards.length : -1;
+export const further = (a, b) => progress(a) > progress(b);
+const same = (a, b) => a.seen === b.seen && JSON.stringify(a.checkpoint ?? null) === JSON.stringify(b.checkpoint ?? null);
+
 /**
- * One write of the save from a run, and what it means for that run. `outdated`: another tab saved a newer revision
- * while this run played; such a run's checkpoints (and its clearing of one) are dropped and nothing is written for
- * them, so no counter rises. Returns { written, latest (the save to adopt, or null), outdated }.
+ * Stores the page's whole intent { seen, checkpoint } at once. Returns { kind, n, latest }:
+ * 'stored' (written, or storage already holds exactly that), 'newer' (another tab saved a revision this page has not
+ * seen, and the intent would replace its checkpoint), 'failed' (storage refused: blocked, full, missing).
  */
-export function storeSave(storage, effect, known, outdated = false) {
-  if (outdated) {
-    const { checkpoint, ...rest } = effect;
-    effect = rest;
+function storeIntent(storage, intent, known, { newGame = false, checkpoint = false } = {}) {
+  let saved;
+  try { saved = load(storage); } catch { return { kind: 'failed' }; }
+  // The first launch, once seen, stays seen: no tab takes it back.
+  intent = { ...intent, seen: intent.seen || saved.seen };
+  let mine = intent;
+  if (saved.n > known && !newGame) {
+    // Another tab saved meanwhile. Its checkpoint stays if it is further on than ours (then this run is behind it);
+    // a 'seen' of ours goes on top of theirs and leaves their checkpoint in storage, this page keeps its own.
+    // (A clear, a win or a New Game of this page, is this page's newest word and is not refused.)
+    if (checkpoint && intent.checkpoint && further(saved.checkpoint, intent.checkpoint)) return { kind: 'newer', latest: saved };
+    if (!checkpoint) intent = { ...intent, checkpoint: saved.checkpoint };
   }
-  // Nothing left to write: still hand back what storage holds, so the run's flow sees the newer checkpoint.
-  if (effect.seen === undefined && effect.checkpoint === undefined) return { written: false, latest: readSave(storage), outdated };
-  const written = writeSave(storage, effect, known.n), latest = readSave(storage);
-  // Our own write raised the counter: adopt it without suspicion. A refusal means another tab saved meanwhile.
-  if (written) return { written, latest, outdated };
-  if (latest.n > known.n) return { written, latest, outdated: outdated || effect.checkpoint !== undefined };
-  return { written, latest: null, outdated };
+  // Nothing changes: write nothing, so no other tab sees a new revision and thinks itself behind.
+  if (same(intent, saved)) return { kind: 'stored', n: saved.n, intent: { ...mine, seen: intent.seen } };
+  const n = saved.n >= LAST ? 1 : saved.n + 1;
+  try {
+    // The counter first: a tab that hears the save change reads the new count with it.
+    storage.setItem(COUNT_KEY, String(n));
+    try {
+      storage.setItem(SAVE_KEY, JSON.stringify({ v: 1, ftue: intent.seen ? 'seen' : undefined, checkpoint: intent.checkpoint ?? undefined }));
+    } catch (error) {
+      // A full storage took the counter but not the save: put the counter back, or this tab would look outdated to itself.
+      storage.setItem(COUNT_KEY, String(saved.n));
+      throw error;
+    }
+  } catch { return { kind: 'failed' }; }
+  return { kind: 'stored', n, intent: { ...mine, seen: intent.seen } };
 }
 
 /**
  * The page's memory of the save after one write of the flow: what main.js keeps and what Continue restores.
- * { outdated, inRun } tell whether this run is behind another tab's save and whether a run is going on.
- * Returns { memory, outdated }. Storage that refuses everything (blocked, full) leaves the progress in memory only.
+ * The memory is this page's newest intent. It changes only by this page's own actions, or by adopting a newer
+ * revision of another tab; a write that storage refuses never brings back what storage still holds.
+ * { outdated, inRun }: another tab saved while this run played, so this run's checkpoints (and a win's clearing) are
+ * dropped until it starts again; a confirmed New Game (`newGame`) always counts.
+ * Returns { memory, outdated }.
  */
 export function commitSave(storage, memory, effect, { outdated = false, inRun = false } = {}) {
-  // A 'seen' kept only in memory while storage refused goes along with the next write that storage takes.
-  if (memory.seen && effect.seen === undefined) effect = { ...effect, seen: true };
-  const result = storeSave(storage, effect, memory, outdated);
-  const latest = result.latest;
-  if (result.written) return { memory: latest, outdated: result.outdated && inRun };
-  // Another tab's revision is newer than ours: it is the save now, whatever this run wanted.
-  if (latest && latest.n > memory.n) return { memory: latest, outdated: result.outdated && inRun };
-  if (outdated) return { memory, outdated: inRun };
-  // Nobody else wrote and storage took nothing: keep the progress in this page.
-  const kept = { ...memory };
-  if (effect.seen !== undefined) kept.seen = effect.seen;
-  if (effect.checkpoint !== undefined) kept.checkpoint = effect.checkpoint;
-  return { memory: kept, outdated: false };
+  const intent = { seen: memory.seen, checkpoint: memory.checkpoint ?? null };
+  if (effect.seen !== undefined) intent.seen = !!effect.seen;
+  const touches = effect.checkpoint !== undefined && (!outdated || effect.newGame);
+  if (touches) intent.checkpoint = effect.checkpoint === null ? null : meadowCheckpoint(effect.checkpoint);
+  const result = storeIntent(storage, intent, memory.n ?? 0, { newGame: !!effect.newGame, checkpoint: touches });
+  if (result.kind === 'stored') return { memory: { ...result.intent, n: result.n }, outdated: outdated && inRun };
+  if (result.kind === 'newer') return { memory: { ...result.latest, seen: result.latest.seen || intent.seen }, outdated: inRun };
+  // Storage took nothing: the page keeps its intent, and writes it whole with the next write storage takes.
+  return { memory: { ...intent, n: memory.n ?? 0 }, outdated: outdated && inRun };
 }
 
 export function readResume(storage) {

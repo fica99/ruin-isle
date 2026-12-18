@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { SAVE_KEY, RESUME_KEY, readSave, writeSave, storeSave, commitSave, readResume, writeResume, COUNT_KEY } from '../src/app/save.js';
+import { SAVE_KEY, RESUME_KEY, readSave, writeSave, commitSave, readResume, writeResume, COUNT_KEY } from '../src/app/save.js';
 import { SETTINGS_KEY, DEFAULTS, readSettings, writeSettings, clean } from '../src/app/settings.js';
 import { checkpoint, createRun } from '../src/sim.js';
 
@@ -46,24 +46,27 @@ test('the save round-trips and broken values count as none', () => {
 
   // A run saves every checkpoint: its own writes never make it outdated.
   const later = checkpoint(createRun({ level: 'meadow', step: 'warden' }));
-  let known = readSave(storage), step = storeSave(storage, { checkpoint: saved }, known);
-  assert.equal(step.written, true);
-  assert.equal(step.outdated, false);
-  step = storeSave(storage, { checkpoint: later }, (known = step.latest));
-  assert.equal(step.written, true);
-  assert.equal(step.outdated, false);
+  let own = commitSave(storage, readSave(storage), { checkpoint: saved }, { inRun: true });
+  assert.equal(own.outdated, false);
+  own = commitSave(storage, own.memory, { checkpoint: later }, { inRun: true });
+  assert.equal(own.outdated, false);
   assert.deepEqual(readSave(storage).checkpoint, later);
-  // Another tab saved meanwhile: the refused write makes this run outdated, and from then on its checkpoints, also
+  // Another tab saved meanwhile: this run becomes outdated and adopts theirs; from then on its checkpoints, also
   // the clearing one of a win, write nothing and raise no counter.
-  writeSave(storage, { checkpoint: saved }, step.latest.n);
-  step = storeSave(storage, { checkpoint: later }, step.latest);
-  assert.equal(step.written, false);
-  assert.equal(step.outdated, true);
+  // (Another tab further on: its checkpoint stays; one behind ours is replaced by ours.)
+  const end = checkpoint(createRun({ level: 'meadow', step: 'end' }));
+  writeSave(storage, { checkpoint: end }, own.memory.n);
+  own = commitSave(storage, own.memory, { checkpoint: later }, { inRun: true });
+  assert.equal(own.outdated, true);
+  assert.deepEqual(own.memory.checkpoint, end);
   const count = storage.getItem(COUNT_KEY);
-  step = storeSave(storage, { checkpoint: null }, step.latest, true);
-  assert.equal(step.written, false);
+  own = commitSave(storage, own.memory, { checkpoint: null }, { outdated: true, inRun: true });
   assert.equal(storage.getItem(COUNT_KEY), count);
-  assert.deepEqual(readSave(storage).checkpoint, saved);
+  assert.deepEqual(readSave(storage).checkpoint, end);
+  writeSave(storage, { checkpoint: saved }, readSave(storage).n);
+  own = commitSave(storage, { ...own.memory, n: 0 }, { checkpoint: later }, { inRun: true });
+  assert.equal(own.outdated, false);
+  assert.deepEqual(readSave(storage).checkpoint, later);
 
   // The page's own memory of the save, through commitSave (what main.js keeps), in the closing read's scenarios.
   // 1. An outdated tab that wins keeps the newer checkpoint another tab saved; Continue gets that one.
@@ -102,6 +105,19 @@ test('the save round-trips and broken values count as none', () => {
   kept = commitSave(back, { seen: true, checkpoint: null, n: 0 }, { checkpoint: puzzle }, { outdated: false, inRun: true });
   assert.equal(readSave(back).seen, true);
 
+  // 3. Storage that reads but refuses writes (full): a confirmed New Game clears the checkpoint in the page, and the
+  // prologue's 'seen' write that storage also refuses must not bring the old checkpoint back.
+  const full = memory();
+  writeSave(full, { seen: true, checkpoint: puzzle });
+  const set = full.setItem;
+  full.setItem = () => { throw new Error('quota'); };
+  let page = readSave(full);
+  ({ memory: page } = commitSave(full, page, { checkpoint: null, newGame: true }, { outdated: false, inRun: false }));
+  assert.equal(page.checkpoint, null);
+  ({ memory: page } = commitSave(full, page, { seen: true }, { outdated: false, inRun: false }));
+  assert.equal(page.checkpoint, null, 'a refused seen write brought back the checkpoint New Game cleared');
+  full.setItem = set;
+
   for (const level of ['meadow', 'temple', 'shore', null]) {
     writeResume(storage, level);
     assert.equal(readResume(storage), level);
@@ -130,5 +146,45 @@ test('the save round-trips and broken values count as none', () => {
     assert.doesNotThrow(() => writeResume(unavailable, null));
     assert.deepEqual(readSettings(unavailable), DEFAULTS);
     assert.equal(writeSettings(unavailable, settings), false);
+  }
+});
+
+test('after every step Continue restores this tab\'s newest intent, whatever storage does', () => {
+  const puzzle = checkpoint(createRun({ level: 'meadow', step: 'puzzle', seed: 7 }));
+  const court = checkpoint(createRun({ level: 'meadow', step: 'court', seed: 7 }));
+  const grass = checkpoint(createRun({ level: 'meadow', step: 'grass', seed: 3 }));
+  const stale = checkpoint(createRun({ level: 'meadow', step: 'grass', seed: 1 }));
+  const kinds = {
+    ok: () => memory(),
+    blocked: () => ({ getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); }, removeItem() {} }),
+    full: () => { const s = memory(); s.setItem = () => { throw new Error('quota'); }; return s; },
+    // Refuses the first four writes (both tabs' first two steps), then takes them.
+    recovers: () => { const s = memory(), set = s.setItem; let refused = 4; s.setItem = (k, v) => { if (refused-- > 0) throw new Error('quota'); set(k, v); }; return s; }
+  };
+  // Each step: what this tab does, whether a run is going on, and the checkpoint Continue must give afterwards.
+  const steps = [
+    ['checkpoint', { checkpoint: puzzle }, true, puzzle],
+    ['checkpoint', { checkpoint: court }, true, court],
+    ['New Game', { checkpoint: null, newGame: true }, false, null],
+    ['skip', { seen: true }, false, null],
+    ['checkpoint', { checkpoint: grass }, true, grass],
+    ['win', { checkpoint: null }, false, null],
+    ['Continue', null, false, null]
+  ];
+  for (const [kind, make] of Object.entries(kinds)) {
+    for (const second of [false, true]) {
+      const storage = make();
+      let mine = readSave(storage), outdated = false;
+      // The older tab loaded the save before this one played, and keeps trying to save its old progress.
+      let other = readSave(storage), behind = false;
+      for (const [name, effect, inRun, want] of steps) {
+        if (effect) ({ memory: mine, outdated } = commitSave(storage, mine, effect, { outdated, inRun }));
+        if (second) ({ memory: other, outdated: behind } = commitSave(storage, other, { checkpoint: stale }, { outdated: behind, inRun: true }));
+        const label = `${kind}, ${second ? 'an older second tab' : 'one tab'}, after ${name}`;
+        assert.deepEqual(mine.checkpoint ?? null, want, label);
+        // With one tab and working storage, storage holds that intent too.
+        if (kind === 'ok' && !second) assert.deepEqual(readSave(storage).checkpoint ?? null, want, `${label}: storage`);
+      }
+    }
   }
 });

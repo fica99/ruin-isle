@@ -11,7 +11,7 @@ import { LEVELS } from './levels/index.js';
 import { FLOOR, PLACES, height } from './levels/meadow/land.js';
 import { sandAt } from './view/stages/meadow/land.js';
 import { createFlow, next, playable } from './app/flow.js';
-import { SAVE_KEY, readSave, commitSave, readResume, writeResume } from './app/save.js';
+import { SAVE_KEY, readSave, commitSave, further, readResume, writeResume } from './app/save.js';
 import { DEFAULTS, clean, readSettings, writeSettings } from './app/settings.js';
 import { createScreens } from './app/screens.js';
 
@@ -178,12 +178,13 @@ function storeSaveEffect(effect) {
 window.addEventListener('storage', event => {
   if (testing || !flow || event.key !== SAVE_KEY || event.storageArea !== local) return;
   const latest = readSave(local);
-  // The counter is written before the save: a newer checkpoint may come with a counter this tab already read.
-  const changed = JSON.stringify(latest.checkpoint) !== JSON.stringify(save.checkpoint) || latest.seen !== save.seen;
-  if (latest.n > save.n || latest.n === save.n && changed) {
-    // Another tab saved: this run's own later checkpoints must not replace that.
+  // Another tab saved. Its checkpoint becomes this page's only if it is further on; then this run is behind it.
+  if (further(latest.checkpoint, save.checkpoint)) {
     if (inRun()) outdated = true;
-    adoptSave(latest);
+    adoptSave({ ...latest, seen: latest.seen || save.seen });
+    show();
+  } else if (latest.seen && !save.seen) {
+    adoptSave({ ...save, seen: true });
     show();
   }
 });
