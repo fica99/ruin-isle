@@ -1,0 +1,10 @@
+[
+  {"name":"pc-desktop", "browser":"chrome", "width":1440, "height":900, "ratio":2, "touch":false, "slow":1, "where":"here"},
+  {"name":"pc-slow", "browser":"chrome", "width":1440, "height":900, "ratio":2, "touch":false, "slow":4, "where":"here"},
+  {"name":"pc-phone", "browser":"chrome", "width":430, "height":932, "ratio":3, "touch":true, "slow":1, "where":"here"},
+  {"name":"pc-phone-wide", "browser":"chrome", "width":932, "height":430, "ratio":3, "touch":true, "slow":1, "where":"here"},
+  {"name":"pc-4k", "browser":"chrome", "width":3840, "height":2160, "ratio":1, "touch":false, "slow":1, "where":"here"},
+  {"name":"mac-chrome-desktop", "browser":"chrome", "width":1440, "height":900, "ratio":2, "touch":false, "slow":1, "where":"mac"},
+  {"name":"mac-webkit-desktop", "browser":"webkit", "width":1440, "height":900, "ratio":2, "touch":false, "slow":1, "where":"mac"},
+  {"name":"mac-webkit-phone", "browser":"webkit", "width":430, "height":932, "ratio":3, "touch":true, "slow":1, "where":"mac"}
+]

@@ -35,6 +35,7 @@ let pile = 0, device = '', hearts = '', hintKey = '', taught = { move: 0, strike
 let scene = null, bossSeen = 1, lockWanted = false;
 let pictureDt = 0, pictureReal = 0, changed = true, resized = false, lost = false;
 let bossFill, bossChip, labelPosition;
+let lab = null;                                            // src/lab/ drives and watches the game for tests; null for a player
 
 const announce = text => { ui.live.textContent = text; };
 
@@ -149,10 +150,13 @@ function select(index, tick = true) {
   ui.choices.children[focus].focus({ preventScroll: true });
   if (tick) sound.event({ type: 'hover' });
 }
+const canPick = () => state === 'choosing' && clock.now() - opened >= 350;
 function pick(index) {
-  if (state !== 'choosing' || clock.now() - opened < 350) return;
+  if (!canPick()) return;
+  lab?.stepping?.(run);
   const events = choose(run, index);
   if (!events.length) return;
+  lab?.chose(run, index, events);
   happen(events);
   ui.owned.innerHTML = run.cards.map(id => `<span title="${cardOf.get(id).name}">${art(id)}</span>`).join('');
   announce(`${cardOf.get(run.cards.at(-1)).name}.`);
@@ -208,10 +212,11 @@ function titleShot() {
 }
 
 // ---------------------------------------------------------------- run
-function begin(first) {
-  run = createRun({ seed: first ? run.seed : fixedSeed ?? newSeed(), level, step: startStep, firstVisit: !visited });
+function begin(first, part) {
+  const step = part?.step ?? startStep;
+  run = createRun({ seed: part?.seed ?? (first ? run.seed : fixedSeed ?? newSeed()), level: part?.level ?? level, step, firstVisit: !part && !visited });
   visited = true;
-  try { localStorage.setItem(visitKey, 'yes'); } catch { /* private mode */ }
+  if (!lab) try { localStorage.setItem(visitKey, 'yes'); } catch { /* private mode */ }
   started = true;
   pile = 0;
   hearts = '';
@@ -223,9 +228,9 @@ function begin(first) {
   view.reset(run, true);
   sound.unlock();
   sound.event({ type: 'start' });
-  lockWanted = true;
+  lockWanted = !part;
   setState('playing');
-  if (startStep === 'grass') { titleShot(); if (first && keep && !motion.matches) play('opening'); else rig.shot.on = 0; } else rig.shot.on = 0;
+  if (step === 'grass') { titleShot(); if (first && keep && !motion.matches) play('opening'); else rig.shot.on = 0; } else rig.shot.on = 0;
 }
 function pause() {
   if (state !== 'playing') return;
@@ -262,6 +267,13 @@ function happen(events) {
   }
 }
 
+function tick(order) {
+  lab?.stepping?.(run);
+  const events = step(run, order);
+  lab?.stepped(run, order, events);
+  return events;
+}
+
 // ---------------------------------------------------------------- menus
 ui.play.addEventListener('click', () => begin(true));
 ui.again.addEventListener('click', () => begin(false));
@@ -269,7 +281,7 @@ ui.restart.addEventListener('click', () => begin(false));
 ui.resume.addEventListener('click', () => { setState('playing'); announce('Resumed.'); });
 ui.pause.addEventListener('click', pause);
 ui.skip.addEventListener('click', () => { if (scene && scene.t > .4) endScene(); });
-ui.sound.addEventListener('click', () => { sound.unlock(); sound.toggle(); showSound(); });
+ui.sound.addEventListener('click', () => { if (lab?.speed) return; sound.unlock(); sound.toggle(); showSound(); });
 function showSound() { ui.sound.textContent = `Sound ${sound.muted ? 'off' : 'on'}`; }
 ui.choices.addEventListener('pointerover', e => { const c = e.target.closest('.card'); if (c && e.pointerType === 'mouse' && Number(c.dataset.index) !== focus) select(Number(c.dataset.index)); });
 ui.choices.addEventListener('click', e => { const c = e.target.closest('.card'); if (c) pick(Number(c.dataset.index)); });
@@ -317,7 +329,7 @@ Object.defineProperty(window, '__game', {
     const { stepName, status, hero, enemies, marks, gates, cards, offer, stats, tick, seed, lastHit } = run;
     const { mirrors, beam, chests, solved, wave } = run.story;
     return structuredClone({
-      state, step: stepName, status, tick, seed, hero, hearts: hero.hearts, marks, mirrors, beam, gates, chests, cards, offer, stats, solved, wave, lastHit, focus, device: input.device, scene: scene?.kind ?? null, locked: input.locked,
+      state, step: stepName, status, tick, seed, hero, hearts: hero.hearts, marks, mirrors, beam, gates, chests, cards, offer, stats, solved, wave, lastHit, focus, canPick: canPick(), device: input.device, scene: scene?.kind ?? null, locked: input.locked,
       enemies: enemies.map(({ id, type, x, z, hp, state: s, stateTick, stateTicks, move, radius, fx, fz }) => ({ id, type, x, z, hp, state: s, stateTick, stateTicks, move, radius, fx, fz })),
       camera: { yaw: rig.yaw, pitch: rig.pitch, x: rig.camera.position.x, y: rig.camera.position.y, z: rig.camera.position.z }, frame: view?.frame
     });
@@ -342,10 +354,10 @@ export function advance(ms, draw = true) {
       pile -= DT;
       const held = scene?.bars;
       const m = held ? { x: 0, z: 0 } : input.move(), fx = Math.sin(rig.yaw), fz = Math.cos(rig.yaw), press = input.presses();
-      const order = { x: fx * -m.z - fz * m.x, z: fz * -m.z + fx * m.x,
+      const order = !held && lab?.order(run) || { x: fx * -m.z - fz * m.x, z: fz * -m.z + fx * m.x,
         strike: press.strike && !held, dash: press.dash && !held, jump: press.jump && !held };
-      if (calm && run.freeze) { step(run, order); while (run.freeze) step(run, {}); }
-      happen(step(run, order));
+      if (calm && run.freeze) { tick(order); while (run.freeze) tick({}); }
+      happen(tick(order));
       taught.move += Math.hypot(run.hero.x - run.hero.px, run.hero.z - run.hero.pz);
     }
     if (run.freeze) dt = 0;
@@ -373,9 +385,11 @@ export function advance(ms, draw = true) {
 function frame(now) {
   if (lost) return;
   requestAnimationFrame(frame);
-  if (document.hidden) return;
+  if (document.hidden || lab?.held) return;
+  const cpu = lab?.measuring ? performance.now() : 0;
   const t = pace.tick(now, state !== 'loading' && wantsPicture());
   advance(t.real * 1000, t.draw);
+  if (lab?.measuring) lab.picture(now, t.draw, performance.now() - cpu);
 }
 
 let done = -1;
@@ -393,6 +407,7 @@ function loadingError(error) {
 function contextLost() {
   if (lost) return;
   lost = true;
+  if (lab?.speed) { lab.failed('The graphics context was lost.'); return; }
   setState('loading');
   document.body.classList.remove('scene');
   ui.skip.hidden = true;
@@ -415,7 +430,23 @@ window.addEventListener('resize', () => { resized = true; });
 motion.addEventListener('change', () => { changed = true; });
 showSound();
 help();
+
+/** `?lab=bench` is the speed page, for everybody. Plain `?lab` gives the controls of tools/play.py, only in a build made for it. */
+async function openLab() {
+  const file = params.get('lab') === 'bench' ? './speed.js'
+    : LAB && ['127.0.0.1', 'localhost'].includes(location.hostname) ? './control.js' : null;
+  if (!file) return;
+  const { createLab } = await import(file);
+  visited = false;
+  lab = createLab({
+    rig, pace, input, advance, pick, canPick, motion, now: clock.now,
+    start: part => begin(false, part), stop: () => setState('paused'), unlock: () => sound.unlock(),
+    get run() { return run; }, get state() { return state; }, get view() { return view; }, get scene() { return scene; }, get focus() { return focus; },
+    get opened() { return opened; }
+  });
+}
 (async () => {
+  if (params.has('lab')) await openLab();
   run = createRun({ seed: fixedSeed ?? newSeed(), level, step: startStep, firstVisit: !visited });
   view = await createView(ui.world, rig, { quality, pace });
   view.onLost(contextLost);
@@ -428,4 +459,5 @@ help();
   ui.loading.hidden = true;
   ui.play.hidden = false;
   setState('ready');
-})().catch(error => { if (!lost) loadingError(error); });
+  lab?.ready?.();
+})().catch(error => { if (!lost) { loadingError(error); lab?.failed?.('The 3D picture could not start.'); } });
