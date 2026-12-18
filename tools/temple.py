@@ -187,7 +187,7 @@ for edge_z, facing in ((-97, -1), (-99.2, 1)):
     s.done()
 
 # ---------------------------------------------------------------- the island below, seen from the terrace (src/view/stages/temple/layout.js HILLS)
-HILLS = [(150, -95, 34, 34), (212, -132, 52, 30), (262, -62, 60, 28), (186, -22, 26, 36), (205, -75, 14, 95)]
+HILLS = [(150, -112, 21, 46), (210, -152, 27, 50), (268, -82, 36, 38), (190, -50, 17, 56), (215, -100, 11, 110)]
 
 
 def island_height(x, z):
@@ -202,7 +202,7 @@ import bmesh  # noqa: E402
 from mathutils import noise as nz  # noqa: E402
 s = Stone('island')
 grid = bmesh.new()
-X0, X1, Z0, Z1, STEP = 95, 315, -180, 30, 5
+X0, X1, Z0, Z1, STEP = 80, 350, -230, 40, 6
 rows = []
 for j in range(int((Z1 - Z0) / STEP) + 1):
     row = []
@@ -219,12 +219,12 @@ s.take(grid, .25)
 # The meadow's ruin on the first hill: a ring of broken pillars; the far temple on the third: a dome and two towers.
 for k in range(7):
     a = k / 7 * math.tau
-    s.block(150 + math.sin(a) * 9, island_height(150, -95) - 6.5, -95 + math.cos(a) * 9, 1.6, 3 + (k % 3) * 2.2, 1.6, bevel=.2, rough=.1, tint=.7)
-top = island_height(258, -62) - 6.5
-s.drum(258, top, -62, 6, 5, sides=12, tint=.6)
-s.ball(258, top + 5, -62, 5.2, detail=2, tint=.6, glow=0)
+    s.block(150 + math.sin(a) * 11, island_height(150, -112) - 6.5, -112 + math.cos(a) * 11, 2, 3.5 + (k % 3) * 2.6, 2, bevel=.25, rough=.1, tint=.7)
+top = island_height(268, -82) - 6.5
+s.drum(268, top, -82, 7, 6, sides=12, tint=.6)
+s.ball(268, top + 6, -82, 6.2, detail=2, tint=.6, glow=0)
 for side in (-1, 1):
-    s.drum(258 + side * 7, top, -62, 1.6, 11, sides=8, tint=.6)
+    s.drum(268 + side * 8.5, top, -82, 1.8, 13, sides=8, tint=.6)
 s.done(weighted=False)
 
 material = bpy.data.materials.new('stone')

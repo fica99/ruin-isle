@@ -55,7 +55,7 @@ test("the temple's stones carry the feet where the level does", async () => {
   // Off the joints: the masons break them a half stone apart, so these points lie on a stone in every row.
   for (const { z } of treads()) for (const x of [-2.1, .3, 2.7]) stands('tread', x, z);
   for (const seam of [-10, -46, -56, -92, -108, -124]) {
-    for (const offset of [-.3, .3]) for (const x of [-2.1, .3, 2.7]) stands('seam', x, seam + offset);
+    for (const offset of [-.3, .3]) for (const x of [-1.75, .3, 2.7]) stands('seam', x, seam + offset);   // off the flagstones' joints too
   }
   for (const x of [-3, 0, 3]) {
     for (const z of [-96.8, -99.4]) stands('lip', x, z, 26);

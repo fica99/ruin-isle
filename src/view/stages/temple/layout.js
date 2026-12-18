@@ -13,14 +13,14 @@ export const FLOORS = [[-5.5, 5.5, -10, 10], [-4.6, 4.6, -56, -46], [-4.2, 4.2, 
 export const metreOf = z => z < STAIRS.south && z > STAIRS.lip ? Math.min(Math.floor(STAIRS.south - z), STAIRS.south - STAIRS.lip - 1) : -1;
 // The island below and to the east, seen from the terrace: hills [x, z, height over the sea, radius]; tools/temple.py builds
 // the same land. The first four hold the four fires: the meadow's ruin, a ridge, the temple hill, the shore.
-export const HILLS = [[150, -95, 34, 34], [212, -132, 52, 30], [262, -62, 60, 28], [186, -22, 26, 36], [205, -75, 14, 95]];
+export const HILLS = [[150, -112, 21, 46], [210, -152, 27, 50], [268, -82, 36, 38], [190, -50, 17, 56], [215, -100, 11, 110]];
 export function islandHeight(x, z) {
   let h = -5;
   for (const [hx, hz, top, radius] of HILLS) h = Math.max(h, top * Math.exp(-((x - hx) ** 2 + (z - hz) ** 2) / radius ** 2) - 5 + 5 * Math.exp(-((x - hx) ** 2 + (z - hz) ** 2) / (radius * 1.6) ** 2));
   return h;
 }
 // The four fires: [x, z, height of the fire's foot over the sea]
-export const ISLAND = HILLS.slice(0, 4).map(([x, z], i) => { const fx = x + [6, -4, 9, 3][i]; return [fx, z, islandHeight(fx, z)]; });
+export const ISLAND = HILLS.slice(0, 4).map(([x, z], i) => { const fx = x + [8, -10, 12, 6][i]; return [fx, z, islandHeight(fx, z)]; });
 const STONE = 1.2;
 // The gates as the level has them (colliders of land.js), and how tall the court's slab stands when shut.
 export const GATES = { court: { x: 9.6, z: -135, hx: .4, hz: 3.6, tall: 2.6 }, smoke: { x: 39.6, z: -135, hx: .4, hz: 3.6 } };                                   // width of a step stone

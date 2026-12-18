@@ -8,7 +8,7 @@ import { air } from '../../mood.js';
 import { makeFires } from './fire.js';
 import { makeStorm } from './storm.js';
 import { makeShots } from './shots.js';
-import { GATES, ISLAND, layout } from './layout.js';
+import { GATES, ISLAND, islandHeight, layout } from './layout.js';
 import { byPiece, instances, kitGeometry } from './place.js';
 import { camera } from './camera.js';
 import { mood } from './mood.js';
@@ -67,17 +67,21 @@ export async function build(kit, { temple: file }, breathe) {
   // Cliff: darker than the cut stone, its strata in bands, the flat tops pale and wet, the cracks deep.
   const cliff = stone({ tint: 0x58607a, moss: 0, key: 'temple-rock', ...LIT, uniforms: lamps,
     albedo: 'diffuseColor.rgb *= mix(.5, 1.25, smoothstep(.45, .9, n.y)) * (.8 + .35 * vnoise(vec2(vAt.y * 2.6, vAt.x * .08 + vAt.z * .08))); ao *= mix(.55, 1., smoothstep(.2, .7, vStone.r));' });
+  // The island far below: dark land that stands against the sea's shine.
+  const far = stone({ tint: 0x343a4c, moss: 0, key: 'temple-island', ...LIT, uniforms: lamps });
   const lost = new Array(METRES).fill(1e9), uniforms = { uLost: { value: lost }, uTick: { value: 0 }, ...lamps };
   const falling = stone({ tint: NIGHT, moss: 0, key: 'temple-crumble', ...LIT, vertexHead: CRUMBLE_HEAD, vertex: CRUMBLE, uniforms });
 
   for (const name of PIECES) {
     const mesh = parts[name], land = name === 'island';
-    mesh.material = land ? cliff : rock;
+    mesh.material = land ? far : rock;
     mesh.castShadow = !land;
     mesh.receiveShadow = true;
     group.add(mesh);
   }
   const placed = layout();
+  // On the island each beacon burns in a great stone bowl.
+  placed.braziers.push(...ISLAND.map(([x, z, y]) => ({ piece: 'k_brazier', x, y: SEA + y - .3, z, sx: 3.2, sy: 1.4, sz: 3.2, yaw: 0, tilt: 0 })));
   for (const list of [placed.steps, placed.flags, placed.walls, placed.copes, placed.rocks, placed.braziers, placed.posts]) {
     for (const [piece, stones] of Object.entries(byPiece(list))) // Floors and the mountain's rocks take shadows but cast none: the shadow pass stays small on a phone.
     group.add(instances(shape(piece), list === placed.rocks ? cliff : rock, stones, list !== placed.rocks && list !== placed.flags));
@@ -96,15 +100,17 @@ export async function build(kit, { temple: file }, breathe) {
 
   // Fires: braziers, the island's four with their reflections, the smoke of each that dies.
   const flames = [
-    ...placed.braziers.map(b => ({ x: b.x, y: b.y + 1.12, z: b.z, size: .9 })),
-    ...ISLAND.map(([x, z, y]) => ({ x, y: SEA + y - 1, z, size: 9 })),
+    ...placed.braziers.slice(0, -ISLAND.length).map(b => ({ x: b.x, y: b.y + 1.12, z: b.z, size: .9 })),
+    ...ISLAND.map(([x, z, y]) => ({ x, y: SEA + y + 1.4, z, size: 5.5 })),
     ...ISLAND.map(([x, z]) => {
-      // On open water between the island's shore and the terrace, where the eye is.
+      // On the water just off the shore, between the fire and the terrace where the eye is.
       const d = Math.hypot(25 - x, -135 - z);
-      return { x: x + (25 - x) / d * 62, y: SEA + .15, z: z + (-135 - z) / d * 62, size: 13, kind: 1 };
+      let k = 0;
+      while (k < d && islandHeight(x + (25 - x) / d * k, z + (-135 - z) / d * k) > -3.5) k += 4;
+      return { x: x + (25 - x) / d * (k + 6), y: SEA + .15, z: z + (-135 - z) / d * (k + 6), size: 7, kind: 1 };
     }),
-    ...ISLAND.map(([x, z, y]) => ({ x, y: SEA + y + 8, z, size: 26, kind: 2, life: 0 })),
-    ...ISLAND.map(([x, z, y]) => ({ x, y: SEA + y + 1.5, z, size: 90, kind: 3 }))
+    ...ISLAND.map(([x, z, y]) => ({ x, y: SEA + y + 5, z, size: 16, kind: 2, life: 0 })),
+    ...ISLAND.map(([x, z, y]) => ({ x, y: SEA + y + .6, z, size: 60, kind: 3 }))
   ];
   // Smoke that rises off the Shadow's hem and gathers before it stands up; it follows the body.
   const hemAt = flames.length;
@@ -112,7 +118,7 @@ export async function build(kit, { temple: file }, breathe) {
   // The wall of smoke that shuts the door court once the Shadow is up.
   const smokeAt = flames.length;
   for (let i = 0; i < 4; i++) flames.push({ x: GATES.smoke.x + (i % 2) * .3, y: land.height(GATES.smoke.x, GATES.smoke.z) - .6, z: GATES.smoke.z - 2.7 + i * 1.8, size: 3.2, kind: 2, life: 0 });
-  const fires = makeFires(flames), first = placed.braziers.length, island = ISLAND.length;
+  const fires = makeFires(flames), first = placed.braziers.length - ISLAND.length, island = ISLAND.length;
   // The open door: a deep warm glow behind the frames, the one light the whole climb looks up to.
   const portal = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 8.3).translate(0, 4.15, 0), new THREE.ShaderMaterial({
     uniforms: { uPower: { value: 1 }, uTime: kit.shared.uTime }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
@@ -140,7 +146,9 @@ export async function build(kit, { temple: file }, breathe) {
     return beam;
   });
 
-  const sea = new THREE.Mesh(new THREE.PlaneGeometry(2400, 2400), toon({ key: 'temple-sea', color: 0x0b1c28 }));
+  const sea = new THREE.Mesh(new THREE.PlaneGeometry(16000, 16000), toon({ key: 'temple-sea', color: 0x0b1c28,
+    // The sea far below takes the sky: a faint shine that the dark land stands against.
+    after: 'outgoingLight = outgoingLight * .6 + skyColor(normalize(reflect(-v, vec3(0., 1., 0.)) + vec3(0., .02, 0.))) * (.8 + 1.2 * pow(1. - max(v.y, 0.), 3.)) + uStormColor * uStorm * .15;\n// Far out it is the sky at the horizon, so the sea has no edge.\nvec3 way = vAt - cameraPosition; outgoingLight = mix(outgoingLight, skyColor(normalize(vec3(way.x, 0., way.z))), smoothstep(600., 2500., length(way.xz)));' }));
   sea.rotation.x = -Math.PI / 2;
   sea.position.y = SEA;
   group.add(sea);
@@ -168,7 +176,7 @@ export async function build(kit, { temple: file }, breathe) {
 
   const shot = makeShots();
   const hemMatrix = new THREE.Matrix4(), isShadow = e => e.type === 'shadow';
-  const sources = [...placed.braziers.map(b => ({ x: b.x, y: b.y + 1.5, z: b.z, power: 1 })), { x: 52, y: 36, z: -151, power: 1.6, door: true }];
+  const sources = [...placed.braziers.slice(0, -ISLAND.length).map(b => ({ x: b.x, y: b.y + 1.5, z: b.z, power: 1 })), { x: 52, y: 36, z: -151, power: 1.6, door: true }];
   const order = new Int8Array(sources.length);
   let hx = 0, hz = 0;
   const away = i => (sources[i].x - hx) ** 2 + (sources[i].z - hz) ** 2, nearer = (a, b) => away(a) - away(b);

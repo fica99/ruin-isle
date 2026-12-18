@@ -31,6 +31,13 @@ export function makeShots() {
       at.set(hero.x + (tall ? .5 : 1.4), hero.y + 1.5, hero.z + (tall ? 7.5 : 6));
       to.set(TEMPLE.x * (tall ? .12 : .35), TEMPLE.y * .55 + hero.y * .45, TEMPLE.z * .5 + hero.z * .5);
       lens = tall ? 58 : 44;
+    } else if (step === 'terrace' && (story.fireTick === null || run.tick - story.fireTick > 170)) {
+      // Between the fires the eye drifts a little toward the island below; the hand still wins.
+      want = .28;
+      const dx = 215 - hero.x, dz = -100 - hero.z, d = Math.hypot(dx, dz);
+      at.set(hero.x - dx / d * 7, hero.y + 3.2, hero.z - dz / d * 7);
+      to.set(hero.x + dx / d * 18, hero.y - 2.5, hero.z + dz / d * 18);
+      lens = 46;
     } else if (step === 'terrace' && story.fireTick !== null) {
       // A fire dies: the eye turns to it for a moment, from over the hero's shoulder.
       const since = run.tick - story.fireTick, index = Math.max(0, story.fires.lastIndexOf(0));
