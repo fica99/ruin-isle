@@ -741,7 +741,7 @@ async function openLab() {
   lab = createLab({
     rig, pace, input, advance, pick, canPick, motion, now: clock.now,
     start: part => send({ type: 'lab-start', part }), stop: () => { if (playable(flow) || flow.state === 'choosing') send({ type: 'pause' }); },
-    unlock: () => sound.unlock(), settled: () => sound.settled(), get sound() { return sound.state; },
+    unlock: () => sound.unlock(), settled: () => sound.settled(), get sound() { return settings.music === 0 && settings.effects === 0 ? 'off' : sound.state; },
     get run() { return run; }, get state() { return flow.state; }, get view() { return view; }, get scene() { return scene; }, get focus() { return screens.focusIndex; },
     get opened() { return opened; }
   });
