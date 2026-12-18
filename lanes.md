@@ -19,3 +19,4 @@ Departure: from 17 Dec ~23:00 three lanes run (stage finishing, lab in review, t
 - chain: stage fixed (22, memory cap, tiers test) and restacked onto b2e38dc -> ea3ed3c, floor PASS. sound CI green at 2ccd057 (run 50237875354). shell fixed (de0ae1a). lab: fixing; restack onto ea3ed3c queued.
 - chain: lab fixed (12, 19, 20, 23, notes) and restacked onto ea3ed3c -> b8d76de, floor PASS, CI green. temple next.
 - chain: temple fixed (2, 5, 6, 18 fall, gate slab from 'opening') and restacked onto b8d76de -> 74e5b8b, floor PASS, CI green (50245783333). sound next.
+- chain: sound restacked onto 74e5b8b -> 5cb9198, floor PASS, CI green. shell last.
