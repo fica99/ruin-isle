@@ -137,3 +137,4 @@ The Shadow is a hooded shape of smoke about 6 m high with two ember slits; at it
 - 18 Dec 2026, for shell from temple: hide hearts where rules.hearts is false; a 'Jump' hint before the hole (the gap reads small on a phone).
 - 18 Dec 2026: the speed page measures with sound on after `sound.settled()` (sound's offline renders done), shows 'Preparing sound' and its length. Codex write runs can leave folders others cannot delete (.local/play): keep them out of its way.
 - 18 Dec 2026, from sound: `new AudioContext()` costs 50-230 ms in Chrome on Windows and must happen in the first trusted press. The FTUE's opening holds still until the first input so that long frame shows nothing moving.
+- 18 Dec 2026, driver: three look fixes found in the shell's live test go into the shell's PR, though they touch temple files (opening framing, the fall shot, feet on the shore), to avoid restacking the whole stack; the temple lane is closed. The braziers by the temple stay lit.
