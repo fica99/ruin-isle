@@ -66,8 +66,8 @@ function waterReady(flow, field) {
 }
 
 function newRun(flow) {
-  return enter(flow, 'loading', [{ type: 'save', checkpoint: null }, { type: 'load', stage: 'temple' }],
-    { level: 'temple', stage: 'temple', checkpoint: false, at: null, resume: null, water: emptyWater() });
+  return enter(flow, 'loading', [{ type: 'save', checkpoint: null }, { type: 'resume', level: 'temple' }, { type: 'load', stage: 'temple' }],
+    { level: 'temple', stage: 'temple', checkpoint: false, at: null, resume: 'temple', water: emptyWater() });
 }
 
 function skip(flow) {
@@ -143,6 +143,8 @@ export function next(flow, event) {
         flow: { ...flow, checkpoint: true }, effects: [{ type: 'save', checkpoint: event.value }]
       };
       break;
+    case 'save-updated':
+      return { flow: { ...flow, checkpoint: !!event.checkpoint, seen: !!event.seen }, effects: [] };
     case 'offer':
       if (state === 'playing') return enter(flow, 'choosing');
       break;
@@ -166,7 +168,11 @@ export function next(flow, event) {
         if (event.choice === 'settings') return open(flow, 'settings');
         if (event.choice === 'skip' && inTemple(flow)) return skip(flow);
         // The menu is not play: a reload from it must open the menu again.
-        if (event.choice === 'main' && !inTemple(flow)) return enter(flow, 'menu', [{ type: 'resume', level: null }], { fresh: false });
+        if (event.choice === 'main' && !inTemple(flow)) {
+          const effects = [{ type: 'resume', level: null }];
+          if (event.down) effects.push({ type: 'start', level: 'meadow', from: 'shore' });
+          return enter(flow, 'menu', effects, { fresh: !!event.down });
+        }
       }
       break;
     case 'back':
@@ -192,7 +198,8 @@ export function next(flow, event) {
     case 'lost': {
       // Settings opened from a pause still stand on a run: what lies at the bottom of the stack decides.
       const under = flow.stack[0] ?? state;
-      const level = ['playing', 'prologue', 'choosing'].includes(under) ? flow.level : null;
+      const level = under === 'loading' ? (flow.stage === 'temple' ? 'temple' : flow.resume)
+        : ['playing', 'prologue', 'choosing'].includes(under) ? flow.level : null;
       return enter(flow, 'loading', [{ type: 'resume', level }, { type: 'reload' }]);
     }
   }

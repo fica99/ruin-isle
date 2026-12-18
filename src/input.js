@@ -53,6 +53,7 @@ export function createInput({ surface, stick, strikeButton, dashButton, jumpButt
 
   window.addEventListener('keydown', e => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.target.matches?.('#pause, #skip') && ['Space', 'Enter'].includes(e.code)) return;
     const known = menuKeys[e.code] || strikeKeys.has(e.code) || dashKeys.has(e.code) || turnKeys.has(e.code);
     if (!known) return;
     e.preventDefault();
@@ -177,13 +178,13 @@ export function createInput({ surface, stick, strikeButton, dashButton, jumpButt
     const busy = p => p.buttons.some(b => b.pressed) || p.axes.slice(0, 4).some(a => Math.abs(a) > .3);
     const now = pads.find(busy) ?? pads.find(p => p.index === padIndex) ?? pads[0];
     if (!now) { endHold('pad'); checkHold(); return; }
-    if (now.index !== padIndex) { endHold('pad'); padIndex = now.index; padWas = null; padAxes = []; }
+    if (now.index !== padIndex) { endHold('pad'); padIndex = now.index; padWas = {}; padAxes = []; }
     const axis = (a, b) => {
       const x = now.axes[a] || 0, y = now.axes[b] || 0, l = Math.hypot(x, y), gain = l > .18 ? Math.min(1, (l - .18) / .78) / l : 0;
       return [x * gain, y * gain];
     };
     const is = i => !!now.buttons[i]?.pressed, b = { a: is(0), b: is(1), x: is(2), y: is(3), start: is(9), up: is(12), down: is(13), left: is(14), right: is(15) };
-    const was = padWas ?? b, hit = k => b[k] && !was[k];
+    const was = padWas ?? {}, hit = k => b[k] && !was[k];
     [pad.x, pad.z] = axis(0, 1);
     [pad.cx, pad.cy] = axis(2, 3);
     // A stick that rests off its centre must not take the game away from the keyboard: only a change counts.

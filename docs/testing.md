@@ -13,7 +13,7 @@
 | Перед PR, вся игра | `uv run --no-project --with playwright python check.py` | Весь луг клавиатурой, геймпадом и пальцем |
 | Сыграть руками или агентом | `npm run play -- start`, потом `look`, `do`, `stop` | Настоящая игра в браузере. Игра ждёт между командами |
 | Скорость на этом компьютере | `npm run bench` | Кадры в секунду, пропуски, самая долгая пауза. Размеры из `tools/devices.json` |
-| Скорость на любом устройстве | открыть `/?lab=bench` | Игра сама проходит первый запуск (храм, берег, луг), около двух минут, и пишет ответ: «Steady», «Almost steady» или «Not steady» |
+| Скорость на любом устройстве | открыть `/?lab=bench` | Игра сама проходит храм, берег и луг, меряет каждый участок и пишет худший из ответов: «Steady», «Almost steady» или «Not steady» |
 
 На каждый PR GitHub сам запускает `npm test`, `npm run fights`, сборку и `smoke` (файл `.github/workflows/check.yml`). Скорость там не меряется: у GitHub нет видеокарты.
 
@@ -83,16 +83,17 @@
 | Сундуки и каждый подарок | `sim.test.js`: «cards freeze offers…»; `check.py`; `smoke` |
 | Осыпь лестницы | `sim-temple.test.js`: «the stairs crumble…» |
 | Четыре огня | `sim-temple.test.js`: «a careful player and a clumsy one…» |
-| Пролог от лестницы до моря | `sim-temple.test.js`; `fights`: уровень `temple`; `check.py temple temple_touch ftue` |
+| Пролог от лестницы до моря | `sim-temple.test.js`; `fights`: уровень `temple`; `check.py temple ftue` |
+| Подъём по лестнице пальцем | `check.py temple_touch` |
 | Сохранения | `sim-levels.test.js`; `sim-temple.test.js`: «each temple step survives JSON…»; `save.test.js`: «the save round-trips and broken values count as none»; `check.py ftue second pause` |
 | Запись игры | `lab.test.js`: «a recording replays tick for tick» |
 | Пауза | `check.py focus pause`; `smoke`; `flow.test.js`: «pause and settings return to the place they came from» |
 | Темп кадров | `pace.test.js`; `npm run bench`; `/?lab=bench` |
-| Первый запуск (FTUE) | `check.py ftue` (весь пролог клавиатурой, вода, берег, меню; картинка стоит до первого нажатия); `check.py second`; `smoke ftue`; `flow.test.js`: «first launch goes from the prologue through the water and the shore to the meadow» |
-| Пропуск | `check.py skip` (удержание Enter в прологе; одно нажатие на берегу); `flow.test.js`: «skip works from every step of the prologue and from its pause and settings» |
-| Берег | `check.py ftue skip`; `smoke ftue`; `flow.test.js`: «first launch goes from the prologue through the water and the shore to the meadow» |
+| Первый запуск (FTUE) | `check.py ftue` (весь пролог клавиатурой, вода, берег, меню; картинка стоит до первого нажатия); `check.py second`; `flow.test.js`: «first launch goes from the prologue through the water and the shore to the meadow» |
+| Пропуск | `check.py skip` (удержание Enter в прологе; одно нажатие на берегу); `smoke ftue` (первый запуск до меню через удержание Enter); `flow.test.js`: «skip works from every step of the prologue and from its pause and settings» |
+| Берег | `check.py ftue skip`; `flow.test.js`: «first launch goes from the prologue through the water and the shore to the meadow» |
 | Главное меню | `check.py menu second pause keys`; `flow.test.js`: «second launch opens the menu and continue restores the checkpoint» |
 | Настройки | `check.py second pause menu`; `flow.test.js`: «pause and settings return to the place they came from»; `save.test.js`: «the save round-trips and broken values count as none» |
 | Звук после первого нажатия | `smoke: sound`; `play.py sound` (сцена музыки и все звуки, которые прозвучали) |
-| Скорость всего первого запуска | `npm run bench`, `/?lab=bench`: храм, падение, берег, луг; время за тёмной водой считается отдельно |
-| Потеря картинки (lost context) | `check.py lost`; `flow.test.js`: «a lost graphics context reloads into the checkpoint» |
+| Скорость всего первого запуска | `npm run bench`, `/?lab=bench`: осыпь и прыжок на лестнице, двор, четыре огня, Тень, падение, берег и луг; время за тёмной водой считается отдельно |
+| Потеря картинки (lost context) | `check.py lost` (после перезагрузки игра идёт с сохранённого шага `puzzle`); `flow.test.js`: «a lost graphics context reloads into the checkpoint» |

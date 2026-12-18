@@ -2,7 +2,7 @@ import { readCheckpoint } from '../sim.js';
 
 export const SAVE_KEY = 'ruin-isle.save', RESUME_KEY = 'ruin-isle.resume';
 
-const empty = () => ({ seen: false, checkpoint: null });
+const empty = () => ({ seen: false, checkpoint: null, n: 0 });
 
 function meadowCheckpoint(value) {
   const saved = readCheckpoint(value);
@@ -15,8 +15,9 @@ function decode(raw) {
   try { value = JSON.parse(raw); } catch { return empty(); }
   if (!value || typeof value !== 'object' || Array.isArray(value) || value.v !== 1 ||
     value.ftue !== undefined && value.ftue !== 'seen' ||
-    Object.keys(value).some(key => !['v', 'ftue', 'checkpoint'].includes(key))) return empty();
-  return { seen: value.ftue === 'seen', checkpoint: meadowCheckpoint(value.checkpoint) };
+    value.n !== undefined && (!Number.isSafeInteger(value.n) || value.n < 0) ||
+    Object.keys(value).some(key => !['v', 'ftue', 'checkpoint', 'n'].includes(key))) return empty();
+  return { seen: value.ftue === 'seen', checkpoint: meadowCheckpoint(value.checkpoint), n: value.n ?? 0 };
 }
 
 function load(storage) {
@@ -30,12 +31,13 @@ export function readSave(storage) {
   try { return load(storage); } catch { return empty(); }
 }
 
-export function writeSave(storage, { seen, checkpoint } = {}) {
+export function writeSave(storage, { seen, checkpoint } = {}, known = 0) {
   try {
     const saved = load(storage);
+    if (checkpoint !== undefined && saved.n > known) return false;
     if (seen !== undefined) saved.seen = !!seen;
     if (checkpoint !== undefined) saved.checkpoint = meadowCheckpoint(checkpoint);
-    storage.setItem(SAVE_KEY, JSON.stringify({ v: 1, ftue: saved.seen ? 'seen' : undefined, checkpoint: saved.checkpoint ?? undefined }));
+    storage.setItem(SAVE_KEY, JSON.stringify({ v: 1, n: saved.n + 1, ftue: saved.seen ? 'seen' : undefined, checkpoint: saved.checkpoint ?? undefined }));
     return true;
   } catch { return false; }
 }

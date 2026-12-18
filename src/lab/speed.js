@@ -7,14 +7,15 @@ const LIMITS = [
   { verdict: 'Not steady', fps: 0, missed: Infinity, longest: Infinity, slow: true }
 ];
 // The route is a first launch: the temple, its fall into the water, the shore, then the meadow.
-// A part with `until` plays by itself and ends when the game reaches that state. `after: 'water'` goes on from the
+// A part with `until` ends at a game state or story step. `after: 'water'` goes on from the
 // part before and measures from the end of the dark water: behind the veil the next place is built, and no picture is
 // shown, so that time is reported apart (the veil's bubbles move on the compositor).
-const ROUTE = { v: 2, parts: [
-  { level: 'temple', step: 'climb', seed: 7, seconds: 12, bot: 'walker', name: 'Temple stairs' },
+const ROUTE = { v: 3, parts: [
+  { level: 'temple', step: 'climb', seed: 7, seconds: 50, until: { step: 'fight' }, bot: 'walker', name: 'Temple stairs' },
   { level: 'temple', step: 'fight', seed: 7, seconds: 12, bot: 'walker', name: 'Temple court' },
-  { level: 'temple', step: 'shadow', seed: 7, seconds: 12, bot: 'careful', name: 'The Shadow' },
-  { level: 'temple', step: 'fall', seed: 7, seconds: 20, until: 'water', bot: 'idle', name: 'The fall' },
+  { level: 'temple', step: 'terrace', seed: 7, seconds: 30, until: { step: 'shadow' }, bot: 'walker', name: 'Temple terrace' },
+  { level: 'temple', step: 'shadow', seed: 7, seconds: 35, until: { step: 'fall' }, bot: 'careful', name: 'The Shadow' },
+  { level: 'temple', step: 'fall', seed: 7, seconds: 20, until: 'water', carry: true, bot: 'idle', name: 'The fall' },
   { level: 'meadow', after: 'water', seconds: 20, until: 'menu', bot: 'idle', name: 'The shore' },
   { level: 'meadow', from: 'shore', seed: 7, seconds: 8, bot: 'walker', name: 'Meadow from the cove' },
   { level: 'meadow', step: 'grass', seed: 7, seconds: 11, bot: 'walker', name: 'Meadow grass' },
@@ -68,6 +69,9 @@ function summarize({ gaps, cpu, drawn, missed, elapsed, longest }) {
     longest: round(longest), p50: percentile(gaps, .5), p95: percentile(gaps, .95), p99: percentile(gaps, .99),
     cpuP50: percentile(cpu, .5), cpuP95: percentile(cpu, .95) };
 }
+
+const rating = part => LIMITS.findIndex(limit => part.fps >= limit.fps && part.missedShare <= limit.missed &&
+  part.longest <= limit.longest && (!part.slow || limit.slow));
 
 function collect(total, part) {
   for (const key of ['drawn', 'missed', 'elapsed']) total[key] += part[key];
@@ -194,9 +198,9 @@ export function createLab(game) {
     route = ROUTE.parts;
     skipped = [];
     // ?lab=bench&short is the smoke route: eight seconds on the temple stairs.
-    if (params.has('short')) route = [{ ...route[0], seconds: 8 }];
+    if (params.has('short')) route = [{ ...route[0], seconds: 8, until: undefined }];
     totalSeconds = route.reduce((sum, part) => sum + part.seconds, 0);
-    get('#speed-duration').textContent = `The game plays itself and measures how smoothly it runs for about ${totalSeconds} seconds.`;
+    get('#speed-duration').textContent = `The game plays itself and measures how smoothly it runs for up to ${totalSeconds} seconds.`;
     title.hidden = true;
     panel.hidden = false;
     api.state = 'ready';
@@ -212,6 +216,7 @@ export function createLab(game) {
     intro.hidden = true;
     status.textContent = '';
     api.result = null;
+    bot = null;
     api.state = 'running';
     // Sound is measured too, but not while its buffers are still being rendered: a player hears none of that time either.
     const since = performance.now();
@@ -236,7 +241,7 @@ export function createLab(game) {
 
   function restartPart() {
     memory = newMemory(current.part.seed);
-    if (!current.part.after) game.start(current.part);
+    if (!current.part.after && !current.part.carry) game.start(current.part);
   }
 
   function startPart(now) {
@@ -283,9 +288,11 @@ export function createLab(game) {
     current.slots[i] = sampled ? slot : 0;
     if (sampled && slot && current.firstPictureMs === null) current.firstPictureMs = round(Math.max(0, now - current.start));
     current.slow ||= game.pace.slow;
+    const until = current.part.until;
+    const reached = typeof until === 'string' ? until === game.state : !!until && until.step === game.run?.stepName;
     const late = now >= current.start + current.part.seconds * 1000;
-    if (late && current.part.until && current.part.until !== game.state) return finish(`${current.part.name} did not reach its end in time.`);
-    if (late || current.part.until === game.state) {
+    if (late && until && !reached) return finish(`${current.part.name} did not reach its end in time.`);
+    if (late || reached) {
       current.end = now;
       // `pixels` is the drawn picture's side against the canvas's CSS size.
       const { level, pixels } = game.view.frame;
@@ -316,19 +323,20 @@ export function createLab(game) {
       const data = readPart(record);
       collect(steady, data.steady);
       collect(change, data.change);
-      return { ...record.part, ...summarize(data.steady), afterChange: summarize(data.change),
+      const part = { ...record.part, ...summarize(data.steady), afterChange: summarize(data.change),
         picture: record.picture, screenHz: record.screenHz, slow: record.slow, firstPictureMs: record.firstPictureMs };
+      return { ...part, verdict: LIMITS[rating(part)].verdict };
     });
-    const worst = [...parts].sort((a, b) => b.missedShare - a.missedShare || b.longest - a.longest || b.p95 - a.p95)[0];
+    const worst = [...parts].sort((a, b) => rating(b) - rating(a) || b.missedShare - a.missedShare || b.longest - a.longest || b.p95 - a.p95)[0];
     const stats = summarize(steady), slow = parts.some(part => part.slow);
-    const { verdict } = LIMITS.find(limit => stats.fps >= limit.fps && stats.missedShare <= limit.missed &&
-      stats.longest <= limit.longest && (!slow || limit.slow));
+    const { verdict } = worst;
     return { verdict, ...stats, afterChange: summarize(change), picture: worst.picture, screenHz: worst.screenHz,
       worst: worst.name, slow, parts };
   }
 
   function finish(error) {
     cancelAnimationFrame(raf);
+    bot = null;
     preparing.hidden = true;
     const wasRunning = api.state === 'running';
     if (!error && records.some(record => record.firstPictureMs === null)) error = 'No usable pictures were measured.';
@@ -363,13 +371,14 @@ export function createLab(game) {
       return cell;
     }));
     metrics.hidden = !!error;
-    summary.textContent = error ? `${error} Use Again to retry.` : `Worst place · ${result.worst}. After a change of place · ${pct(result.afterChange.missedShare)} missed, ${ms(result.afterChange.longest)} longest pause. Behind the dark water · ${round(result.water.seconds)} s, ${ms(result.water.longest)} longest pause.`;
+    summary.textContent = error ? `${error} Use Again to retry.` : `Worst place · ${result.worst}. After a change of place · ${pct(result.afterChange.missedShare)} missed, ${ms(result.afterChange.longest)} longest pause. Behind the dark water · ${round(result.water.seconds)} s, ${ms(result.water.longest)} longest pause. ${result.parts.map(part => `${part.name} · ${part.verdict}`).join('. ')}.`;
     timingLine.hidden = !!error;
     timingLine.textContent = error ? '' : `${result.missed} missed slots · Picture gaps p50 ${ms(result.p50)}, p95 ${ms(result.p95)}, p99 ${ms(result.p99)}`;
     details.textContent = [card, browser, `${screen.width} × ${screen.height} screen @${devicePixelRatio}`,
       `${innerWidth} × ${innerHeight} viewport`, result.screenHz && `${result.screenHz} Hz`,
       result.emulated && 'Emulated size, not a phone', result.automated && 'Automated', webkit && 'Playwright WebKit is not Safari',
       result.gameVersion && `Game ${result.gameVersion}`, `Route v${ROUTE.v}`,
+      `sound ${result.sound}`,
       result.skipped.length && `Skipped (stage unavailable) · ${result.skipped.join(', ')}`].filter(Boolean).join(' · ');
     text = [heading.textContent, ...values.map(([value, label]) => `${label}: ${value}`), summary.textContent, timingLine.textContent, details.textContent].join('\n');
     copy.hidden = !!error;
@@ -415,5 +424,5 @@ export function createLab(game) {
   portrait.addEventListener('change', () => interrupt('The screen turned.'));
 
   return { speed: true, get measuring() { return api.state === 'running'; }, ready, failed: finish, picture,
-    order: run => bot?.(run, memory), stepped() {}, chose() {} };
+    order: run => api.state === 'running' ? bot?.(run, memory) : undefined, stepped() {}, chose() {} };
 }

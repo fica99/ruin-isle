@@ -15,29 +15,32 @@ function memory() {
 
 test('the save round-trips and broken values count as none', () => {
   const storage = memory(), saved = checkpoint(createRun({ level: 'meadow', step: 'court' }));
-  const empty = { seen: false, checkpoint: null };
+  const empty = { seen: false, checkpoint: null, n: 0 };
   assert.deepEqual(readSave(storage), empty);
   assert.equal(writeSave(storage, { seen: true }), true);
-  assert.equal(writeSave(storage, { checkpoint: saved }), true);
-  assert.deepEqual(readSave(storage), { seen: true, checkpoint: saved });
-  assert.deepEqual(JSON.parse(storage.getItem(SAVE_KEY)), { v: 1, ftue: 'seen', checkpoint: saved });
-  assert.equal(writeSave(storage, { checkpoint: null }), true);
-  assert.deepEqual(readSave(storage), { seen: true, checkpoint: null });
+  const old = readSave(storage);
+  assert.equal(writeSave(storage, { checkpoint: saved }, old.n), true);
+  assert.deepEqual(readSave(storage), { seen: true, checkpoint: saved, n: 2 });
+  assert.deepEqual(JSON.parse(storage.getItem(SAVE_KEY)), { v: 1, ftue: 'seen', checkpoint: saved, n: 2 });
+  assert.equal(writeSave(storage, { checkpoint: null }, old.n), false);
+  assert.deepEqual(readSave(storage), { seen: true, checkpoint: saved, n: 2 });
+  assert.equal(writeSave(storage, { checkpoint: null }, readSave(storage).n), true);
+  assert.deepEqual(readSave(storage), { seen: true, checkpoint: null, n: 3 });
 
   storage.setItem(SAVE_KEY, JSON.stringify({ v: 1, ftue: 'seen', checkpoint: { ...saved, seed: -1 } }));
-  assert.deepEqual(readSave(storage), { seen: true, checkpoint: null });
+  assert.deepEqual(readSave(storage), { seen: true, checkpoint: null, n: 0 });
   const temple = checkpoint(createRun({ level: 'temple' }));
   for (const raw of ['not JSON', '{"v":2,"ftue":"seen"}', '[]', '{"other":1}', '{"v":1,"ftue":true}', '{"v":1,"ftue":"seen","other":1}',
-    JSON.stringify({ v: 1, checkpoint: temple }), 'x'.repeat(70 * 1024)]) {
+    '{"v":1,"n":-1}', '{"v":1,"n":1.5}', '{"v":1,"n":"2"}', JSON.stringify({ v: 1, checkpoint: temple }), 'x'.repeat(70 * 1024)]) {
     storage.setItem(SAVE_KEY, raw);
     assert.deepEqual(readSave(storage), empty);
   }
   storage.removeItem(SAVE_KEY);
   storage.setItem('ruin-isle.visited', 'yes');
-  assert.deepEqual(readSave(storage), { seen: true, checkpoint: null });
+  assert.deepEqual(readSave(storage), { seen: true, checkpoint: null, n: 0 });
   assert.equal(writeSave(storage, { checkpoint: saved }), true);
   assert.equal(storage.getItem('ruin-isle.visited'), 'yes');
-  assert.deepEqual(readSave(storage), { seen: true, checkpoint: saved });
+  assert.deepEqual(readSave(storage), { seen: true, checkpoint: saved, n: 1 });
 
   for (const level of ['meadow', 'temple', null]) {
     writeResume(storage, level);

@@ -92,7 +92,7 @@ test('second launch opens the menu and continue restores the checkpoint', () => 
   assert.equal(game.flow.back, 'menu');
   assert.deepEqual(game.send('confirm-no'), [{ type: 'focus', state: 'menu' }]);
   game.send('menu', { choice: 'new' });
-  assert.deepEqual(game.send('confirm-yes'), [{ type: 'save', checkpoint: null }, { type: 'load', stage: 'temple' }]);
+  assert.deepEqual(game.send('confirm-yes'), [{ type: 'save', checkpoint: null }, { type: 'resume', level: 'temple' }, { type: 'load', stage: 'temple' }]);
   assert.equal(game.flow.state, 'loading');
   assert.equal(game.flow.level, 'temple');
   assert.equal(game.flow.checkpoint, false);
@@ -112,6 +112,16 @@ test('second launch opens the menu and continue restores the checkpoint', () => 
   fresh.send('pause-menu', { choice: 'main' });
   assert.deepEqual(fresh.send('menu', { choice: 'continue' }), [
     { type: 'start', level: 'meadow', from: 'shore' }, { type: 'resume', level: 'meadow' }
+  ]);
+  fresh.send('pause');
+  assert.deepEqual(fresh.send('pause-menu', { choice: 'main', down: true }), [
+    { type: 'resume', level: null }, { type: 'start', level: 'meadow', from: 'shore' }, { type: 'focus', state: 'menu' }
+  ]);
+  assert.equal(fresh.flow.fresh, true);
+  fresh.send('save-updated', { seen: true, checkpoint: saved });
+  assert.equal(fresh.flow.checkpoint, true);
+  assert.deepEqual(fresh.send('menu', { choice: 'continue' }), [
+    { type: 'start', level: 'meadow', checkpoint: true }, { type: 'resume', level: 'meadow' }
   ]);
 });
 
@@ -177,6 +187,16 @@ test('pause and settings return to the place they came from', () => {
 });
 
 test('a lost graphics context reloads into the checkpoint', () => {
+  for (const [options, level] of [[{}, 'temple'], [{ seen: true, resume: 'temple' }, 'temple'],
+    [{ seen: true, checkpoint: saved, resume: 'meadow' }, 'meadow'], [{ seen: true, checkpoint: saved }, null]]) {
+    const loading = drive(make(options));
+    loading.send('boot');
+    assert.deepEqual(loading.send('lost'), [{ type: 'resume', level }, { type: 'reload' }]);
+  }
+  const restart = boot({ seen: true, checkpoint: saved });
+  restart.send('menu', { choice: 'new' });
+  restart.send('confirm-yes');
+  assert.deepEqual(restart.send('lost'), [{ type: 'resume', level: 'temple' }, { type: 'reload' }]);
   const game = boot({ seen: true, checkpoint: saved });
   game.send('menu', { choice: 'continue' });
   assert.deepEqual(game.send('lost'), [{ type: 'resume', level: 'meadow' }, { type: 'reload' }]);

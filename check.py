@@ -286,7 +286,7 @@ def wait_state(page, *states, timeout=40000):
     page.wait_for_function('states => states.includes(window.__game?.state)', arg=states, timeout=timeout)
 
 
-def open_page(browser, url, size=(1440, 900), touch=False, pad=False, second=False, trace=False, states=('playing',), **more):
+def open_page(browser, url, size=(1440, 900), touch=False, pad=False, second=False, trace=False, states=('playing',), saved=None, **more):
     context = browser.new_context(viewport={'width': size[0], 'height': size[1]}, has_touch=touch, is_mobile=touch, device_scale_factor=2 if touch else 1, **more)
     page = context.new_page()
     page.problems = []
@@ -294,7 +294,9 @@ def open_page(browser, url, size=(1440, 900), touch=False, pad=False, second=Fal
     page.on('pageerror', lambda e: page.problems.append(str(e)))
     if pad:
         page.add_init_script(PAD)
-    if second:
+    if saved is not None:
+        page.add_init_script(f"if (!localStorage.getItem('ruin-isle.save')) localStorage.setItem('ruin-isle.save', {json.dumps(json.dumps(saved))});")
+    elif second:
         page.add_init_script(SECOND_LAUNCH)
     if trace:
         page.add_init_script(STATE_TRACE)
@@ -625,7 +627,13 @@ def check_menu(browser, url, out):
 
 
 def check_pause(browser, url, out):
-    page = open_page(browser, url + '?step=grass&seed=7', second=True)
+    saved = {'v': 1, 'ftue': 'seen', 'checkpoint': {
+        'v': 1, 'level': 'meadow', 'seed': 7, 'step': 'grass', 'cards': [],
+        'solved': False, 'chests': {'small': 'shut', 'big': 'hidden'},
+    }}
+    page = open_page(browser, url, saved=saved, states=('menu',))
+    page.keyboard.press('Enter')
+    wait_state(page, 'playing', timeout=3000)
     player = Player(page)
     player.play(until='puzzle', limit=90)
     saved = page.evaluate("() => JSON.parse(localStorage.getItem('ruin-isle.save')).checkpoint")
@@ -650,9 +658,13 @@ def check_pause(browser, url, out):
 
 
 def check_lost(browser, url, out):
-    page = open_page(browser, url, second=True, states=('menu',))
+    saved = {'v': 1, 'ftue': 'seen', 'checkpoint': {
+        'v': 1, 'level': 'meadow', 'seed': 7, 'step': 'puzzle', 'cards': [],
+        'solved': False, 'chests': {'small': 'shut', 'big': 'hidden'},
+    }}
+    page = open_page(browser, url, saved=saved, states=('menu',))
     page.keyboard.press('Enter')
-    wait_state(page, 'playing', timeout=3000)
+    page.wait_for_function("window.__game?.state === 'playing' && __game.step === 'puzzle' && __game.seed === 7", timeout=3000)
     navigations = []
     page.on('framenavigated', lambda frame: navigations.append(frame.url) if frame == page.main_frame else None)
     page.evaluate("""() => {
@@ -660,11 +672,11 @@ def check_lost(browser, url, out):
       gl.getExtension('WEBGL_lose_context').loseContext();
     }""")
     page.wait_for_function("() => performance.getEntriesByType('navigation')[0]?.type === 'reload'", timeout=40000)
-    wait_state(page, 'playing', 'menu')
+    page.wait_for_function("window.__game?.state === 'playing' && __game.step === 'puzzle' && __game.seed === 7", timeout=45000)
     assert len(navigations) == 1, navigations
     page.wait_for_timeout(1000)
     page.problems = [problem for problem in page.problems if 'WebGL: CONTEXT_LOST_WEBGL' not in problem]
-    done(page, 'lost', state=page.evaluate('() => __game.state'), reloads=len(navigations))
+    done(page, 'lost', state=page.evaluate('() => __game.state'), step='puzzle', reloads=len(navigations))
 
 
 class TemplePlayer(Player):

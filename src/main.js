@@ -10,7 +10,7 @@ import { CARDS } from './cards.js';
 import { LEVELS } from './levels/index.js';
 import { FLOOR, PLACES, height } from './levels/meadow/land.js';
 import { createFlow, next, playable } from './app/flow.js';
-import { readSave, writeSave, readResume, writeResume } from './app/save.js';
+import { SAVE_KEY, readSave, writeSave, readResume, writeResume } from './app/save.js';
 import { DEFAULTS, clean, readSettings, writeSettings } from './app/settings.js';
 import { createScreens } from './app/screens.js';
 
@@ -35,9 +35,11 @@ const soundWhere = {}, hover = { type: 'hover' }, confirm = { type: 'confirm' };
 let soundScene = null, soundFires = 0, soundLevel;
 const storage = name => { try { return window[name]; } catch { return null; } };
 const local = storage('localStorage'), session = storage('sessionStorage');
-// Any ?lab page, with or without its tools, plays on a blank slate and never writes the player's storage.
-const testing = params.has('lab');
+// Lab pages play on a blank slate; all debug links leave the player's storage alone.
+const labPage = params.has('lab');
+const testing = ['level', 'step', 'seed', 'quality', 'lab'].some(key => params.has(key));
 let save, settings, flow, run, view, loadedStage = null, loadedRun = null, loading = false, loadId = 0;
+let viewReady;
 let opened = 0, waterAt = null, pile = 0, device = '', lessons = false;
 let taught = { move: 0, strike: 0, dash: 0, jump: 0, mirror: 0 };
 let scene = null, bossSeen = 1, lockWanted = false, padInput = false;
@@ -59,13 +61,29 @@ const screens = createScreens(ui, { send, pick, guard, onHover: () => sound.even
 });
 const shake = rig.shake;
 rig.shake = amount => shake(amount * settings.shake);
-let picture;
+let picture, pictureChange;
+function armInput() {
+  input.arm(playable(flow) && !pictureChange);
+  input.holdable(flow.state === 'prologue' && !pictureChange);
+}
 function apply(value) {
   settings = value;
   sound.volume({ music: value.music, effects: value.effects });
   if (view && picture !== value.picture) {
     picture = value.picture;
-    view.setPicture(picture).catch(error => console.error(error));
+    const change = pictureChange = view.setPicture(picture);
+    pile = pictureDt = pictureReal = 0;
+    input.clear();
+    armInput();
+    if (run) dropPresses(run);
+    change.catch(error => console.error(error)).finally(() => {
+      if (pictureChange !== change) return;
+      pictureChange = null;
+      pace.restart();
+      input.clear();
+      armInput();
+      changed = true;
+    });
   }
 }
 function show() {
@@ -74,6 +92,7 @@ function show() {
 }
 function send(event) {
   if (!flow || lost) return;
+  if (event.type === 'pause-menu' && event.choice === 'main') event = { ...event, down: run?.status === 'down' };
   const before = flow.state, result = next(flow, event);
   flow = result.flow;
   if (flow.state !== before && chosen.has(event.type)) sound.event(confirm);
@@ -84,8 +103,7 @@ function send(event) {
     opened = clock.now();
     changed = true;
     const playing = playable(flow);
-    input.arm(playing);
-    input.holdable(flow.state === 'prologue');            // the shore ends at any press, no hold needed
+    armInput();                                          // the shore ends at any press, no hold needed
     if (!playing) input.unlock();
     if (playing) {
       document.activeElement?.blur?.();
@@ -116,9 +134,7 @@ function send(event) {
       case 'load': loadStage(effect.stage); break;
       case 'start': startRun(effect); break;
       case 'save':
-        if (effect.seen !== undefined) save.seen = effect.seen;
-        if (effect.checkpoint !== undefined) save.checkpoint = effect.checkpoint;
-        if (!testing) writeSave(local, effect);
+        storeSave(effect);
         break;
       case 'resume': if (!testing) writeResume(session, effect.level); break;
       case 'scene': startShore(); break;
@@ -134,6 +150,23 @@ function send(event) {
   // A skip, a new run or a new place sets its music at once; the rest waits for the beat.
   syncSoundScene(flow.state !== before && (event.type === 'skip' || event.type === 'shore-done' || result.effects.some(e => e.type === 'start')));
 }
+function adoptSave(value) {
+  save = value;
+  flow = next(flow, { type: 'save-updated', ...save }).flow;
+}
+function storeSave(effect) {
+  if (!testing) {
+    const written = writeSave(local, effect, save.n), latest = readSave(local);
+    if (written || latest.n > save.n) { adoptSave(latest); return; }
+  }
+  if (effect.seen !== undefined) save.seen = effect.seen;
+  if (effect.checkpoint !== undefined) save.checkpoint = effect.checkpoint;
+}
+window.addEventListener('storage', event => {
+  if (testing || !flow || event.key !== SAVE_KEY || event.storageArea !== local) return;
+  const latest = readSave(local);
+  if (latest.n > save.n) { adoptSave(latest); show(); }
+});
 const OVER = new Set(['paused', 'settings', 'credits', 'confirm']);
 const chosen = new Set(['menu', 'pause-menu', 'confirm-yes', 'confirm-no', 'again', 'back', 'resume', 'retry']);
 function help() {
@@ -275,9 +308,11 @@ function titleShot() {
 function startShore() {
   const shore = view.stage.shore;
   scene = { kind: 'shore', t: 0, long: shore.long, order: null, frame: t => {
-    scene.order = shore.frame(t, clock.now() / 1000, run, rig, motion.matches);
+    const calm = motion.matches;
+    scene.order = shore.frame(t, clock.now() / 1000, run, rig, calm);
     // The water clears first; reduced motion keeps the beats and drops the movement.
-    screens.shoreFade(Math.min(1, Math.max(0, (t - .3) / 1.1)));
+    const cut = calm ? Math.max(0, (4.9 - t) / .6, (t - 5.1) / .2) : 1;
+    screens.shoreFade(Math.min(1, Math.max(0, (t - .3) / 1.1), cut));
   },
     done: () => send({ type: 'shore-done' }) };
   scene.frame(0);
@@ -310,22 +345,39 @@ async function loadStage(stage) {
   const id = ++loadId;
   loading = true;
   done = -1;
+  const active = () => !lost && id === loadId;
+  const fail = () => {
+    if (!active()) return;
+    loadId++;
+    loading = false;
+    send({ type: 'load-failed' });
+    lab?.failed?.('The 3D picture could not start.');
+  };
+  const limit = flow.state === 'water' ? 30000 : 45000, expires = performance.now() + limit;
+  const deadline = setTimeout(fail, limit);
   try {
     if (!view) {
-      view = await createView(ui.world, rig, { quality, pace });
-      view.cue(e => { if (e.type === 'flash') sound.event(e, ear); });
-      view.onLost(contextLost);
+      viewReady ??= createView(ui.world, rig, { quality, pace }).then(value => {
+        value.cue(e => { if (e.type === 'flash') sound.event(e, ear); });
+        value.onLost(contextLost);
+        return value;
+      }).catch(error => { viewReady = null; throw error; });
+      view = await viewReady;
     }
+    if (!active()) return;
     if (loadedStage && loadedStage !== stage) {
       await view.drop(loadedStage);
+      if (!active()) return;
       loadedStage = null;
     }
     if (picture !== settings.picture) {
       picture = settings.picture;
       await view.setPicture(picture);
     }
-    await view.load(stage, progress);
-    if (lost || id !== loadId) return;
+    if (!active()) return;
+    await view.load(stage, value => { if (active()) progress(value); });
+    if (!active()) return;
+    if (performance.now() >= expires) { fail(); return; }
     if (flow.stage !== stage) { loading = false; return; }
     loadedStage = stage;
     loadedRun = createRun(optionsFor(loadStart(stage)));
@@ -335,11 +387,11 @@ async function loadStage(stage) {
     send({ type: 'loaded' });
     if (flow.state !== 'water') lab?.ready?.();
   } catch (error) {
-    if (lost || id !== loadId) return;
-    loading = false;
+    if (!active()) return;
     console.error(error);
-    send({ type: 'load-failed' });
-    lab?.failed?.('The 3D picture could not start.');
+    fail();
+  } finally {
+    clearTimeout(deadline);
   }
 }
 function owned() {
@@ -435,17 +487,20 @@ ui.skip.addEventListener('click', () => {
   else if (scene?.kind === 'ending' && scene.t > .4) skipScene();
 });
 input.onHold(action => {
-  if (action === 'done') send({ type: 'skip' });
+  if (action === 'done' && !(still && input.device === 'touch')) send({ type: 'skip' });
 });
 ui.world.addEventListener('pointerdown', e => {
   if (e.pointerType === 'mouse' && playable(flow)) { lockWanted = true; input.lock(); }
 });
 // Audio starts only inside a trusted press: the browser refuses it elsewhere, and warns.
 for (const name of ['keydown', 'pointerup', 'touchend', 'pointerdown']) window.addEventListener(name, e => {
-  if (e.isTrusted) still = false;
-  if (!e.isTrusted || navigator.userActivation && !navigator.userActivation.isActive) return;
+  if (!e.isTrusted) return;
+  const starts = name !== 'pointerdown' || e.pointerType === 'mouse';
+  const finishSkip = still && input.device === 'touch' && input.hold().part === 1 && starts;
+  if (starts) still = false;
   if (name === 'keydown' && (e.key === 'Escape' || e.ctrlKey || e.metaKey || e.altKey)) return;
-  if (name !== 'pointerdown' || e.pointerType === 'mouse') sound.unlock(true);
+  if (starts && (!navigator.userActivation || navigator.userActivation.isActive)) sound.unlock(true);
+  if (finishSkip) send({ type: 'skip' });
   if (name === 'pointerup' && flow?.state === 'shore') send({ type: 'shore-done' });
 }, { capture: true, passive: true });
 input.onMenu((action, e) => {
@@ -455,6 +510,7 @@ input.onMenu((action, e) => {
   if (action === 'pause') { pause(); return; }
   if (flow.state === 'shore' && action === 'confirm') { send({ type: 'shore-done' }); return; }
   if (playable(flow)) {
+    if (pictureChange) return;
     if (action === 'confirm' && scene && scene.t > .4 && scene.kind !== 'opening') skipScene();
     return;
   }
@@ -527,7 +583,7 @@ function listenToSteps(moving) {
   air.time = clock.now() / 1000;
   air.ground = hero.air === 0 && run.status !== 'down' && hero.state !== 'fallen' && hero.state !== 'held';
   air.moving = air.ground ? moving : 0;
-  air.surface = run.level === 'meadow' && hero.z > 3 ? 'grass' : 'stone';
+  air.surface = run.level === 'meadow' && hero.z > 3 ? (hero.z > 94 ? 'sand' : 'grass') : 'stone';
   sound.air(air);
 }
 
@@ -545,10 +601,10 @@ export function advance(ms, draw = true) {
     waterAt = null;
     send({ type: 'water-long' });
   }
-  if (!run || loading || flow.state === 'loading' || loadedStage !== run.level) return;
+  if (!run || loading || pictureChange || flow.state === 'loading' || loadedStage !== run.level) return;
   help();
   const turn = input.turn();
-  if (still) {
+  if (still && input.device !== 'touch') {
     const m = input.move();
     if (m.x || m.z || turn.x || turn.y || input.pending) still = false;
   }
@@ -607,7 +663,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   if (document.hidden || lab?.held) return;
   const cpu = lab?.measuring ? performance.now() : 0;
-  const t = pace.tick(now, !loading && flow?.state !== 'loading' && wantsPicture());
+  const t = pace.tick(now, !loading && !pictureChange && flow?.state !== 'loading' && wantsPicture());
   advance(t.real * 1000, t.draw);
   if (lab?.measuring) lab.picture(now, t.draw, performance.now() - cpu);
 }
@@ -634,13 +690,17 @@ function reload() {
   screens.water(false, true);
   screens.shoreFade(1);
   document.body.classList.remove('scene');
-  // Lost again soon after our own reload: another one would not help.
+  // Allow two automatic reloads in a minute, then leave the error on screen.
   const key = 'ruin-isle.context-lost', now = Date.now();
   try {
-    if (!testing && now - Number(session.getItem(key)) < 10000) return queueMicrotask(loadingError);
-    if (!testing) session.setItem(key, String(now));
+    if (!testing) {
+      const raw = JSON.parse(session.getItem(key) ?? '[]');
+      const recent = (Array.isArray(raw) ? raw : [raw]).filter(time => Number.isFinite(time) && now - time < 60000);
+      if (recent.length >= 2) return queueMicrotask(loadingError);
+      session.setItem(key, JSON.stringify([...recent, now]));
+    }
   } catch {
-    if (performance.now() < 10000 && performance.getEntriesByType('navigation')[0]?.type === 'reload') return queueMicrotask(loadingError);
+    if (performance.now() < 60000 && performance.getEntriesByType('navigation')[0]?.type === 'reload') return queueMicrotask(loadingError);
   }
   queueMicrotask(() => { ui.loading.classList.remove('progress'); ui.loading.textContent = 'One moment.'; });
   setTimeout(() => location.reload(), 100);
@@ -657,7 +717,8 @@ async function openLab() {
   const { createLab } = await import(file);
   lab = createLab({
     rig, pace, input, advance, pick, canPick, motion, now: clock.now,
-    start: part => send({ type: 'lab-start', part }), stop: () => send({ type: 'pause' }), unlock: () => sound.unlock(), settled: () => sound.settled(),
+    start: part => send({ type: 'lab-start', part }), stop: () => { if (playable(flow)) send({ type: 'pause' }); },
+    unlock: () => sound.unlock(), settled: () => sound.settled(), get sound() { return sound.state; },
     get run() { return run; }, get state() { return flow.state; }, get view() { return view; }, get scene() { return scene; }, get focus() { return screens.focusIndex; },
     get opened() { return opened; }
   });
@@ -665,11 +726,11 @@ async function openLab() {
 (async () => {
   if (params.has('lab')) await openLab();
   // The speed page measures a first launch; the lab tools start where an agent asks.
-  save = testing ? { seen: params.get('lab') !== 'bench' && params.get('ftue') !== '1', checkpoint: null } : readSave(local);
-  settings = testing ? { ...DEFAULTS } : readSettings(local);
+  save = labPage ? { seen: params.get('lab') !== 'bench' && params.get('ftue') !== '1', checkpoint: null, n: 0 } : readSave(local);
+  settings = labPage ? { ...DEFAULTS } : readSettings(local);
   apply(settings);
   screens.fill(settings);
-  flow = createFlow({ ...save, resume: testing ? null : readResume(session), at });
+  flow = createFlow({ ...save, resume: labPage ? null : readResume(session), at });
   show();
   requestAnimationFrame(frame);                          // the pace learns the screen's rate while the place loads
   send({ type: 'boot' });

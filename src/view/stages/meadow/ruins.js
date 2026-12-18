@@ -133,6 +133,31 @@ outgoingLight = skyColor(normalize(bounce + vec3(0., .25, 0.))) * .85 + vec3(.10
     hill.add(lamp);
     return { lamp, strength };
   });
+  // The story has four fires, so the far temple has four lights: the three horns and the dome. The dome's light is a
+  // copy of a horn's, set on the highest point near the temple's middle (the horns stand out at its sides).
+  {
+    const at = temple.geometry.attributes.position, box = new THREE.Box3().setFromBufferAttribute(at);
+    const cx = (box.min.x + box.max.x) / 2, cz = (box.min.z + box.max.z) / 2, near = (box.max.x - box.min.x) * .18;
+    let top = box.min.y;
+    for (let i = 0; i < at.count; i++) {
+      if (Math.hypot(at.getX(i) - cx, at.getZ(i) - cz) < near) top = Math.max(top, at.getY(i));
+    }
+    temple.updateMatrix();
+    const dome = new THREE.Vector3(cx, top, cz).applyMatrix4(temple.matrix);
+    // Move a copy of the first horn's light so that its own middle sits on the dome.
+    const first = lamps[0].lamp, strength = { value: 0 }, lamp = first.clone();
+    lamp.material = light(strength);
+    first.updateMatrix();
+    first.geometry.computeBoundingBox();
+    const box0 = first.geometry.boundingBox, middle = box0.getCenter(new THREE.Vector3()).applyMatrix4(first.matrix);
+    // It sits on the dome, not in it: lift it by its own half height.
+    dome.y += (box0.max.y - box0.min.y) * first.scale.y * .55;
+    lamp.position.add(dome.sub(middle));
+    lamp.scale.multiplyScalar(.85);
+    lamp.castShadow = lamp.receiveShadow = false;
+    hill.add(lamp);
+    lamps.push({ lamp, strength });
+  }
   hill.position.set(PLACES.temple.x, PLACES.temple.y - 1.5, PLACES.temple.z);
   hill.rotation.y = .25;
   hill.scale.setScalar(1.12);
