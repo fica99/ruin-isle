@@ -17,3 +17,4 @@ Departure: from 17 Dec ~23:00 three lanes run (stage finishing, lab in review, t
 ## Final Review 1 (18 Dec): REVIEW COMPLETE, 38 findings (1 high: CI smoke red on #7/#8). Person: «Исправить всё». Fix round sent to all six lanes (fix-round.md). Next: restack chain onto main 06758b8 bottom-up with floors, CI green on every PR, then Final Review 2 over the fix ranges.
 - chain: sim fixed (21) and restacked onto main 06758b8 -> b2e38dc, floor PASS. sound fixed (2ccd057, CI pending). temple fixed (f9b27a6), gate sinking after restack. stage, lab, shell fixing.
 - chain: stage fixed (22, memory cap, tiers test) and restacked onto b2e38dc -> ea3ed3c, floor PASS. sound CI green at 2ccd057 (run 50237875354). shell fixed (de0ae1a). lab: fixing; restack onto ea3ed3c queued.
+- chain: lab fixed (12, 19, 20, 23, notes) and restacked onto ea3ed3c -> b8d76de, floor PASS, CI green. temple next.
