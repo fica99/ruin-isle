@@ -60,7 +60,7 @@ export function createLab(game) {
   let recorder, recordingRun;
   const log = [];
   function recordingFor(run) {
-    if (!recorder || recordingRun !== run) recorder = createRecorder(run, { rolling: true });
+    if (!recorder || recordingRun !== run) recorder = createRecorder(run, { rolling: true, engine: window.navigator?.userAgent ?? 'node' });
     else recorder.sync();
     recordingRun = run;
     return recorder;
@@ -68,8 +68,10 @@ export function createLab(game) {
   if (game.run) recordingFor(game.run);
   function record(run, events, add) {
     // The first hook may arrive after a step in a new run, before order() was called.
-    if (recorder) add(recorder);
-    else recordingFor(run);
+    if (recorder) {
+      if (recordingRun === run) recorder.sync();
+      add(recorder);
+    } else recordingFor(run);
     recordingRun = run;
     for (const event of events) log.push({ ...event, tick: run.tick, seq: ++eventId });
     if (log.length > EVENT_LIMIT) log.splice(0, log.length - EVENT_LIMIT);

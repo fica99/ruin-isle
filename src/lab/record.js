@@ -23,8 +23,8 @@ function pack({ x = 0, z = 0, strike, dash, jump }) {
 const piece = (run, calls, time, trail) => ({ start: copy(run), runs: [], calls, time, trail });
 const noteOrder = (trail, token, events) => hash(JSON.stringify(events), hash(token + '\n', trail));
 
-export function createRecorder(start, { rolling = false } = {}) {
-  let run = start, calls = 0, time = 0, pace = start.pace, trail = INITIAL;
+export function createRecorder(start, { rolling = false, engine = 'node' } = {}) {
+  let run = start, calls = 0, time = 0, pace = start.pace, tick = start.tick, trail = INITIAL;
   let buffer = start.buffer;
   let pieces = [piece(run, 0, 0, trail)], checks = [];
 
@@ -34,6 +34,7 @@ export function createRecorder(start, { rolling = false } = {}) {
       run = next;
       calls = time = 0;
       pace = next.pace;
+      tick = next.tick;
       buffer = next.buffer;
       trail = INITIAL;
       pieces = [piece(next, 0, 0, trail)];
@@ -48,7 +49,8 @@ export function createRecorder(start, { rolling = false } = {}) {
     trail = noteOrder(trail, token, events);
     if (!order) return;
     calls++;
-    time += 1 / pace;
+    if (run.tick > tick) time += 1 / pace;
+    tick = run.tick;
     pace = run.pace;
     if (calls % CHECK === 0) checks.push([calls, fingerprint(run, trail)]);
     if (!rolling || time - current.time < PIECE - 1e-8) return;
@@ -61,7 +63,7 @@ export function createRecorder(start, { rolling = false } = {}) {
     const first = pieces[0], { start } = first;
     const runs = pieces.flatMap(p => p.runs);
     const orders = runs.map(({ token, count }) => count === 1 ? token : `${count}*${token}`).join(' ');
-    return { v: 2, level: start.level, seed: start.seed, start: copy(start), calls: calls - first.calls, seconds: (time - first.time) / 60, orders,
+    return { v: 2, engine, level: start.level, seed: start.seed, start: copy(start), calls: calls - first.calls, seconds: (time - first.time) / 60, orders,
       end: fingerprint(run, trail), checks: checks.map(([at, end]) => [at - first.calls, end]),
       ...(first.calls ? { trace: first.trail } : {}) };
   }

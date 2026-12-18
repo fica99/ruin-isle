@@ -10,7 +10,7 @@ const usage = 'node tools/fights.mjs [--seeds 20] [--fight fight-or-level,...] [
 
 function options(args) {
   const opts = { seedCount: 20, fights: Object.keys(FIGHTS), bots: BOT_NAMES };
-  let selected, allLevels = false, levelBots = travelling;
+  let selected, allLevels = false, levelBots;
   for (let i = 0; i < args.length; i++) {
     const key = args[i];
     if (key === '--quick') opts.quick = true;
@@ -34,8 +34,8 @@ function options(args) {
   }
   if (selected) opts.fights = selected.filter(name => Object.hasOwn(FIGHTS, name));
   opts.levels = selected?.filter(name => Object.hasOwn(LEVELS, name)) ?? [];
-  if (!selected || allLevels) opts.levels = Object.keys(LEVELS);
-  opts.levelBots = levelBots;
+  if ((!selected && !levelBots) || allLevels) opts.levels = Object.keys(LEVELS);
+  opts.levelBots = levelBots ?? travelling;
   if (opts.quick && !opts.explicitSeeds) opts.seedCount = 3;
   return opts;
 }

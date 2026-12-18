@@ -1,6 +1,5 @@
 """Measure the built game in the same speed page a player opens."""
 import argparse
-from contextlib import suppress
 from datetime import datetime, timezone
 import json
 import os
@@ -206,7 +205,7 @@ def mac_runs(devices):
         directory = shlex.quote(directory)
     run_dir = f'{directory}/run-{int(time.time())}-{secrets.token_hex(8)}'
     names = ','.join(d['name'] for d in devices)
-    remote = (f'mkdir -p -- {directory} && mkdir -- {run_dir} && cd {run_dir} && tar -xzf - && '
+    remote = (f'cd {run_dir} && tar -xzf - && '
               f'RUIN_BENCH_REMOTE=1 uv run --no-project --with playwright=={PIN} '
               f'python tools/bench.py --device {shlex.quote(names)} --json -')
     with tempfile.TemporaryFile() as stream:
@@ -214,13 +213,17 @@ def mac_runs(devices):
             for item in ('dist', 'check.py', 'tools'):
                 archive.add(HERE / item, arcname=item, filter=archive_file)
         stream.seek(0)
+        subprocess.run(['ssh', '--', host, f'mkdir -p -- {directory} && mkdir -- {run_dir}'],
+                       stdin=subprocess.DEVNULL, check=True, timeout=15)
         try:
             response = subprocess.run(['ssh', '--', host, remote], stdin=stream, stdout=subprocess.PIPE, timeout=600)
         finally:
             # A failed extraction or timed-out SSH must not leave this run's files behind.
-            with suppress(OSError, subprocess.SubprocessError):
+            try:
                 subprocess.run(['ssh', '--', host, f'rm -rf -- {run_dir}'], stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=15)
+            except (OSError, subprocess.SubprocessError) as error:
+                print(f'Warning: could not clean up Mac benchmark folder {run_dir}: {error}', file=sys.stderr)
     if response.returncode not in (0, 1) or not response.stdout:
         raise RuntimeError(f'Mac benchmark returned exit code {response.returncode} without a usable report.')
     results = json.loads(response.stdout)

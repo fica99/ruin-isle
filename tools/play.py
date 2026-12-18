@@ -13,7 +13,7 @@
   uv run tools/play.py hold KEY seconds | menu up|down|left|right|confirm|pause
   uv run tools/play.py state [path] | events [n] | errors
   uv run tools/play.py run BOT [--until step=fight] [--for 20]
-  uv run tools/play.py save-recording NAME
+  uv run tools/play.py save-recording NAME [--force]
   node tools/replay.mjs FILE
   uv run tools/play.py stop
 
@@ -490,12 +490,11 @@ class Session:
             old.unlink()
         return str(path)
 
-    def save_recording(self, name):
-        if not isinstance(name, str):
-            raise PlayError('Use a recording name.')
-        name = re.sub(r'[^A-Za-z0-9_-]', '', name)[:60]
-        if not name:
-            raise PlayError('Use a recording name with letters, numbers, _ or -.')
+    def save_recording(self, name, force=False):
+        if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,60}', name):
+            raise PlayError('Use a recording name of 1–60 letters, numbers, _ or -.')
+        if re.fullmatch(r'CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]', name, re.I):
+            raise PlayError('Use a name that is not reserved on Windows.')
         folder = OUT / 'recordings'
         folder.mkdir(mode=0o700, exist_ok=True)
         info = folder.lstat()
@@ -503,16 +502,23 @@ class Session:
             raise PlayError('Use a real recordings directory.')
         path = folder / f'{name}.json'
         recording = self.lab('recording')
-        # Replace the file itself, even if a previous name is a link.
         file = tempfile.NamedTemporaryFile(dir=folder, delete=False)
         temporary = Path(file.name)
         try:
             with file:
                 file.write(wire(recording))
-            temporary.replace(path)
+            if force:
+                # Replace the file itself, even if a previous name is a link.
+                temporary.replace(path)
+            else:
+                try:
+                    os.link(temporary, path)
+                except FileExistsError as error:
+                    raise PlayError(f'{path} already exists. Use --force to overwrite.') from error
         finally:
             temporary.unlink(missing_ok=True)
-        return dict(message=f"Saved {path}: {recording['calls']} calls, {recording['seconds']:.2f} s.",
+        note = ' Exact replay is only promised for Chromium/Chrome and node.' if self.device == 'webkit' else ''
+        return dict(message=f"Saved {path}: {recording['calls']} calls, {recording['seconds']:.2f} s.{note}",
                     recording=str(path), calls=recording['calls'], seconds=recording['seconds'])
 
     def act(self, orders, live):
@@ -575,7 +581,7 @@ class Session:
         elif command == 'events':
             reply['events'] = self.lab('events', bounded(args.get('n', 50), 0, 500, 'event count'))
         elif command == 'save-recording':
-            reply = self.save_recording(args.get('name'))
+            reply = self.save_recording(args.get('name'), args.get('force', False))
         elif command == 'errors':
             reply['errors'] = self.errors[:]
             self.errors.clear()
@@ -895,7 +901,9 @@ def parser():
     commands.add_parser('tap').add_argument('target')
     commands.add_parser('state').add_argument('path', nargs='?')
     commands.add_parser('events').add_argument('n', type=int, nargs='?', default=50)
-    commands.add_parser('save-recording').add_argument('name')
+    p = commands.add_parser('save-recording')
+    p.add_argument('name')
+    p.add_argument('--force', action='store_true')
     p = commands.add_parser('run')
     p.add_argument('bot')
     p.add_argument('--until')

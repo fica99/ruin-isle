@@ -213,7 +213,7 @@ export function createInspector(run) {
 
   for (const mark of run.marks) if (!casts.has(mark.cast)) {
     const e = run.enemies.find(e => e.id === mark.enemyId);
-    capture(mark.cast, mark.enemyId, e?.type, e?.move, mark.due - mark.total, run.marks.filter(m => m.cast === mark.cast), true);
+    capture(mark.cast, mark.enemyId, e?.type, e?.move ?? e?.type, mark.due - mark.total, run.marks.filter(m => m.cast === mark.cast), true);
   }
 
   function warnings(events, cleared, cancelled) {
@@ -260,7 +260,10 @@ export function createInspector(run) {
       const due = cast.marks.find(mark => mark.due === now && (event.type !== 'stone' || mark.index === event.index));
       if (event.type === 'crash') {
         const mark = cast.marks[0];
-        if (event.id !== cast.enemy || cast.type !== 'tusker' || mark?.kind !== 'line' || now < mark.due || cast.crashed) {
+        const enemy = run.enemies.find(e => e.id === cast.enemy), spec = run.tuning.tusker;
+        if (event.id !== cast.enemy || cast.type !== 'tusker' || mark?.kind !== 'line' || cast.crashed ||
+          now !== mark.due + Math.max(1, Math.ceil((mark.travel - 1e-8) / (spec.charge / 60))) - 1 ||
+          !(enemy?.chargeTravel >= mark.travel - 1e-8 && mark.travel < spec.reach - 1e-8)) {
           fault('warning', cast.enemy, 'Extra or mistimed crash for a tusker charge');
         } else cast.crashed = true;
         continue;
@@ -305,7 +308,8 @@ export function createInspector(run) {
       if (!ended && pending.some(mark => now >= mark.due || !run.marks.some(live => live.id === mark.id))) {
         fault('warning', cast.enemy, `Missing impact for ${cast.move}`);
       }
-      if (ended || (!pending.length && !run.marks.some(mark => mark.cast === id && !mark.done))) casts.delete(id);
+      // Down keeps even the spent marks until retry.
+      if (!run.marks.some(mark => mark.cast === id && (ended || !mark.done)) && (ended || !pending.length)) casts.delete(id);
     }
   }
 

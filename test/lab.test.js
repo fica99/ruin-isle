@@ -96,7 +96,7 @@ test('a recording replays tick for tick', t => {
     const full = createRecorder(run), rolling = createRecorder(run, { rolling: true });
     const game = { run }, lab = createLab(game);
     const events = [], memory = newMemory(run.seed);
-    let calls = 0, froze = false;
+    let calls = 0, seconds = 0, froze = false;
     while (calls < 5700) {
       const order = BOTS.walker(run, memory);
       if (run.status === 'choosing') {
@@ -106,8 +106,9 @@ test('a recording replays tick for tick', t => {
         rolling.choose(run, order.choose, picked);
         lab.chose(run, order.choose, picked);
       } else {
-        const before = run.tick;
+        const before = run.tick, pace = run.pace;
         const after = step(run, order);
+        if (run.tick > before) seconds += 1 / (60 * pace);
         froze ||= run.tick === before && run.status === 'play';
         events.push(...after);
         full.order(run, order, after);
@@ -120,15 +121,18 @@ test('a recording replays tick for tick', t => {
     assert.ok(froze && events.some(e => e.type === 'card'));
     const saved = json(full.take()), tail = json(rolling.take());
     assert.deepEqual(json(window.__lab.recording()), tail);
-    assert.equal(replay(json(window.__lab.recording())).same, true);
+    assert.equal(saved.engine, 'node');
+    assert.ok(Math.abs(saved.seconds - seconds) < 1e-8);
     assert.equal(saved.calls, calls);
-    assert.ok(tail.calls < calls && tail.calls >= 3600);
-    const played = replay(saved);
+    assert.equal(tail.calls, calls); // Both runs finish in less than 90 seconds of game time.
+    const played = replay(saved, { inspect: true });
     assert.ok(played.same);
+    assert.deepEqual(played.faults, []);
     assert.deepEqual(played.run, run);
     assert.deepEqual(played.events, events);
-    const recent = replay(tail);
+    const recent = replay(tail, { inspect: true });
     assert.ok(recent.same);
+    assert.deepEqual(recent.faults, []);
     assert.deepEqual(recent.run, run);
     assert.deepEqual(recent.events, events.slice(events.length - recent.events.length));
     saved.orders = saved.orders.replace(/(^| )(\d+\*)?[^# ,]+,/, '$1$2-0.625,');
@@ -149,7 +153,26 @@ test('a recording replays tick for tick', t => {
     }
     assert.equal(game.run.buffer.strike, true);
     dropPresses(game.run);
+    lab.stepped(game.run, {}, step(game.run));
     assert.equal(replay(window.__lab.recording()).same, true);
+  }
+
+  const court = createRun({ level: 'meadow', step: 'court', seed: 7 });
+  while (!court.marks.length && court.tick < 300) step(court);
+  assert.ok(court.marks.length);
+  const full = createRecorder(court), rolling = createRecorder(court, { rolling: true });
+  for (let i = 0; i < 6500; i++) {
+    const events = step(court);
+    full.order(court, {}, events);
+    rolling.order(court, {}, events);
+  }
+  assert.ok(court.stats.deaths);
+  const tail = rolling.take();
+  assert.ok(tail.calls < full.take().calls && tail.seconds >= 60 && tail.seconds < 90);
+  for (const saved of [full.take(), tail]) {
+    const restored = replay(saved, { inspect: true });
+    assert.ok(restored.same);
+    assert.deepEqual(restored.faults, []);
   }
 });
 
