@@ -154,12 +154,17 @@ def lab():
     if session is not None and not os.environ.get('CI'):
         pid = session.get('pid')
         if isinstance(pid, int) and pid > 0 and alive(pid):
-            # A reused pid cannot answer with the saved session token.
-            with suppress(OSError, PlayError, ValueError, KeyError, TypeError, AttributeError):
-                reply = ask(session, 'ping', {})
-                # An already running lab from before ping also authenticates before replying.
-                if reply.get('message') == 'Alive.' or reply.get('error') == 'Unknown command.':
-                    return 'SKIPPED: a play.py session is running in this checkout'
+            # A reused pid cannot answer with the saved session token. A busy session may answer late:
+            # a timeout counts as live, only a refused or wrong answer as stale.
+            try:
+                reply = ask(session, 'ping', {}, timeout=10)
+            except TimeoutError:
+                return 'SKIPPED: a play.py session is running in this checkout (busy)'
+            except (OSError, PlayError, ValueError, KeyError, TypeError, AttributeError):
+                reply = {}
+            # An already running lab from before ping also authenticates before replying.
+            if reply.get('message') == 'Alive.' or reply.get('error') == 'Unknown command.':
+                return 'SKIPPED: a play.py session is running in this checkout'
     run(['node', 'build.mjs', '--lab'], 90)
     started = False
     try:
@@ -225,7 +230,7 @@ def run_case(browser, url, kind, case, out):
         case(extra_context().new_page(), url, extra_context)
         assert not errors, '\n'.join(errors)
         print(f'{name}: OK', flush=True)
-    except (AssertionError, Error) as error:
+    except Exception as error:  # noqa: BLE001 - any failure keeps the evidence of every context
         out.mkdir(parents=True, exist_ok=True)
         for i, context in enumerate(contexts):
             label = name if i == 0 else f'{name}-context-{i + 1}'

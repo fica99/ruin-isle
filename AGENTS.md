@@ -43,7 +43,7 @@ uv run tools/play.py stop
 - A warning says when it lands, whether you are in it, and the way out.
 - Open the picture that `look` prints when the words are not enough.
 - `errors` lists browser errors. Every answer says when there are new ones.
-- `save-recording` saves the recent orders of the current run. Replay prints `same` or a differing call, and any rule faults.
+- `save-recording` saves the recent orders of the current run. Replay prints `same`, or between which calls it first differs, and any rule faults.
 
 ## Measure speed
 

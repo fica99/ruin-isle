@@ -22,7 +22,7 @@ BASELINE = HERE / 'tools' / 'bench-baseline.json'
 PIN = '1.66.0'
 CHECK_WAIT = 600
 ROUTE_SECONDS = 61  # Longest stage of speed.js route v2, including the court cap.
-DEVICE_TIMEOUT = ROUTE_SECONDS + 120  # Allow the picture to load before measuring.
+DEVICE_TIMEOUT = ROUTE_SECONDS + 180  # Load and card measurement before the route; slow on WebKit and slowed CPUs.
 NOTES = ('emulated size, not a phone', 'Playwright WebKit is not Safari', 'no iPhone was measured')
 PYTHON = re.compile(r'pythonw?(?:\d+(?:\.\d+)*)?', re.I)
 
@@ -131,8 +131,7 @@ def active_checks():
         pid = processes[pid][0]
     # Any browser check on this machine counts, also of another checkout or project: they share the card.
     return {pid: f'{name} {script}' for pid, (_, name, args) in processes.items()
-            if pid not in own and (name == 'py' or PYTHON.fullmatch(name)) and (script := check_script(args))
-            and not (sys.platform == 'darwin' and script == 'bench.py')}
+            if pid not in own and (name == 'py' or PYTHON.fullmatch(name)) and (script := check_script(args))}
 
 
 @contextmanager

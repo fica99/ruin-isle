@@ -16,7 +16,7 @@ const ROUTE = { v: 2, parts: [
   { level: 'temple', step: 'shadow', seed: 7, seconds: 12, bot: 'careful', name: 'The Shadow' }
 ] };
 
-function courtDone(part, run) {
+export function courtDone(part, run) {
   if (!part.untilClear) return false;
   if (run.stepName !== part.step) return true;
   // Both courts have a quiet gap between waves; only the last wave counts.
