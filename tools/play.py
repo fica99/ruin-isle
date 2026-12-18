@@ -540,12 +540,15 @@ class Session:
                     # The next place is built in the page's own time: give it real time between small steps.
                     done = 0
                     while done < ticks:
-                        result = self.lab('advance', min(15, ticks - done), {'stop': True, 'waiting': waiting})
+                        step = min(15, ticks - done)
+                        result = self.lab('advance', step, {'stop': True, 'waiting': waiting})
                         done += result['frames']
                         spent += result['frames']
-                        if result['reason'] and result['reason'] != waiting:
+                        if result['reason'] == 'shore':
+                            waiting = 'shore'                     # the water became the shore: watch it on
+                        elif result['reason'] and result['reason'] != waiting:
                             return f"Stopped at segment {i}: {result['reason']}."
-                        time.sleep(.05)
+                        time.sleep(step / 60 if live else .05)
                     continue
                 self.hands.segment(order)
                 for j in range(ticks if live else min(2, ticks)):

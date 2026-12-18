@@ -80,7 +80,7 @@ function samples(part) {
   // Fixed storage keeps the observer out of the allocator while rendering.
   const size = part.seconds * 1024;
   return { part, stamps: new Float64Array(size), cpu: new Float32Array(size),
-    slots: new Float32Array(size), count: 0, firstPictureMs: null, picture: null, screenHz: 0, slow: false };
+    slots: new Float32Array(size), count: 0, shown: false, firstPictureMs: null, picture: null, screenHz: 0, slow: false };
 }
 
 function readPart(record) {
@@ -188,6 +188,7 @@ export function createLab(game) {
   let cold = null, card = 'hidden', text, drawnAt = -1, cost = 0, slot = 0, soundMs = 0, attempt = 0, soundAtStart;
 
   function ready() {
+    if (api.state !== 'loading') return;           // a later place loading during a run is not a new start
     cold = performance.now();
     card = cardName(canvas);
     route = ROUTE.parts;
@@ -241,6 +242,8 @@ export function createLab(game) {
   function startPart(now) {
     current = records[position];
     current.start = now;
+    // The water begins on the frame that ended the part before: count from there.
+    if (current.part.after) water.last = now;
     game.pace.place();
     current.startSlot = game.pace.every * 1000 / game.pace.rate;
     bot = BOTS[current.part.bot];
@@ -253,11 +256,19 @@ export function createLab(game) {
     const won = game.state === 'result' && game.run.status === 'won';
     // While a part plays by itself, the game crosses its own screens: the water, the shore, the menu.
     const crossing = current.part.until && ['prologue', 'water', 'shore', 'menu'].includes(game.state);
-    if (current.part.after === game.state) {
-      // Behind the veil: keep the longest pause apart, and start this part's clock when the picture shows again.
-      water.longest = Math.max(water.longest, water.last ? now - water.last : 0);
-      water.seconds += water.last ? (now - water.last) / 1000 : 0;
+    if (current.part.after && !current.shown) {
+      // Behind the veil: keep the pauses apart, up to and including the first picture after it.
+      water.longest = Math.max(water.longest, now - water.last);
+      water.seconds += (now - water.last) / 1000;
       water.last = now;
+      current.start = now;
+      if (water.seconds > 60) return finish('The next place did not load within a minute.');
+      if (current.part.after !== game.state) current.shown = true;
+      raf = requestAnimationFrame(frame);
+      return;
+    }
+    if (game.state === 'loading' && current.count === 0) {
+      // A part in another place loads it first (Again after the water): its clock starts with the first picture.
       current.start = now;
       raf = requestAnimationFrame(frame);
       return;
@@ -272,7 +283,9 @@ export function createLab(game) {
     current.slots[i] = sampled ? slot : 0;
     if (sampled && slot && current.firstPictureMs === null) current.firstPictureMs = round(Math.max(0, now - current.start));
     current.slow ||= game.pace.slow;
-    if (now >= current.start + current.part.seconds * 1000 || current.part.until === game.state) {
+    const late = now >= current.start + current.part.seconds * 1000;
+    if (late && current.part.until && current.part.until !== game.state) return finish(`${current.part.name} did not reach its end in time.`);
+    if (late || current.part.until === game.state) {
       current.end = now;
       // `pixels` is the drawn picture's side against the canvas's CSS size.
       const { level, pixels } = game.view.frame;

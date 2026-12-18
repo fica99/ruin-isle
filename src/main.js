@@ -550,7 +550,7 @@ export function advance(ms, draw = true) {
   const turn = input.turn();
   if (still) {
     const m = input.move();
-    if (m.x || m.z || turn.x || turn.y) still = false;
+    if (m.x || m.z || turn.x || turn.y || input.pending) still = false;
   }
   const playing = playable(flow) && !(still && flow.state === 'prologue');
   if (playing && !scene?.bars) rig.turn(turn.x * settings.camera, turn.y * settings.camera);

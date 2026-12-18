@@ -38,9 +38,7 @@ function returnTo(flow) {
 function loaded(flow) {
   const { at, resume, stage, checkpoint } = flow;
   const fields = { at: null, resume: null, water: emptyWater() };
-  if (at) return enter(flow, at.level === 'temple' ? 'prologue' : 'playing', [
-    { type: 'start', level: at.level, step: at.step }
-  ], fields);
+  if (at) return enter(flow, at.level === 'temple' ? 'prologue' : 'playing', [{ type: 'start', ...at }], fields);
   if (stage === 'temple') return enter(flow, 'prologue', [
     { type: 'start', level: 'temple' }, { type: 'resume', level: 'temple' }
   ], fields);
@@ -184,6 +182,12 @@ export function next(flow, event) {
       if (event.part?.level === flow.stage) return enter(flow, flow.stage === 'temple' ? 'prologue' : 'playing', [
         { type: 'start', ...event.part }
       ], { level: flow.stage });
+      // Another place: load it first, then start there.
+      if (Object.hasOwn(event.part ?? {}, 'level')) {
+        const { level, step, from, seed } = event.part;
+        return enter(flow, 'loading', [{ type: 'load', stage: level }],
+          { stage: level, level, at: { level, step, from, seed }, water: emptyWater() });
+      }
       break;
     case 'lost': {
       // Settings opened from a pause still stand on a run: what lies at the bottom of the stack decides.

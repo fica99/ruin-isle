@@ -80,7 +80,7 @@ export function createScreens(ui, { send, pick, guard, onHover, changeSettings, 
       const was = top, active = document.activeElement;
       back = was && openers.get(was);
       if (next && was?.contains(active)) openers.set(next, active);
-      if (was && back && next?.contains(back)) openers.delete(was);     // a way back used; a nested panel keeps it
+      if (was && (!next || back && next.contains(back))) openers.delete(was);     // closed or gone back; a nested panel keeps it
       mark(null);
       top = next;
       if (top) pendingFocus = state;

@@ -526,14 +526,15 @@ def check_skip(browser, url, out):
     page.keyboard.down('Enter')
     page.wait_for_timeout(500)
     assert page.evaluate('() => __game.state') == 'prologue', 'half a hold skipped the intro'
-    page.wait_for_timeout(700)
+    # The hold counts game time, which runs slower than the wall clock on a slow machine: hold until it ends.
+    wait_state(page, 'water', 'menu', timeout=30000)
     page.keyboard.up('Enter')
-    wait_state(page, 'water', 'menu', timeout=3000)
     wait_state(page, 'menu')
     page.wait_for_timeout(300)                          # the trace samples every 50 ms
     states = page.evaluate('() => __states')
     assert states == ['loading', 'prologue', 'water', 'menu'], states
     assert page.evaluate("() => JSON.parse(localStorage.getItem('ruin-isle.save')).ftue") == 'seen'
+    assert not page.problems, f'skip: console {page.problems[:5]}'
     page.context.close()
     # The last beat of the prologue leads to the shore; any key ends its scene.
     page = open_page(browser, url + '?level=temple&step=fall&seed=7', states=('prologue',))

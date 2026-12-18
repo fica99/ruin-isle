@@ -240,6 +240,8 @@ export function createInput({ surface, stick, strikeButton, dashButton, jumpButt
       return { x: on('KeyD', 'ArrowRight') - on('KeyA', 'ArrowLeft'), z: on('KeyS', 'ArrowDown') - on('KeyW', 'ArrowUp') };
     },
     presses() { const p = { strike, dash, jump }; strike = dash = jump = false; return p; },
+    /** A press waits for the next step: a pad's X or B counts as the first input too. */
+    get pending() { return strike || dash || jump; },
     turn() { const t = { x: turnX, y: turnY }; turnX = turnY = 0; return t; }
   };
 }

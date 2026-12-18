@@ -66,6 +66,14 @@ test('first launch goes from the prologue through the water and the shore to the
   ]);
   assert.equal(game.flow.checkpoint, false);
   assert.deepEqual(game.send('again'), [{ type: 'start', level: 'meadow', from: 'shore' }, { type: 'resume', level: 'meadow' }]);
+  // The speed page starts its parts by lab-start: in the loaded place at once, in another one after loading it.
+  const bench = boot({ seen: false });
+  assert.deepEqual(bench.send('lab-start', { part: { level: 'temple', step: 'fight', seed: 7 } }), [{ type: 'start', level: 'temple', step: 'fight', seed: 7 }]);
+  assert.equal(bench.flow.state, 'prologue');
+  assert.deepEqual(bench.send('lab-start', { part: { level: 'meadow', from: 'shore', seed: 7 } }), [{ type: 'load', stage: 'meadow' }]);
+  assert.equal(bench.flow.state, 'loading');
+  assert.deepEqual(bench.send('loaded'), [{ type: 'start', level: 'meadow', step: undefined, from: 'shore', seed: 7 }]);
+  assert.equal(bench.flow.state, 'playing');
 });
 
 test('second launch opens the menu and continue restores the checkpoint', () => {
