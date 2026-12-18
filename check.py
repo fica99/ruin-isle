@@ -28,9 +28,12 @@ PAD = """(() => {
 })()"""
 
 SECOND_LAUNCH = """(() => {
-  if (!localStorage.getItem('ruin-isle.save')) {
-    localStorage.setItem('ruin-isle.save', JSON.stringify({v: 1, ftue: 'seen'}));
-  }
+  // about:blank has no storage of its own; only the game's page is seeded.
+  try {
+    if (!localStorage.getItem('ruin-isle.save')) {
+      localStorage.setItem('ruin-isle.save', JSON.stringify({v: 1, ftue: 'seen'}));
+    }
+  } catch {}
 })()"""
 
 STATE_TRACE = """(() => {
@@ -295,7 +298,7 @@ def open_page(browser, url, size=(1440, 900), touch=False, pad=False, second=Fal
     if pad:
         page.add_init_script(PAD)
     if saved is not None:
-        page.add_init_script(f"if (!localStorage.getItem('ruin-isle.save')) localStorage.setItem('ruin-isle.save', {json.dumps(json.dumps(saved))});")
+        page.add_init_script(f"try {{ if (!localStorage.getItem('ruin-isle.save')) localStorage.setItem('ruin-isle.save', {json.dumps(json.dumps(saved))}); }} catch {{}}")
     elif second:
         page.add_init_script(SECOND_LAUNCH)
     if trace:
