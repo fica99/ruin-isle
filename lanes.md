@@ -4,8 +4,8 @@
 |---|---|---|---|---|---|---|
 | sim | mcp:launch:5ed05525d04181e64d03f9e3de29ebf6a5c86547111ff0c1ca828ee12e376abd | game/levels-and-jump | 46a8a14 | #3 | gates closed, floor green, head d18f558; receipt in PR comment 7821807954; unread by first-order pass 1502081..d18f558 | Final Review |
 | stage | mcp:launch:c2c9ae4bffbe2e54901799967bcda173b59d97f4e311823b6508e179a41b2389 | game/steady-stages | d18f558 (sim) | #4 | gates closed, floor green, head b43ff29; receipt PR comment 7824106469 | Final Review |
-| lab | mcp:launch:e01b9e86e40f063b34f3c72bfad97c22bbafdaa2c1addc4e2cbc680536dfbfb2 | game/test-lab | b43ff29 (stage) | #5 | code review: fix-delta read next, head b59ca96 | nothing |
-| temple | mcp:launch:4562f765f450a0d51007e2c334bcd22bb586ac82a133e7acf069483723a921ff | game/temple-night | fca37d4 -> b59ca96 (restack sent) | | implementing: grey blockout playable via play.py, head b817860; Blender next | nothing |
+| lab | mcp:launch:e01b9e86e40f063b34f3c72bfad97c22bbafdaa2c1addc4e2cbc680536dfbfb2 | game/test-lab | b43ff29 (stage) | #5 | live test: play.py messages fail, fix round approved, head 416d30b | nothing |
+| temple | mcp:launch:4562f765f450a0d51007e2c334bcd22bb586ac82a133e7acf069483723a921ff | game/temple-night | b59ca96 | | implementing: dressed temple, pacing ~100 s, head 32e2d92; contact sheet asked | nothing |
 | sound | mcp:launch:4629f705ca601520734d0c5048da985c37ae93b00ed96790ccb8742e544ce43c | game/score-and-storm | fca37d4 -> b59ca96 (restack sent) | | implementing | nothing |
 | shell | mcp:launch:5e4b419d0892df00ed7db47ef0037cf67f8e96e3a9c9347bbceb1920fbd2b59b | game/first-launch | 46a8a14 | | ready, parked | go: temple + sound |
 
