@@ -108,7 +108,7 @@ export async function build(kit, { temple: file }, breathe) {
   ];
   // Smoke that rises off the Shadow's hem and gathers before it stands up; it follows the body.
   const hemAt = flames.length;
-  for (let i = 0; i < 4; i++) flames.push({ x: 0, y: -100, z: 0, size: 3.4 + i * .5, kind: 2, life: 0 });
+  for (let i = 0; i < 4; i++) flames.push({ x: 0, y: -100, z: 0, size: 5 + i * .8, kind: 2, life: 0, pale: 2.2 });
   // The wall of smoke that shuts the door court once the Shadow is up.
   const smokeAt = flames.length;
   for (let i = 0; i < 4; i++) flames.push({ x: GATES.smoke.x + (i % 2) * .3, y: land.height(GATES.smoke.x, GATES.smoke.z) - .6, z: GATES.smoke.z - 2.7 + i * 1.8, size: 3.2, kind: 2, life: 0 });
@@ -203,7 +203,7 @@ export async function build(kit, { temple: file }, breathe) {
       portal.material.uniforms.uPower.value = lights[3];
       let moved = false;
       const body = run.enemies.find(isShadow);
-      const rising = body ? (body.state === 'wake' ? 1 - .6 * Math.min(1, body.stateTick / body.stateTicks) : .45) : 0;
+      const rising = body ? (body.state === 'wake' ? 1.4 - .9 * Math.min(1, body.stateTick / body.stateTicks) : .5) : 0;
       for (let i = 0; i < 4; i++) {
         const a = i * 1.7 + frame.time * .3, was = fires.values[hemAt + i];
         fires.values[hemAt + i] = rising;

@@ -4,11 +4,11 @@ import * as THREE from 'three';
 import { NOISE, shared } from '../../light.js';
 
 const VERTEX = /* glsl */`
-attribute vec4 aFire;          // size, seed, kind (0 flame, 1 reflection, 2 smoke, 3 glow on the land), unused
+attribute vec4 aFire;          // size, seed, kind (0 flame, 1 reflection, 2 smoke, 3 glow on the land), how pale a smoke is
 attribute float aLife;
-uniform float uTime; varying vec2 vUv; varying vec3 vFire; varying float vLife; varying vec3 vAt;
+uniform float uTime; varying vec2 vUv; varying vec3 vFire; varying float vLife; varying vec3 vAt; varying float vPale;
 void main() {
-  vUv = uv; vFire = aFire.xyz; vLife = aLife;
+  vUv = uv; vFire = aFire.xyz; vLife = aLife; vPale = aFire.w;
   vec3 base = (modelMatrix * instanceMatrix * vec4(0., 0., 0., 1.)).xyz;
   vec3 e = cameraPosition - base; vec3 side = normalize(vec3(e.z, 0., -e.x));
   float size = aFire.x, tall = aFire.z > 2.5 ? 0. : aFire.z > 1.5 ? size * 2.2 : aFire.z > .5 ? size * 3.4 : size * 1.9;
@@ -23,7 +23,7 @@ void main() {
 }`;
 
 const FRAGMENT = /* glsl */`
-uniform float uTime; uniform float uStorm; varying vec2 vUv; varying vec3 vFire; varying float vLife; varying vec3 vAt;
+uniform float uTime; uniform float uStorm; varying vec2 vUv; varying vec3 vFire; varying float vLife; varying vec3 vAt; varying float vPale;
 ${NOISE}
 void main() {
   float seed = vFire.y, kind = vFire.z;
@@ -41,7 +41,7 @@ void main() {
     float a = body * vLife * .7;
     if (a < .02) discard;
     // Darker than the night behind it, warm at the foot while embers still glow there; premultiplied like the flames.
-    vec3 c = mix(vec3(.16, .05, .012) * vLife, vec3(.034, .038, .052), smoothstep(0., .35, vUv.y)) + vec3(.2, .25, .4) * uStorm * .25;
+    vec3 c = mix(vec3(.16, .05, .012) * vLife, vec3(.034, .038, .052) * (1. + vPale), smoothstep(0., .35, vUv.y)) + vec3(.2, .25, .4) * uStorm * .25;
     gl_FragColor = vec4(c * a, a);
     return;
   }
@@ -66,7 +66,7 @@ void main() {
 /** fires: [{ x, y, z, size, kind }]. Returns the mesh and life(i, value) to set how strongly each burns. */
 export function makeFires(list) {
   const geometry = new THREE.PlaneGeometry(1, 1).translate(.5, .5, 0);
-  geometry.setAttribute('aFire', new THREE.InstancedBufferAttribute(new Float32Array(list.flatMap((f, i) => [f.size, (i * .37) % 1, f.kind ?? 0, 0])), 4));
+  geometry.setAttribute('aFire', new THREE.InstancedBufferAttribute(new Float32Array(list.flatMap((f, i) => [f.size, (i * .37) % 1, f.kind ?? 0, f.pale ?? 0])), 4));
   const life = new THREE.InstancedBufferAttribute(new Float32Array(list.map(f => f.life ?? 1)), 1);
   life.setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute('aLife', life);

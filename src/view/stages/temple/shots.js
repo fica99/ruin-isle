@@ -65,7 +65,7 @@ export function makeShots() {
       want = 1;
       const high = (from.y ?? 33.5) + 4;
       at.set(from.x - 2 + (84 - near * 6 - from.x + 2) * wide, high + (7 - near * 9 - high) * wide, from.z - 3 + (-100 + near * 6 - from.z + 3) * wide);
-      const lean = .35 * wide * (1 - near);
+      const lean = .12 * wide * (1 - near);
       to.set(hero.x + (52 - hero.x) * lean, hero.y + (52 - hero.y) * lean, hero.z + (-160 - hero.z) * lean);
       lens = 40 - 6 * wide + near * 8;
     }
