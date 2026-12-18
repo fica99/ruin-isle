@@ -11,12 +11,12 @@ const LIMITS = [
 // part before and measures from the end of the dark water: behind the veil the next place is built, and no picture is
 // shown, so that time is reported apart (the veil's bubbles move on the compositor).
 const ROUTE = { v: 3, parts: [
-  { level: 'temple', step: 'climb', seed: 7, seconds: 50, until: { step: 'fight' }, bot: 'walker', name: 'Temple stairs' },
+  { level: 'temple', step: 'climb', seed: 7, seconds: 150, until: { step: 'fight' }, bot: 'walker', name: 'Temple stairs' },
   { level: 'temple', step: 'fight', seed: 7, seconds: 12, bot: 'walker', name: 'Temple court' },
-  { level: 'temple', step: 'terrace', seed: 7, seconds: 30, until: { step: 'shadow' }, bot: 'walker', name: 'Temple terrace' },
-  { level: 'temple', step: 'shadow', seed: 7, seconds: 35, until: { step: 'fall' }, bot: 'careful', name: 'The Shadow' },
-  { level: 'temple', step: 'fall', seed: 7, seconds: 20, until: 'water', carry: true, bot: 'idle', name: 'The fall' },
-  { level: 'meadow', after: 'water', seconds: 20, until: 'menu', bot: 'idle', name: 'The shore' },
+  { level: 'temple', step: 'terrace', seed: 7, seconds: 100, until: { step: 'shadow' }, bot: 'walker', name: 'Temple terrace' },
+  { level: 'temple', step: 'shadow', seed: 7, seconds: 110, until: { step: 'fall' }, bot: 'careful', name: 'The Shadow' },
+  { level: 'temple', step: 'fall', seed: 7, seconds: 60, until: 'water', carry: true, bot: 'idle', name: 'The fall' },
+  { level: 'meadow', after: 'water', seconds: 60, until: 'menu', bot: 'idle', name: 'The shore' },
   { level: 'meadow', from: 'shore', seed: 7, seconds: 8, bot: 'walker', name: 'Meadow from the cove' },
   { level: 'meadow', step: 'grass', seed: 7, seconds: 11, bot: 'walker', name: 'Meadow grass' },
   { level: 'meadow', step: 'court', seed: 7, seconds: 14, bot: 'walker', name: 'Court fight' },
@@ -82,7 +82,7 @@ function collect(total, part) {
 
 function samples(part) {
   // Fixed storage keeps the observer out of the allocator while rendering.
-  const size = part.seconds * 1024;
+  const size = Math.min(part.seconds, 60) * 1024;          // a minute at 240 Hz fits; a slow device draws far fewer
   return { part, stamps: new Float64Array(size), cpu: new Float32Array(size),
     slots: new Float32Array(size), count: 0, shown: false, firstPictureMs: null, picture: null, screenHz: 0, slow: false };
 }

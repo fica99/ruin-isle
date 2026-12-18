@@ -893,6 +893,8 @@ def check_temple_touch(browser, url, out):
     start = time.monotonic()
     page = open_page(browser, url + '?level=temple&seed=7', size=(390, 844), touch=True, states=('prologue',))
     player = TemplePlayer(page, 'touch', out)
+    # On touch the still opening lasts until a finger lifts.
+    page.touchscreen.tap(300, 200)
     g = player.climb()
     done(page, 'temple_touch', seconds=round(time.monotonic() - start, 1), stats=g['stats'])
 

@@ -147,13 +147,14 @@ outgoingLight = skyColor(normalize(bounce + vec3(0., .25, 0.))) * .85 + vec3(.10
     // Move a copy of the first horn's light so that its own middle sits on the dome.
     const first = lamps[0].lamp, strength = { value: 0 }, lamp = first.clone();
     lamp.material = light(strength);
-    first.updateMatrix();
-    first.geometry.computeBoundingBox();
-    const box0 = first.geometry.boundingBox, middle = box0.getCenter(new THREE.Vector3()).applyMatrix4(first.matrix);
-    // It sits on the dome, not in it: lift it by its own half height.
-    dome.y += (box0.max.y - box0.min.y) * first.scale.y * .55;
-    lamp.position.add(dome.sub(middle));
+    // Scale first, then move: the copy's own middle must end on the dome.
     lamp.scale.multiplyScalar(.85);
+    lamp.updateMatrix();
+    first.geometry.computeBoundingBox();
+    const box0 = first.geometry.boundingBox, middle = box0.getCenter(new THREE.Vector3()).applyMatrix4(lamp.matrix);
+    // It sits on the dome, not in it: lift it by its own half height.
+    dome.y += (box0.max.y - box0.min.y) * lamp.scale.y * .55;
+    lamp.position.add(dome.sub(middle));
     lamp.castShadow = lamp.receiveShadow = false;
     hill.add(lamp);
     lamps.push({ lamp, strength });

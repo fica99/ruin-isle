@@ -74,7 +74,7 @@ export function makeShore({ toon }) {
       const h = run.hero, s = rig.shot;
       hand.set(h.x + h.fx * .35, (h.y ?? sand) + 1.0, h.z + h.fz * .35);
       // Reduced motion: the cloak lies still in the foam and is gone after the calm fade (main dips the picture).
-      cloak.visible = calm ? t < 4.3 : t < 5.0;
+      cloak.visible = calm ? t < 4.95 : t < 5.0;           // calm: gone only while the picture is dark
       if (cloak.visible) pose(calm ? 0 : t, calm ? 0 : time, low, forward);
       s.free = true;
       let order = null;

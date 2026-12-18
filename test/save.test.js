@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { SAVE_KEY, RESUME_KEY, readSave, writeSave, readResume, writeResume } from '../src/app/save.js';
+import { SAVE_KEY, RESUME_KEY, readSave, writeSave, readResume, writeResume, COUNT_KEY } from '../src/app/save.js';
 import { SETTINGS_KEY, DEFAULTS, readSettings, writeSettings, clean } from '../src/app/settings.js';
 import { checkpoint, createRun } from '../src/sim.js';
 
@@ -21,14 +21,16 @@ test('the save round-trips and broken values count as none', () => {
   const old = readSave(storage);
   assert.equal(writeSave(storage, { checkpoint: saved }, old.n), true);
   assert.deepEqual(readSave(storage), { seen: true, checkpoint: saved, n: 2 });
-  assert.deepEqual(JSON.parse(storage.getItem(SAVE_KEY)), { v: 1, ftue: 'seen', checkpoint: saved, n: 2 });
+  assert.deepEqual(JSON.parse(storage.getItem(SAVE_KEY)), { v: 1, ftue: 'seen', checkpoint: saved });
+  assert.equal(storage.getItem(COUNT_KEY), '2');
   assert.equal(writeSave(storage, { checkpoint: null }, old.n), false);
   assert.deepEqual(readSave(storage), { seen: true, checkpoint: saved, n: 2 });
   assert.equal(writeSave(storage, { checkpoint: null }, readSave(storage).n), true);
   assert.deepEqual(readSave(storage), { seen: true, checkpoint: null, n: 3 });
 
   storage.setItem(SAVE_KEY, JSON.stringify({ v: 1, ftue: 'seen', checkpoint: { ...saved, seed: -1 } }));
-  assert.deepEqual(readSave(storage), { seen: true, checkpoint: null, n: 0 });
+  assert.deepEqual(readSave(storage), { seen: true, checkpoint: null, n: 3 });
+  storage.removeItem(COUNT_KEY);
   const temple = checkpoint(createRun({ level: 'temple' }));
   for (const raw of ['not JSON', '{"v":2,"ftue":"seen"}', '[]', '{"other":1}', '{"v":1,"ftue":true}', '{"v":1,"ftue":"seen","other":1}',
     '{"v":1,"n":-1}', '{"v":1,"n":1.5}', '{"v":1,"n":"2"}', JSON.stringify({ v: 1, checkpoint: temple }), 'x'.repeat(70 * 1024)]) {

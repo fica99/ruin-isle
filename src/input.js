@@ -53,7 +53,7 @@ export function createInput({ surface, stick, strikeButton, dashButton, jumpButt
 
   window.addEventListener('keydown', e => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
-    if (e.target.matches?.('#pause, #skip') && ['Space', 'Enter'].includes(e.code)) return;
+    if (e.target.matches?.('#pause, #skip') && ['Space', 'Enter', 'NumpadEnter'].includes(e.code)) return;
     const known = menuKeys[e.code] || strikeKeys.has(e.code) || dashKeys.has(e.code) || turnKeys.has(e.code);
     if (!known) return;
     e.preventDefault();
@@ -178,13 +178,15 @@ export function createInput({ surface, stick, strikeButton, dashButton, jumpButt
     const busy = p => p.buttons.some(b => b.pressed) || p.axes.slice(0, 4).some(a => Math.abs(a) > .3);
     const now = pads.find(busy) ?? pads.find(p => p.index === padIndex) ?? pads[0];
     if (!now) { endHold('pad'); checkHold(); return; }
-    if (now.index !== padIndex) { endHold('pad'); padIndex = now.index; padWas = {}; padAxes = []; }
+    // A pad that appears counts the press that revealed it; a switch between pads only takes the new one's state.
+    let settle = false;
+    if (now.index !== padIndex) { endHold('pad'); padWas = padIndex === null ? {} : null; padIndex = now.index; padAxes = []; settle = true; }
     const axis = (a, b) => {
       const x = now.axes[a] || 0, y = now.axes[b] || 0, l = Math.hypot(x, y), gain = l > .18 ? Math.min(1, (l - .18) / .78) / l : 0;
       return [x * gain, y * gain];
     };
     const is = i => !!now.buttons[i]?.pressed, b = { a: is(0), b: is(1), x: is(2), y: is(3), start: is(9), up: is(12), down: is(13), left: is(14), right: is(15) };
-    const was = padWas ?? {}, hit = k => b[k] && !was[k];
+    const was = padWas ?? b, hit = k => b[k] && !was[k];
     [pad.x, pad.z] = axis(0, 1);
     [pad.cx, pad.cy] = axis(2, 3);
     // A stick that rests off its centre must not take the game away from the keyboard: only a change counts.
@@ -205,7 +207,7 @@ export function createInput({ surface, stick, strikeButton, dashButton, jumpButt
     const nx = b.right - b.left || pad.x, nz = b.down - b.up || pad.z;
     const direction = Math.abs(nx) > Math.abs(nz) ? (nx > .5 ? 'right' : nx < -.5 ? 'left' : '') : nz > .5 ? 'down' : nz < -.5 ? 'up' : '';
     const time = clock.now();
-    if (direction && padWas && (direction !== padDirection || time > padRepeat)) {
+    if (direction && padWas && !settle && (direction !== padDirection || time > padRepeat)) {
       padRepeat = time + (direction !== padDirection ? 340 : 150);
       menu(direction);
     }

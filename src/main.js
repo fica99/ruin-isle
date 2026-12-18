@@ -45,6 +45,10 @@ let taught = { move: 0, strike: 0, dash: 0, jump: 0, mirror: 0 };
 let scene = null, bossSeen = 1, lockWanted = false, padInput = false;
 // The first press starts the audio, which costs one long frame: until then the opening is a still picture.
 let still = false, meadowWon = false;
+// Another tab saved a newer checkpoint while this one plays: this run's checkpoints must not replace it.
+let outdated = false;
+// A load past its deadline may still finish; Retry of such a load reloads the page instead of queueing behind it.
+let loadDeadline = null, stalled = false;
 let pictureDt = 0, pictureReal = 0, changed = true, resized = false, lost = false;
 let hearts = '', bossFill, bossChip, labelPosition;
 let lab = null;                                            // src/lab/ drives and watches the game for tests; null for a player
@@ -151,10 +155,12 @@ function send(event) {
   syncSoundScene(flow.state !== before && (event.type === 'skip' || event.type === 'shore-done' || result.effects.some(e => e.type === 'start')));
 }
 function adoptSave(value) {
+  if (['playing', 'choosing', 'paused', 'settings'].includes(flow.state) && value.n > save.n) outdated = true;
   save = value;
   flow = next(flow, { type: 'save-updated', ...save }).flow;
 }
 function storeSave(effect) {
+  if (outdated && effect.checkpoint) effect = { ...effect, checkpoint: undefined };
   if (!testing) {
     const written = writeSave(local, effect, save.n), latest = readSave(local);
     if (written || latest.n > save.n) { adoptSave(latest); return; }
@@ -342,6 +348,7 @@ function loadStart(stage) {
   return { level: stage, from: 'shore' };
 }
 async function loadStage(stage) {
+  if (stalled) { location.reload(); return; }      // the stuck load still holds the queue: start the page afresh
   const id = ++loadId;
   loading = true;
   done = -1;
@@ -353,8 +360,15 @@ async function loadStage(stage) {
     send({ type: 'load-failed' });
     lab?.failed?.('The 3D picture could not start.');
   };
-  const limit = flow.state === 'water' ? 30000 : 45000, expires = performance.now() + limit;
-  const deadline = setTimeout(fail, limit);
+  // The deadline runs on the game clock, so a tab in the background does not run out of time.
+  const limit = flow.state === 'water' ? 30000 : 45000;
+  loadDeadline = { at: clock.now() + limit, fail: () => {
+    if (!active()) return;
+    stalled = true;
+    loading = false;
+    send({ type: 'load-failed' });
+    lab?.failed?.('The next place did not load in time.');
+  } };
   try {
     if (!view) {
       viewReady ??= createView(ui.world, rig, { quality, pace }).then(value => {
@@ -377,7 +391,6 @@ async function loadStage(stage) {
     if (!active()) return;
     await view.load(stage, value => { if (active()) progress(value); });
     if (!active()) return;
-    if (performance.now() >= expires) { fail(); return; }
     if (flow.stage !== stage) { loading = false; return; }
     loadedStage = stage;
     loadedRun = createRun(optionsFor(loadStart(stage)));
@@ -391,7 +404,7 @@ async function loadStage(stage) {
     console.error(error);
     fail();
   } finally {
-    clearTimeout(deadline);
+    if (active()) { loadDeadline = null; stalled = false; }
   }
 }
 function owned() {
@@ -399,6 +412,7 @@ function owned() {
   if (ui.owned.innerHTML !== value) ui.owned.innerHTML = value;
 }
 function startRun(effect) {
+  if (!effect.keep) outdated = false;                 // a new run starts from the newest save
   if (effect.keep) {
     document.body.classList.remove('scene');
     handCamera();
@@ -486,9 +500,16 @@ ui.skip.addEventListener('click', () => {
   if (flow?.state === 'shore') send({ type: 'shore-done' });
   else if (scene?.kind === 'ending' && scene.t > .4) skipScene();
 });
+// On touch a full hold skips when the finger lifts (the audio starts there), or at once if the browser cancels it.
+let skipOnLift = false;
 input.onHold(action => {
-  if (action === 'done' && !(still && input.device === 'touch')) send({ type: 'skip' });
+  if (action !== 'done') return;
+  if (still && input.device === 'touch') skipOnLift = true;
+  else send({ type: 'skip' });
 });
+for (const name of ['pointercancel', 'touchcancel']) window.addEventListener(name, () => {
+  if (skipOnLift) { skipOnLift = false; send({ type: 'skip' }); }
+}, { capture: true, passive: true });
 ui.world.addEventListener('pointerdown', e => {
   if (e.pointerType === 'mouse' && playable(flow)) { lockWanted = true; input.lock(); }
 });
@@ -496,7 +517,8 @@ ui.world.addEventListener('pointerdown', e => {
 for (const name of ['keydown', 'pointerup', 'touchend', 'pointerdown']) window.addEventListener(name, e => {
   if (!e.isTrusted) return;
   const starts = name !== 'pointerdown' || e.pointerType === 'mouse';
-  const finishSkip = still && input.device === 'touch' && input.hold().part === 1 && starts;
+  const finishSkip = skipOnLift && starts;
+  if (finishSkip) skipOnLift = false;
   if (starts) still = false;
   if (name === 'keydown' && (e.key === 'Escape' || e.ctrlKey || e.metaKey || e.altKey)) return;
   if (starts && (!navigator.userActivation || navigator.userActivation.isActive)) sound.unlock(true);
@@ -597,6 +619,7 @@ export function advance(ms, draw = true) {
   input.poll(real);
   screens.hold(input.hold().part);
   screens.advance();
+  if (loadDeadline && now >= loadDeadline.at) { const late = loadDeadline; loadDeadline = null; late.fail(); }
   if (waterAt !== null && now - waterAt >= 2500) {
     waterAt = null;
     send({ type: 'water-long' });
@@ -693,7 +716,7 @@ function reload() {
   // Allow two automatic reloads in a minute, then leave the error on screen.
   const key = 'ruin-isle.context-lost', now = Date.now();
   try {
-    if (!testing) {
+    if (!lab) {                                   // debug links are guarded too; only the lab's own runs are not
       const raw = JSON.parse(session.getItem(key) ?? '[]');
       const recent = (Array.isArray(raw) ? raw : [raw]).filter(time => Number.isFinite(time) && now - time < 60000);
       if (recent.length >= 2) return queueMicrotask(loadingError);
@@ -717,7 +740,7 @@ async function openLab() {
   const { createLab } = await import(file);
   lab = createLab({
     rig, pace, input, advance, pick, canPick, motion, now: clock.now,
-    start: part => send({ type: 'lab-start', part }), stop: () => { if (playable(flow)) send({ type: 'pause' }); },
+    start: part => send({ type: 'lab-start', part }), stop: () => { if (playable(flow) || flow.state === 'choosing') send({ type: 'pause' }); },
     unlock: () => sound.unlock(), settled: () => sound.settled(), get sound() { return sound.state; },
     get run() { return run; }, get state() { return flow.state; }, get view() { return view; }, get scene() { return scene; }, get focus() { return screens.focusIndex; },
     get opened() { return opened; }
