@@ -1,5 +1,6 @@
-import { choose, step } from '../sim.js';
+import { choose, dropPresses, step } from '../sim.js';
 import { LEVELS } from '../levels/index.js';
+import { createInspector } from './inspect.js';
 
 const PIECE = 30 * 60, HISTORY = 60 * 60, CHECK = 600;
 const INITIAL = 0x811c9dc5;
@@ -24,6 +25,7 @@ const noteOrder = (trail, token, events) => hash(JSON.stringify(events), hash(to
 
 export function createRecorder(start, { rolling = false } = {}) {
   let run = start, calls = 0, time = 0, pace = start.pace, trail = INITIAL;
+  let buffer = start.buffer;
   let pieces = [piece(run, 0, 0, trail)], checks = [];
 
   function add(next, token, events) {
@@ -32,16 +34,19 @@ export function createRecorder(start, { rolling = false } = {}) {
       run = next;
       calls = time = 0;
       pace = next.pace;
+      buffer = next.buffer;
       trail = INITIAL;
       pieces = [piece(next, 0, 0, trail)];
       checks = [];
       return;
     }
+    buffer = run.buffer;
     const current = pieces.at(-1), last = current.runs.at(-1);
-    if (last?.token === token && token[0] !== '#') last.count++;
+    const order = token[0] !== '#' && token !== '!';
+    if (last?.token === token && order) last.count++;
     else current.runs.push({ token, count: 1 });
     trail = noteOrder(trail, token, events);
-    if (token[0] === '#') return;
+    if (!order) return;
     calls++;
     time += 1 / pace;
     pace = run.pace;
@@ -56,12 +61,17 @@ export function createRecorder(start, { rolling = false } = {}) {
     const first = pieces[0], { start } = first;
     const runs = pieces.flatMap(p => p.runs);
     const orders = runs.map(({ token, count }) => count === 1 ? token : `${count}*${token}`).join(' ');
-    return { v: 2, level: start.level, seed: start.seed, start: copy(start), calls: calls - first.calls, orders,
+    return { v: 2, level: start.level, seed: start.seed, start: copy(start), calls: calls - first.calls, seconds: (time - first.time) / 60, orders,
       end: fingerprint(run, trail), checks: checks.map(([at, end]) => [at - first.calls, end]),
       ...(first.calls ? { trace: first.trail } : {}) };
   }
 
   return {
+    sync() {
+      // Pausing in main.js replaces the buffer outside step(). Keep that change in the recording.
+      if (run.buffer !== buffer && (buffer.strike || buffer.dash || buffer.jump)) add(run, '!', []);
+      else buffer = run.buffer;
+    },
     order: (next, order, events) => add(next, pack(order), events),
     choose(next, index, events) {
       if (!Number.isInteger(index) || index < 0 || index > 2) throw new Error('Invalid recorded card choice');
@@ -79,6 +89,7 @@ const validHash = value => typeof value === 'string' && /^[0-9a-f]{8}$/.test(val
 function unpack(orders, calls) {
   let left = calls;
   const actions = (orders === '' ? [] : orders.split(' ')).map(token => {
+    if (token === '!') return { drop: true, token };
     const card = token.match(choicePattern);
     if (card) return { choice: +card[1], token };
     const match = token.match(orderPattern);
@@ -95,20 +106,28 @@ function unpack(orders, calls) {
   return actions;
 }
 
-function collect(run, orders, calls, expected, trail) {
+function collect(run, orders, calls, expected, trail, inspect) {
   const actions = unpack(orders, calls);
+  const inspector = inspect ? createInspector(run) : null;
   const events = [];
   let n = 0, firstDifference = null, checkAt = 0;
   for (const action of actions) {
+    if (action.drop) {
+      dropPresses(run);
+      trail = noteOrder(trail, action.token, []);
+      continue;
+    }
     if (action.choice !== undefined) {
       // An earlier divergent order can prevent the offer, so use the sim's no-op in that case.
       const result = choose(run, action.choice);
+      inspector?.look(result);
       events.push(...result);
       trail = noteOrder(trail, action.token, result);
       continue;
     }
     for (let i = 0; i < action.count; i++) {
       const result = step(run, action.order);
+      inspector?.look(result);
       events.push(...result);
       trail = noteOrder(trail, action.token, result);
       n++;
@@ -119,10 +138,10 @@ function collect(run, orders, calls, expected, trail) {
     }
   }
   if (fingerprint(run, trail) !== expected.end) firstDifference ??= calls;
-  return { run, events, same: firstDifference === null, firstDifference };
+  return { run, events, same: firstDifference === null, firstDifference, ...(inspector ? { faults: inspector.faults } : {}) };
 }
 
-export function replay(recording) {
+export function replay(recording, { inspect = false } = {}) {
   if (recording?.v !== 2) throw new Error('Unsupported recording version');
   const { start, level, seed, orders, calls, end, checks = [], trace = INITIAL } = recording;
   if (typeof orders !== 'string' || !Number.isSafeInteger(calls) || calls < 0 || !validHash(end) ||
@@ -130,5 +149,5 @@ export function replay(recording) {
     !start.hero || !start.tuning || !Array.isArray(start.enemies) || !Array.isArray(start.marks) || trace !== (trace >>> 0) ||
     !Array.isArray(checks) || checks.some((item, i) => !Array.isArray(item) || !Number.isSafeInteger(item[0]) || item[0] <= (checks[i - 1]?.[0] ?? 0) ||
       item[0] > calls || !validHash(item[1]))) throw new Error('Malformed recording');
-  return collect(copy(start), orders, calls, { end, checks }, trace);
+  return collect(copy(start), orders, calls, { end, checks }, trace, inspect);
 }

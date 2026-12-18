@@ -18,7 +18,7 @@ npm run fights           # every bot against every fight and level; exit 1 on a 
 npm run build && npm run smoke
 ```
 
-A change to enemies, levels or fights must keep `npm run fights` clean. A fault prints rule, seed and tick: repeat it with `node tools/fights.mjs --fight NAME --bot NAME --seeds N`.
+A change to enemies, levels or fights must keep `npm run fights` clean. A fault prints rule, seed and tick: repeat it with `node tools/fights.mjs --fight NAME --bot NAME --seeds N`. NAME can also be a level (`meadow` or `temple`).
 
 ## Play by hand
 
@@ -31,6 +31,8 @@ uv run tools/play.py do "forward 1.2, jump, left+strike 0.3, turn right 45, wait
 uv run tools/play.py press Escape | tap "Resume" | menu down | menu confirm
 uv run tools/play.py run walker --until step=court --for 40
 uv run tools/play.py state hero | events 30 | errors
+uv run tools/play.py save-recording NAME
+node tools/replay.mjs .local/play/recordings/NAME.json
 uv run tools/play.py stop
 ```
 
@@ -41,6 +43,7 @@ uv run tools/play.py stop
 - A warning says when it lands, whether you are in it, and the way out.
 - Open the picture that `look` prints when the words are not enough.
 - `errors` lists browser errors. Every answer says when there are new ones.
+- `save-recording` saves the recent orders of the current run. Replay prints `same` or a differing call, and any rule faults.
 
 ## Measure speed
 

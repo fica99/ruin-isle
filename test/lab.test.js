@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { addEnemy } from '../src/enemies.js';
 import { BOTS, newMemory } from '../src/lab/bots.js';
+import { createLab } from '../src/lab/control.js';
 import { REACTION } from '../src/lab/dodge.js';
 import { FIGHTS } from '../src/lab/fights.js';
 import { createInspector } from '../src/lab/inspect.js';
 import { createRecorder, replay } from '../src/lab/record.js';
 import { offer } from '../src/script.js';
-import { choose, createRun, step } from '../src/sim.js';
+import { choose, createRun, dropPresses, step } from '../src/sim.js';
 
 const json = value => JSON.parse(JSON.stringify(value));
 
@@ -85,12 +86,15 @@ test('the escape rule sees height and dash immunity', () => {
   }
 });
 
-test('a recording replays tick for tick', () => {
+test('a recording replays tick for tick', t => {
+  globalThis.window = {};
+  t.after(() => { delete globalThis.window; });
   for (const level of ['meadow', 'temple']) {
     const run = createRun({ level, seed: 3 });
     // The temple has no chest, so start its recording with a real offer already open.
     if (level === 'temple') offer(run, []);
     const full = createRecorder(run), rolling = createRecorder(run, { rolling: true });
+    const game = { run }, lab = createLab(game);
     const events = [], memory = newMemory(run.seed);
     let calls = 0, froze = false;
     while (calls < 5700) {
@@ -100,6 +104,7 @@ test('a recording replays tick for tick', () => {
         events.push(...picked);
         full.choose(run, order.choose, picked);
         rolling.choose(run, order.choose, picked);
+        lab.chose(run, order.choose, picked);
       } else {
         const before = run.tick;
         const after = step(run, order);
@@ -107,12 +112,15 @@ test('a recording replays tick for tick', () => {
         events.push(...after);
         full.order(run, order, after);
         rolling.order(run, order, after);
+        lab.stepped(run, order, after);
         calls++;
       }
     }
     assert.equal(run.status, 'won');
     assert.ok(froze && events.some(e => e.type === 'card'));
     const saved = json(full.take()), tail = json(rolling.take());
+    assert.deepEqual(json(window.__lab.recording()), tail);
+    assert.equal(replay(json(window.__lab.recording())).same, true);
     assert.equal(saved.calls, calls);
     assert.ok(tail.calls < calls && tail.calls >= 3600);
     const played = replay(saved);
@@ -129,6 +137,19 @@ test('a recording replays tick for tick', () => {
     assert.equal(changed.firstDifference, 600);
     assert.throws(() => replay({ ...saved, v: 1 }), /version/);
     assert.throws(() => replay({ ...saved, orders: 'no movement' }), /Malformed/);
+    game.run = createRun({ level, seed: 4 });
+    lab.stepped(game.run, {}, step(game.run));
+    lab.stepped(game.run, {}, step(game.run));
+    const restarted = window.__lab.recording();
+    assert.equal(restarted.seed, 4);
+    assert.equal(restarted.calls, 1);
+    assert.equal(replay(restarted).same, true);
+    for (const order of [{ strike: true }, {}, { strike: true }]) {
+      lab.stepped(game.run, order, step(game.run, order));
+    }
+    assert.equal(game.run.buffer.strike, true);
+    dropPresses(game.run);
+    assert.equal(replay(window.__lab.recording()).same, true);
   }
 });
 

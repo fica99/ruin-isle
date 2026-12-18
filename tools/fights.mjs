@@ -6,15 +6,15 @@ import { FIGHTS, limitsOf, playFight, playLevel } from '../src/lab/fights.js';
 import { LEVELS } from '../src/levels/index.js';
 
 const travelling = BOT_NAMES.filter(name => name !== 'idle');
-const usage = 'node tools/fights.mjs [--seeds 20] [--fight name,...] [--bot name,...] [--levels] [--json FILE] [--quick]';
+const usage = 'node tools/fights.mjs [--seeds 20] [--fight fight-or-level,...] [--bot name,...] [--levels] [--json FILE] [--quick]';
 
 function options(args) {
   const opts = { seedCount: 20, fights: Object.keys(FIGHTS), bots: BOT_NAMES };
-  let filtered = false;
+  let selected, allLevels = false, levelBots = travelling;
   for (let i = 0; i < args.length; i++) {
     const key = args[i];
     if (key === '--quick') opts.quick = true;
-    else if (key === '--levels') opts.levels = true;
+    else if (key === '--levels') allLevels = true;
     else if (['--seeds', '--fight', '--bot', '--json'].includes(key)) {
       const value = args[++i];
       if (!value || value.startsWith('--')) throw new Error(`Missing value for ${key}`);
@@ -24,15 +24,18 @@ function options(args) {
         opts.explicitSeeds = true;
       } else if (key === '--json') opts.file = value;
       else {
-        const table = key === '--fight' ? FIGHTS : BOTS;
+        const table = key === '--fight' ? { ...FIGHTS, ...LEVELS } : BOTS;
         const names = [...new Set(value.split(','))];
         for (const name of names) if (!Object.hasOwn(table, name)) throw new Error(`Unknown ${key.slice(2)} ${name}`);
-        opts[key === '--fight' ? 'fights' : 'bots'] = names;
-        filtered = true;
+        if (key === '--fight') selected = names;
+        else opts.bots = levelBots = names;
       }
     } else throw new Error(`Unknown option ${key}`);
   }
-  opts.levels ??= !filtered;
+  if (selected) opts.fights = selected.filter(name => Object.hasOwn(FIGHTS, name));
+  opts.levels = selected?.filter(name => Object.hasOwn(LEVELS, name)) ?? [];
+  if (!selected || allLevels) opts.levels = Object.keys(LEVELS);
+  opts.levelBots = levelBots;
   if (opts.quick && !opts.explicitSeeds) opts.seedCount = 3;
   return opts;
 }
@@ -66,8 +69,8 @@ function runFights(opts, numbers) {
     }
   }
 
-  if (opts.levels) for (const level of Object.keys(LEVELS)) {
-    for (const bot of travelling) {
+  for (const level of opts.levels) {
+    for (const bot of opts.levelBots) {
       const runs = numbers.map(seed => {
         const r = playLevel(level, bot, seed);
         store(r, level, bot, seed);
@@ -113,7 +116,7 @@ function runWorker(opts, numbers) {
 }
 
 async function runMatrix(opts) {
-  const numbers = seeds(opts.seedCount), work = opts.seedCount * (opts.fights.length * opts.bots.length + (opts.levels ? 24 : 0));
+  const numbers = seeds(opts.seedCount), work = opts.seedCount * (opts.fights.length * opts.bots.length + opts.levels.length * opts.levelBots.length);
   const lanes = work < 1000 ? 1 : Math.min(4, numbers.length, availableParallelism());
   if (lanes < 2) return summarize(runFights(opts, numbers));
   // Run distinct seeds on each thread and restore seed order before counting coverage.

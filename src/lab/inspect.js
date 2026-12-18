@@ -247,7 +247,7 @@ export function createInspector(run) {
     if (owners.size > 1 && [...owners.values()].includes('tusker')) fault('turns', null, 'Tusker reserved a blow with another enemy');
 
     for (const event of events) {
-      if (!['strike', 'stone', 'hurt'].includes(event.type)) continue;
+      if (!['strike', 'stone', 'hurt', 'crash'].includes(event.type)) continue;
       const cast = casts.get(event.cast);
       if (event.type === 'hurt' && hurtCasts.has(event.cast)) {
         fault('hit', hurtCasts.get(event.cast), 'Second hurt from one cast');
@@ -258,6 +258,13 @@ export function createInspector(run) {
         continue;
       }
       const due = cast.marks.find(mark => mark.due === now && (event.type !== 'stone' || mark.index === event.index));
+      if (event.type === 'crash') {
+        const mark = cast.marks[0];
+        if (event.id !== cast.enemy || cast.type !== 'tusker' || mark?.kind !== 'line' || now < mark.due || cast.crashed) {
+          fault('warning', cast.enemy, 'Extra or mistimed crash for a tusker charge');
+        } else cast.crashed = true;
+        continue;
+      }
       if (event.type === 'hurt') {
         const charge = cast.marks[0]?.kind === 'line', mark = charge ? cast.marks[0] : due;
         const end = charge ? mark.due + Math.max(1, Math.ceil(mark.travel / (run.tuning.tusker.charge / 60))) - 1 : now;

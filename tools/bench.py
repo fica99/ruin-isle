@@ -1,10 +1,12 @@
 """Measure the built game in the same speed page a player opens."""
 import argparse
+from contextlib import suppress
 from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shlex
 import subprocess
 import sys
@@ -93,14 +95,14 @@ def unix_processes():
     return processes
 
 
-def is_check(command):
+def check_script(command):
     if not any(name in command.lower() for name in ('bench.py', 'check.py', 'smoke.py')):
-        return False
+        return None
     try:
         args = iter(shlex.split(command, posix=os.name != 'nt')[1:])
         for arg in args:
             if arg in ('-c', '-m', '-'):
-                return False
+                return None
             if arg == '--':
                 arg = next(args, '')
             elif arg in ('-W', '-X'):
@@ -108,10 +110,11 @@ def is_check(command):
                 continue
             elif arg.startswith('-'):
                 continue
-            return Path(arg.strip('"')).name.lower() in ('bench.py', 'check.py', 'smoke.py')
+            name = Path(arg.strip('"')).name.lower()
+            return name if name in ('bench.py', 'check.py', 'smoke.py') else None
     except ValueError:
-        return False
-    return False
+        return None
+    return None
 
 
 def active_checks():
@@ -124,8 +127,8 @@ def active_checks():
         own.add(pid)
         pid = processes[pid][0]
     # Any browser check on this machine counts, also of another checkout or project: they share the card.
-    return {pid: args for pid, (_, name, args) in processes.items()
-            if pid not in own and (name == 'py' or PYTHON.fullmatch(name)) and is_check(args)}
+    return {pid: f'{name} {script}' for pid, (_, name, args) in processes.items()
+            if pid not in own and (name == 'py' or PYTHON.fullmatch(name)) and (script := check_script(args))}
 
 
 def wait_for_checks():
@@ -133,7 +136,7 @@ def wait_for_checks():
     waiting = False
     while others := active_checks():
         left = end - time.monotonic()
-        busy = '\n'.join(f'  pid {pid}: {args[:160]}' for pid, args in others.items())
+        busy = '\n'.join(f'  pid {pid}: {program}' for pid, program in others.items())
         if left <= 0:
             raise RuntimeError(f'Other browser checks still run after 10 minutes:\n{busy}')
         if not waiting:
@@ -201,8 +204,9 @@ def mac_runs(devices):
         directory = '"$HOME"/' + shlex.quote(directory[2:])
     else:
         directory = shlex.quote(directory)
+    run_dir = f'{directory}/run-{int(time.time())}-{secrets.token_hex(8)}'
     names = ','.join(d['name'] for d in devices)
-    remote = (f'mkdir -p {directory} && cd {directory} && tar -xzf - && '
+    remote = (f'mkdir -p -- {directory} && mkdir -- {run_dir} && cd {run_dir} && tar -xzf - && '
               f'RUIN_BENCH_REMOTE=1 uv run --no-project --with playwright=={PIN} '
               f'python tools/bench.py --device {shlex.quote(names)} --json -')
     with tempfile.TemporaryFile() as stream:
@@ -210,7 +214,13 @@ def mac_runs(devices):
             for item in ('dist', 'check.py', 'tools'):
                 archive.add(HERE / item, arcname=item, filter=archive_file)
         stream.seek(0)
-        response = subprocess.run(['ssh', '--', host, remote], stdin=stream, stdout=subprocess.PIPE, timeout=600)
+        try:
+            response = subprocess.run(['ssh', '--', host, remote], stdin=stream, stdout=subprocess.PIPE, timeout=600)
+        finally:
+            # A failed extraction or timed-out SSH must not leave this run's files behind.
+            with suppress(OSError, subprocess.SubprocessError):
+                subprocess.run(['ssh', '--', host, f'rm -rf -- {run_dir}'], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
     if response.returncode not in (0, 1) or not response.stdout:
         raise RuntimeError(f'Mac benchmark returned exit code {response.returncode} without a usable report.')
     results = json.loads(response.stdout)

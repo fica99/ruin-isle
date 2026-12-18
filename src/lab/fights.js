@@ -137,7 +137,7 @@ export function playLevel(level, bot, seed) {
 
 export function limitsOf(scenario, bot, seed, result) {
   const fight = FIGHTS[scenario], limits = [];
-  const add = (text, name = bot) => limits.push({ scenario, bot: name, seed, tick: result.tick, text });
+  const add = text => limits.push({ scenario, bot, seed, tick: result.tick, text });
   if (fight) {
     if (bot === 'careful' && !result.won) add('Careful did not win');
     if (bot === 'careful' && (fight.temple || fight.shadow || scenario.startsWith('shade')) && result.taken > 2) {
@@ -147,8 +147,8 @@ export function limitsOf(scenario, bot, seed, result) {
       add(`${result.shadowMisses} of ${result.shadowBlows} Shadow blows missed a stationary hero`);
     }
   } else if (bot === 'walker' || bot === 'careful') {
-    if (!result.won) add('Walker did not finish', 'walker');
-    if (scenario === 'temple' && result.taken > 2) add(`Careful took ${result.taken} hits in total`);
+    if (!result.won) add(`${bot} did not finish`);
+    if (scenario === 'temple' && result.taken > 2) add(`${bot} took ${result.taken} hits in total`);
   }
   return limits;
 }

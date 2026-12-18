@@ -12,6 +12,7 @@ from urllib.parse import urlencode, urlsplit
 from playwright.sync_api import Error, sync_playwright
 
 from site_server import site
+from play import SESSION, alive, session_info
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -149,9 +150,15 @@ def lab():
         assert not reply.get('new_errors'), reply
         return reply
 
-    if (ROOT / '.local' / 'play' / 'session.json').exists() and not os.environ.get('CI'):
-        # Starting would end the play session someone is using here.
-        return 'SKIPPED: a play.py session is running in this checkout'
+    session = session_info()
+    if session is not None:
+        pid = session.get('pid')
+        if isinstance(pid, int) and pid > 0 and alive(pid):
+            if not os.environ.get('CI'):
+                # Starting would end the play session someone is using here.
+                return 'SKIPPED: a play.py session is running in this checkout'
+        else:
+            SESSION.unlink(missing_ok=True)
     run(['node', 'build.mjs', '--lab'], 90)
     started = False
     try:

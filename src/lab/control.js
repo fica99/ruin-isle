@@ -1,5 +1,6 @@
 import { describe } from './look.js';
 import { plan } from './orders.js';
+import { createRecorder } from './record.js';
 
 const FRAME = 1000 / 60;
 const LIMIT = 3600;
@@ -56,8 +57,20 @@ function condition(text) {
 
 export function createLab(game) {
   let held = true, driving = null, eventId = 0;
+  let recorder, recordingRun;
   const log = [];
-  function record(run, events) {
+  function recordingFor(run) {
+    if (!recorder || recordingRun !== run) recorder = createRecorder(run, { rolling: true });
+    else recorder.sync();
+    recordingRun = run;
+    return recorder;
+  }
+  if (game.run) recordingFor(game.run);
+  function record(run, events, add) {
+    // The first hook may arrive after a step in a new run, before order() was called.
+    if (recorder) add(recorder);
+    else recordingFor(run);
+    recordingRun = run;
     for (const event of events) log.push({ ...event, tick: run.tick, seq: ++eventId });
     if (log.length > EVENT_LIMIT) log.splice(0, log.length - EVENT_LIMIT);
   }
@@ -80,6 +93,7 @@ export function createLab(game) {
     count(ticks);
     if (!held) throw new Error('Pause live play before stepping.');
     if (game.state === 'loading') throw new Error('The game is still loading.');
+    recordingFor(game.run);
     let frames = 0;
     const interrupted = () => stop && reason() && reason() !== waiting;
     for (; frames < ticks && !interrupted(); frames++) game.advance(FRAME, draw || frames + 1 === ticks);
@@ -122,6 +136,7 @@ export function createLab(game) {
   }
   window.__lab = {
     advance, plan, bot,
+    recording: () => recordingFor(game.run).take(),
     look: () => describe(game.run, { yaw: game.rig.yaw, state: game.state, screen: screenOf(game) }),
     state(path) {
       const value = at(snapshot(), path);
@@ -145,8 +160,11 @@ export function createLab(game) {
   };
   return {
     get held() { return held; },
-    order: run => driving?.(run),
-    stepped: (run, order, events) => record(run, events),
-    chose: (run, index, events) => record(run, events)
+    order(run) {
+      recordingFor(run);
+      return driving?.(run);
+    },
+    stepped: (run, order, events) => record(run, events, r => r.order(run, order, events)),
+    chose: (run, index, events) => record(run, events, r => r.choose(run, index, events))
   };
 }

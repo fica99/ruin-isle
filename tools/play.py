@@ -13,6 +13,8 @@
   uv run tools/play.py hold KEY seconds | menu up|down|left|right|confirm|pause
   uv run tools/play.py state [path] | events [n] | errors
   uv run tools/play.py run BOT [--until step=fight] [--for 20]
+  uv run tools/play.py save-recording NAME
+  node tools/replay.mjs FILE
   uv run tools/play.py stop
 
 Add --json to any command for structured output. With Playwright installed,
@@ -33,6 +35,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -487,6 +490,31 @@ class Session:
             old.unlink()
         return str(path)
 
+    def save_recording(self, name):
+        if not isinstance(name, str):
+            raise PlayError('Use a recording name.')
+        name = re.sub(r'[^A-Za-z0-9_-]', '', name)[:60]
+        if not name:
+            raise PlayError('Use a recording name with letters, numbers, _ or -.')
+        folder = OUT / 'recordings'
+        folder.mkdir(mode=0o700, exist_ok=True)
+        info = folder.lstat()
+        if stat.S_ISLNK(info.st_mode) or WIN and info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise PlayError('Use a real recordings directory.')
+        path = folder / f'{name}.json'
+        recording = self.lab('recording')
+        # Replace the file itself, even if a previous name is a link.
+        file = tempfile.NamedTemporaryFile(dir=folder, delete=False)
+        temporary = Path(file.name)
+        try:
+            with file:
+                file.write(wire(recording))
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+        return dict(message=f"Saved {path}: {recording['calls']} calls, {recording['seconds']:.2f} s.",
+                    recording=str(path), calls=recording['calls'], seconds=recording['seconds'])
+
     def act(self, orders, live):
         start = time.monotonic()
         spent = 0
@@ -546,6 +574,8 @@ class Session:
             reply['state'] = self.lab('state', args.get('path'))
         elif command == 'events':
             reply['events'] = self.lab('events', bounded(args.get('n', 50), 0, 500, 'event count'))
+        elif command == 'save-recording':
+            reply = self.save_recording(args.get('name'))
         elif command == 'errors':
             reply['errors'] = self.errors[:]
             self.errors.clear()
@@ -865,6 +895,7 @@ def parser():
     commands.add_parser('tap').add_argument('target')
     commands.add_parser('state').add_argument('path', nargs='?')
     commands.add_parser('events').add_argument('n', type=int, nargs='?', default=50)
+    commands.add_parser('save-recording').add_argument('name')
     p = commands.add_parser('run')
     p.add_argument('bot')
     p.add_argument('--until')
