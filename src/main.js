@@ -40,6 +40,8 @@ let save, settings, flow, run, view, loadedStage = null, loadedRun = null, loadi
 let opened = 0, waterAt = null, pile = 0, device = '', lessons = false;
 let taught = { move: 0, strike: 0, dash: 0, jump: 0, mirror: 0 };
 let scene = null, bossSeen = 1, lockWanted = false, padInput = false;
+// The first press starts the audio, which costs one long frame: until then the opening is a still picture.
+let still = false;
 let pictureDt = 0, pictureReal = 0, changed = true, resized = false, lost = false;
 let hearts = '', bossFill, bossChip, labelPosition;
 let lab = null;                                            // src/lab/ drives and watches the game for tests; null for a player
@@ -101,6 +103,7 @@ function send(event) {
     if (flow.state === 'menu' && scene) { scene = null; document.body.classList.remove('scene'); }
     if (flow.state === 'menu' && before !== 'shore' && !rig.shot.on && run?.level === 'meadow') titleShot();
     if (flow.state === 'result') resultScreen();
+    still = before === 'loading' && flow.state === 'prologue' && !lab;
     // The world fades under a pause and its settings; menu sounds stay.
     sound.paused(['paused', 'settings'].includes(flow.state) && ['playing', 'prologue', 'choosing'].includes(flow.stack[0]));
   }
@@ -442,12 +445,14 @@ ui.world.addEventListener('pointerdown', e => {
 });
 // Audio starts only inside a trusted press: the browser refuses it elsewhere, and warns.
 for (const name of ['keydown', 'pointerup', 'touchend', 'pointerdown']) window.addEventListener(name, e => {
+  if (e.isTrusted) still = false;
   if (!e.isTrusted || navigator.userActivation && !navigator.userActivation.isActive) return;
   if (name === 'keydown' && (e.key === 'Escape' || e.ctrlKey || e.metaKey || e.altKey)) return;
   if (name !== 'pointerdown' || e.pointerType === 'mouse') sound.unlock(true);
   if (name === 'pointerup' && flow?.state === 'shore') send({ type: 'shore-done' });
 }, { capture: true, passive: true });
 input.onMenu((action, e) => {
+  still = false;
   if (input.device === 'pad') padInput = true;
   if (action === 'pause') { pause(); return; }
   if (flow.state === 'shore' && action === 'confirm') { send({ type: 'shore-done' }); return; }
@@ -532,7 +537,7 @@ function listenToSteps(moving) {
   sound.air(air);
 }
 
-const wantsPicture = () => changed || resized || !['paused', 'choosing', 'settings', 'credits', 'confirm'].includes(flow.state) || clock.now() - opened < 500;
+const wantsPicture = () => still && flow.state === 'prologue' ? changed || resized : changed || resized || !['paused', 'choosing', 'settings', 'credits', 'confirm'].includes(flow.state) || clock.now() - opened < 500;
 
 export function advance(ms, draw = true) {
   if (lost || !flow) return;
@@ -547,8 +552,12 @@ export function advance(ms, draw = true) {
   }
   if (!run || loading || flow.state === 'loading' || loadedStage !== run.level) return;
   help();
-  const playing = playable(flow);
   const turn = input.turn();
+  if (still) {
+    const m = input.move();
+    if (m.x || m.z || turn.x || turn.y) still = false;
+  }
+  const playing = playable(flow) && !(still && flow.state === 'prologue');
   if (playing && !scene?.bars) rig.turn(turn.x * settings.camera, turn.y * settings.camera);
   let dt = playing || ['menu', 'shore', 'result'].includes(flow.state) ? real : 0;
   const walking = flow.state === 'shore' && scene?.kind === 'shore';            // the scene walks the hero itself
