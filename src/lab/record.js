@@ -2,7 +2,7 @@ import { choose, dropPresses, step } from '../sim.js';
 import { LEVELS } from '../levels/index.js';
 import { createInspector } from './inspect.js';
 
-const PIECE = 30 * 60, HISTORY = 60 * 60, CHECK = 600;
+const PIECE = 30 * 60, HISTORY = 60 * 60, CHECK = 60;
 const INITIAL = 0x811c9dc5;
 const copy = value => JSON.parse(JSON.stringify(value));
 
@@ -112,7 +112,7 @@ function collect(run, orders, calls, expected, trail, inspect) {
   const actions = unpack(orders, calls);
   const inspector = inspect ? createInspector(run) : null;
   const events = [];
-  let n = 0, firstDifference = null, checkAt = 0;
+  let n = 0, firstDifference = null, lastMatch = 0, checkAt = 0;
   for (const action of actions) {
     if (action.drop) {
       dropPresses(run);
@@ -134,12 +134,13 @@ function collect(run, orders, calls, expected, trail, inspect) {
       trail = noteOrder(trail, action.token, result);
       n++;
       if (expected.checks[checkAt]?.[0] === n) {
-        if (fingerprint(run, trail) !== expected.checks[checkAt][1]) firstDifference ??= n;
+        if (fingerprint(run, trail) !== expected.checks[checkAt][1]) firstDifference ??= [lastMatch, n];
+        else lastMatch = n;
         checkAt++;
       }
     }
   }
-  if (fingerprint(run, trail) !== expected.end) firstDifference ??= calls;
+  if (fingerprint(run, trail) !== expected.end) firstDifference ??= [lastMatch, calls];
   return { run, events, same: firstDifference === null, firstDifference, ...(inspector ? { faults: inspector.faults } : {}) };
 }
 

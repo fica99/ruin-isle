@@ -153,6 +153,7 @@ function select(index, tick = true) {
 const canPick = () => state === 'choosing' && clock.now() - opened >= 350;
 function pick(index) {
   if (!canPick()) return;
+  lab?.stepping?.(run);
   const events = choose(run, index);
   if (!events.length) return;
   lab?.chose(run, index, events);
@@ -267,6 +268,7 @@ function happen(events) {
 }
 
 function tick(order) {
+  lab?.stepping?.(run);
   const events = step(run, order);
   lab?.stepped(run, order, events);
   return events;

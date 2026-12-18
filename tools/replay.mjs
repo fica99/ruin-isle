@@ -5,7 +5,11 @@ try {
   if (process.argv.length !== 3) throw new Error('Usage: node tools/replay.mjs FILE');
   const recording = JSON.parse(readFileSync(process.argv[2], 'utf8'));
   const result = replay(recording, { inspect: true });
-  console.log(result.same ? 'same' : `First differing call: ${result.firstDifference}`);
+  if (result.same) console.log('same');
+  else {
+    const [from, to] = result.firstDifference;
+    console.log(from === to ? `First difference after call ${from}` : `First difference between call ${from} and ${to}`);
+  }
   if (!result.same && recording.engine && recording.engine !== 'node' && !/\b(?:Chrome|Chromium)\//.test(recording.engine)) {
     console.log('Exact replay is only promised for Chromium/Chrome and node. This recording is from another engine.');
   }

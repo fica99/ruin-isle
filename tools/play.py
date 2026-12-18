@@ -569,6 +569,8 @@ class Session:
         return summary
 
     def command(self, command, args):
+        if command == 'ping':
+            return {'message': 'Alive.'}
         if command == 'stop':
             return {'message': 'Stopped.'}             # no browser call: a hung page must not hold a stop
         self.hands.mode = ''

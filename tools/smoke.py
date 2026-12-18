@@ -12,7 +12,7 @@ from urllib.parse import urlencode, urlsplit
 from playwright.sync_api import Error, sync_playwright
 
 from site_server import site
-from play import alive, session_info
+from play import PlayError, alive, ask, session_info
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -45,14 +45,14 @@ def start(page):
     state(page, 'playing')
 
 
-def boot(page, url):
+def boot(page, url, _extra_context):
     requests = []
     page.on('request', lambda request: requests.append(Path(urlsplit(request.url).path).name))
     load(page, url)
     assert not {'control.js', 'speed.js'}.intersection(requests), 'normal visit requested a lab file'
 
 
-def keys(page, url):
+def keys(page, url, _extra_context):
     load(page, url)
     start(page)
     player = Player(page)
@@ -69,7 +69,7 @@ def keys(page, url):
     wait(page, "() => __game.hero.state === 'strike'")
 
 
-def pause(page, url):
+def pause(page, url, _extra_context):
     load(page, url)
     start(page)
     page.keyboard.press('Escape')
@@ -94,7 +94,7 @@ def walk(player, x, z, radius=.65):
         player.halt()
 
 
-def chest(page, url):
+def chest(page, url, _extra_context):
     load(page, url, step='puzzle')
     start(page)
     player = Player(page)
@@ -119,7 +119,7 @@ def chest(page, url):
     assert player.game()['cards'] == [game['offer'][0]]
 
 
-def speed(page, url):
+def speed(page, url, _extra_context):
     # The fixed lowest tier skips measuring the card, which takes minutes on a software one; speed is not judged here.
     page.goto(url + '?lab=bench&short&quality=0', wait_until='commit')
     wait(page, '() => ["ready", "done"].includes(window.__speed?.state)', timeout=60000)
@@ -151,12 +151,15 @@ def lab():
         return reply
 
     session = session_info()
-    if session is not None:
+    if session is not None and not os.environ.get('CI'):
         pid = session.get('pid')
         if isinstance(pid, int) and pid > 0 and alive(pid):
-            if not os.environ.get('CI'):
-                # Starting would end the play session someone is using here.
-                return 'SKIPPED: a play.py session is running in this checkout'
+            # A reused pid cannot answer with the saved session token.
+            with suppress(OSError, PlayError, ValueError, KeyError, TypeError, AttributeError):
+                reply = ask(session, 'ping', {})
+                # An already running lab from before ping also authenticates before replying.
+                if reply.get('message') == 'Alive.' or reply.get('error') == 'Unknown command.':
+                    return 'SKIPPED: a play.py session is running in this checkout'
     run(['node', 'build.mjs', '--lab'], 90)
     started = False
     try:
@@ -194,10 +197,7 @@ def run_lab(out):
 
 def run_case(browser, url, kind, case, out):
     name = f'{kind}-{case.__name__}'
-    context = browser.new_context(viewport={'width': 640, 'height': 360}, reduced_motion='reduce')
-    context.tracing.start(screenshots=True, snapshots=True, sources=True)
-    page = context.new_page()
-    lines, errors = [], []
+    contexts, lines, errors = [], [], []
 
     def console(message):
         lines.append(f'{message.type}: {message.text}')
@@ -208,27 +208,43 @@ def run_case(browser, url, kind, case, out):
         errors.append(str(error))
         lines.append(f'pageerror: {error}')
 
-    page.on('console', console)
-    page.on('pageerror', page_error)
+    def watch(page):
+        page.on('console', console)
+        page.on('pageerror', page_error)
+
+    def extra_context(**options):
+        # Keep every context open until the case has passed or its artifacts are saved.
+        defaults = dict(viewport={'width': 640, 'height': 360}, reduced_motion='reduce')
+        context = browser.new_context(**(defaults | options))
+        contexts.append(context)
+        context.tracing.start(screenshots=True, snapshots=True, sources=True)
+        context.on('page', watch)
+        return context
+
     try:
-        case(page, url)
+        case(extra_context().new_page(), url, extra_context)
         assert not errors, '\n'.join(errors)
         print(f'{name}: OK', flush=True)
     except (AssertionError, Error) as error:
         out.mkdir(parents=True, exist_ok=True)
-        with suppress(Error):
-            page.screenshot(path=out / f'{name}.png', timeout=5000)
-        with suppress(Error):
-            context.tracing.stop(path=out / f'{name}.zip')
+        for i, context in enumerate(contexts):
+            label = name if i == 0 else f'{name}-context-{i + 1}'
+            for j, page in enumerate(context.pages):
+                with suppress(Error):
+                    picture = label if j == 0 else f'{label}-page-{j + 1}'
+                    page.screenshot(path=out / f'{picture}.png', timeout=5000)
+            with suppress(Error):
+                context.tracing.stop(path=out / f'{label}.zip')
         (out / f'{name}.log').write_text('\n'.join([str(error), *lines]) + '\n', encoding='utf-8')
         print(f'{name}: {error}', file=sys.stderr, flush=True)
         return 3 if str(error) == NO_GL else 1
     finally:
-        context.close()
+        for context in reversed(contexts):
+            context.close()
     return 0
 
 
-def probe(page, _url):
+def probe(page, _url, _extra_context):
     assert page.evaluate(PROBE), NO_GL
 
 

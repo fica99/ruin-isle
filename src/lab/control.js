@@ -67,12 +67,7 @@ export function createLab(game) {
   }
   if (game.run) recordingFor(game.run);
   function record(run, events, add) {
-    // The first hook may arrive after a step in a new run, before order() was called.
-    if (recorder) {
-      if (recordingRun === run) recorder.sync();
-      add(recorder);
-    } else recordingFor(run);
-    recordingRun = run;
+    add(recorder);
     for (const event of events) log.push({ ...event, tick: run.tick, seq: ++eventId });
     if (log.length > EVENT_LIMIT) log.splice(0, log.length - EVENT_LIMIT);
   }
@@ -95,7 +90,6 @@ export function createLab(game) {
     count(ticks);
     if (!held) throw new Error('Pause live play before stepping.');
     if (game.state === 'loading') throw new Error('The game is still loading.');
-    recordingFor(game.run);
     let frames = 0;
     const interrupted = () => stop && reason() && reason() !== waiting;
     for (; frames < ticks && !interrupted(); frames++) game.advance(FRAME, draw || frames + 1 === ticks);
@@ -162,10 +156,9 @@ export function createLab(game) {
   };
   return {
     get held() { return held; },
-    order(run) {
-      recordingFor(run);
-      return driving?.(run);
-    },
+    order: run => driving?.(run),
+    // Sync before the sim can drop presses itself.
+    stepping: run => recordingFor(run),
     stepped: (run, order, events) => record(run, events, r => r.order(run, order, events)),
     chose: (run, index, events) => record(run, events, r => r.choose(run, index, events))
   };

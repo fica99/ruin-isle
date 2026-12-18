@@ -6,15 +6,23 @@ const LIMITS = [
   { verdict: 'Almost steady', fps: 24, missed: .05, longest: 100, slow: true },
   { verdict: 'Not steady', fps: 0, missed: Infinity, longest: Infinity, slow: true }
 ];
-const ROUTE = { v: 1, parts: [
+const ROUTE = { v: 2, parts: [
   { level: 'meadow', step: 'grass', seed: 7, seconds: 4, bot: 'idle', name: 'Meadow start' },
   { level: 'meadow', step: 'grass', seed: 7, seconds: 11, bot: 'walker', name: 'Meadow grass' },
-  { level: 'meadow', step: 'court', seed: 7, seconds: 14, bot: 'walker', name: 'Court fight' },
+  { level: 'meadow', step: 'court', seed: 7, seconds: 30, untilClear: true, bot: 'walker', name: 'Court fight' },
   { level: 'meadow', step: 'warden', seed: 7, seconds: 16, bot: 'careful', name: 'The Warden' },
   { level: 'temple', step: 'climb', seed: 7, seconds: 12, bot: 'walker', name: 'Temple stairs' },
-  { level: 'temple', step: 'fight', seed: 7, seconds: 12, bot: 'walker', name: 'Temple court' },
+  { level: 'temple', step: 'fight', seed: 7, seconds: 30, untilClear: true, bot: 'walker', name: 'Temple court' },
   { level: 'temple', step: 'shadow', seed: 7, seconds: 12, bot: 'careful', name: 'The Shadow' }
 ] };
+
+function courtDone(part, run) {
+  if (!part.untilClear) return false;
+  if (run.stepName !== part.step) return true;
+  // Both courts have a quiet gap between waves; only the last wave counts.
+  const lastWave = part.level === 'meadow' ? run.story.chests.big !== 'hidden' : run.story.wave === 2;
+  return lastWave && run.enemies.every(enemy => !enemy.hp);
+}
 
 const CSS = `
 #speed { position: absolute; inset: 0; z-index: 8; color: var(--stone); overflow: auto;
@@ -242,7 +250,7 @@ export function createLab(game) {
     current.slots[i] = sampled ? slot : 0;
     if (sampled && slot && current.firstPictureMs === null) current.firstPictureMs = round(Math.max(0, now - current.start));
     current.slow ||= game.pace.slow;
-    if (now >= current.start + current.part.seconds * 1000) {
+    if (now >= current.start + current.part.seconds * 1000 || courtDone(current.part, game.run)) {
       current.end = now;
       // `pixels` is the drawn picture's side against the canvas's CSS size.
       const { level, pixels } = game.view.frame;
@@ -274,6 +282,7 @@ export function createLab(game) {
       collect(steady, data.steady);
       collect(change, data.change);
       return { ...record.part, ...summarize(data.steady), afterChange: summarize(data.change),
+        elapsedSeconds: round((record.end - record.start) / 1000),
         picture: record.picture, screenHz: record.screenHz, slow: record.slow, firstPictureMs: record.firstPictureMs };
     });
     const worst = [...parts].sort((a, b) => b.missedShare - a.missedShare || b.longest - a.longest || b.p95 - a.p95)[0];

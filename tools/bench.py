@@ -1,5 +1,6 @@
 """Measure the built game in the same speed page a player opens."""
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
 import os
@@ -19,6 +20,9 @@ HERE = Path(__file__).resolve().parents[1]
 DEVICES = HERE / 'tools' / 'devices.json'
 BASELINE = HERE / 'tools' / 'bench-baseline.json'
 PIN = '1.66.0'
+CHECK_WAIT = 600
+ROUTE_SECONDS = 61  # Longest stage of speed.js route v2, including the court cap.
+DEVICE_TIMEOUT = ROUTE_SECONDS + 120  # Allow the picture to load before measuring.
 NOTES = ('emulated size, not a phone', 'Playwright WebKit is not Safari', 'no iPhone was measured')
 PYTHON = re.compile(r'pythonw?(?:\d+(?:\.\d+)*)?', re.I)
 
@@ -127,11 +131,27 @@ def active_checks():
         pid = processes[pid][0]
     # Any browser check on this machine counts, also of another checkout or project: they share the card.
     return {pid: f'{name} {script}' for pid, (_, name, args) in processes.items()
-            if pid not in own and (name == 'py' or PYTHON.fullmatch(name)) and (script := check_script(args))}
+            if pid not in own and (name == 'py' or PYTHON.fullmatch(name)) and (script := check_script(args))
+            and not (sys.platform == 'darwin' and script == 'bench.py')}
+
+
+@contextmanager
+def bench_slot():
+    if sys.platform != 'darwin':
+        yield
+        return
+    # All Mac checkouts of this account share the card and the lock.
+    import fcntl
+    with (Path.home() / '.ruin-isle-bench.lock').open('a+b') as file:
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError('Another benchmark already owns this Mac.') from error
+        yield
 
 
 def wait_for_checks():
-    end = time.monotonic() + 600
+    end = time.monotonic() + CHECK_WAIT
     waiting = False
     while others := active_checks():
         left = end - time.monotonic()
@@ -162,7 +182,7 @@ def run_browser(playwright, url, device, flags, result):
         info = dict(emulated=True, webkit=kind == 'webkit', browser=f'{label} {browser.version}')
         page.add_init_script(f'window.__speedDevice = {json.dumps(info)};')
         page.goto(url + '?lab=bench&auto', wait_until='commit')
-        page.wait_for_function("window.__speed?.state === 'done'", polling=500, timeout=180000)
+        page.wait_for_function("window.__speed?.state === 'done'", polling=500, timeout=DEVICE_TIMEOUT * 1000)
         result.update(page.evaluate('window.__speed.result'))
         result['browser'] = kind
     finally:
@@ -182,8 +202,8 @@ def local_runs(devices):
     from check import FLAGS
 
     results = []
-    wait_for_checks()
-    with site(HERE / 'dist') as url, sync_playwright() as playwright:
+    with bench_slot(), site(HERE / 'dist') as url, sync_playwright() as playwright:
+        wait_for_checks()
         for device in devices:
             result = device_report(device)
             try:
@@ -216,7 +236,8 @@ def mac_runs(devices):
         subprocess.run(['ssh', '--', host, f'mkdir -p -- {directory} && mkdir -- {run_dir}'],
                        stdin=subprocess.DEVNULL, check=True, timeout=15)
         try:
-            response = subprocess.run(['ssh', '--', host, remote], stdin=stream, stdout=subprocess.PIPE, timeout=600)
+            timeout = CHECK_WAIT + len(devices) * (DEVICE_TIMEOUT + 60) + 60
+            response = subprocess.run(['ssh', '--', host, remote], stdin=stream, stdout=subprocess.PIPE, timeout=timeout)
         finally:
             # A failed extraction or timed-out SSH must not leave this run's files behind.
             try:

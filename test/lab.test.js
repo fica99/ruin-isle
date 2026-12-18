@@ -99,6 +99,7 @@ test('a recording replays tick for tick', t => {
     let calls = 0, seconds = 0, froze = false;
     while (calls < 5700) {
       const order = BOTS.walker(run, memory);
+      lab.stepping(run);
       if (run.status === 'choosing') {
         const picked = choose(run, order.choose);
         events.push(...picked);
@@ -138,24 +139,55 @@ test('a recording replays tick for tick', t => {
     saved.orders = saved.orders.replace(/(^| )(\d+\*)?[^# ,]+,/, '$1$2-0.625,');
     const changed = replay(saved);
     assert.equal(changed.same, false);
-    assert.equal(changed.firstDifference, 600);
+    assert.deepEqual(changed.firstDifference, [0, 60]);
     assert.throws(() => replay({ ...saved, v: 1 }), /version/);
     assert.throws(() => replay({ ...saved, orders: 'no movement' }), /Malformed/);
     game.run = createRun({ level, seed: 4 });
+    lab.stepping(game.run);
     lab.stepped(game.run, {}, step(game.run));
+    lab.stepping(game.run);
     lab.stepped(game.run, {}, step(game.run));
     const restarted = window.__lab.recording();
     assert.equal(restarted.seed, 4);
-    assert.equal(restarted.calls, 1);
+    assert.equal(restarted.calls, 2);
     assert.equal(replay(restarted).same, true);
     for (const order of [{ strike: true }, {}, { strike: true }]) {
+      lab.stepping(game.run);
       lab.stepped(game.run, order, step(game.run, order));
     }
     assert.equal(game.run.buffer.strike, true);
     dropPresses(game.run);
+    lab.stepping(game.run);
     lab.stepped(game.run, {}, step(game.run));
     assert.equal(replay(window.__lab.recording()).same, true);
   }
+
+  const chest = createRun({ level: 'meadow', seed: 7 }), memory = newMemory(7);
+  const lab = createLab({ run: chest });
+  function chestStep(order) {
+    lab.stepping(chest);
+    lab.stepped(chest, order, step(chest, order));
+  }
+  let jumped = false, struck = false, pending = false;
+  for (let i = 0; i < 3000 && chest.status === 'play'; i++) {
+    const order = BOTS.walker(chest, memory);
+    if (!jumped && chest.stepName === 'puzzle' && chest.gates.front === 'open' && chest.hero.z < -1) {
+      order.jump = jumped = true;
+    } else if (jumped && !struck && chest.hero.air) order.strike = struck = true;
+    pending = chest.buffer.strike;
+    chestStep(order);
+  }
+  assert.ok(pending && chest.story.chests.small === 'open' && chest.status === 'choosing');
+  assert.equal(chest.buffer.strike, false);
+  lab.stepping(chest);
+  lab.chose(chest, 0, choose(chest, 0));
+  chestStep({ strike: true });
+  assert.ok(chest.buffer.strike);
+  dropPresses(chest);
+  chestStep({});
+  const saved = window.__lab.recording();
+  assert.equal(saved.orders.split(' ').filter(token => token === '!').length, 1);
+  assert.equal(replay(saved, { inspect: true }).same, true);
 
   const court = createRun({ level: 'meadow', step: 'court', seed: 7 });
   while (!court.marks.length && court.tick < 300) step(court);
