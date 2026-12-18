@@ -52,7 +52,9 @@ function story(run, { firstVisit, checkpoint }) {
     run.cards.push(deal(seed, run.cards)[0]);
     if (reached(step, 'warden')) run.cards.push(deal(seed, run.cards)[0]);
   }
-  const mirrors = solved ? { A: 7, B: 3 } : initialMirrors(seed, firstVisit);
+  // The gentle first puzzle stays gentle when a checkpoint brings it back.
+  const gentle = !solved && (checkpoint ? checkpoint.gentle : firstVisit);
+  const mirrors = solved ? { A: 7, B: 3 } : initialMirrors(seed, gentle);
   run.gates = {
     front: solved ? 'open' : 'shut',
     court: step === 'puzzle' && run.cards.length ? 'open' : 'shut',
@@ -62,7 +64,7 @@ function story(run, { firstVisit, checkpoint }) {
   return {
     mirrors, mirrorTick: clock(['A', 'B']), beam: trace(mirrors, run.gates), solved,
     chests: checkpoint?.chests ?? { small: solved ? 'open' : 'shut', big: reached(step, 'warden') ? 'gone' : 'hidden' },
-    chestTick: clock(['small', 'big']), wave: 0, stageAt: null, mirrorSwing: 0
+    chestTick: clock(['small', 'big']), wave: 0, stageAt: null, mirrorSwing: 0, gentle
   };
 }
 
@@ -70,17 +72,17 @@ function story(run, { firstVisit, checkpoint }) {
 const chestsOf = ({ length }) => ({ small: length ? 'open' : 'shut', big: length === 2 ? 'gone' : 'hidden' });
 
 function keep(run) {
-  return { solved: run.story.solved, chests: chestsOf(run.cards) };
+  return { solved: run.story.solved, gentle: run.story.gentle && !run.story.solved, chests: chestsOf(run.cards) };
 }
 
-function kept({ step, cards, solved, chests }) {
+function kept({ step, cards, solved, gentle = false, chests }) {
   const { length } = cards;
-  if (typeof solved !== 'boolean' || !chests || typeof chests !== 'object' || Array.isArray(chests)) return null;
+  if (typeof solved !== 'boolean' || typeof gentle !== 'boolean' || gentle && solved || !chests || typeof chests !== 'object' || Array.isArray(chests)) return null;
   const min = reached(step, 'warden') ? 2 : reached(step, 'court') ? 1 : 0;
   const max = reached(step, 'court') ? 2 : step === 'puzzle' ? 1 : 0;
   if (length < min || length > max || !solved && length || step === 'grass' && solved) return null;
   const { small, big } = chestsOf(cards);
-  return chests.small === small && chests.big === big ? { solved, chests: { small, big } } : null;
+  return chests.small === small && chests.big === big ? { solved, gentle, chests: { small, big } } : null;
 }
 
 function gate(run, name, value, events) {

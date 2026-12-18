@@ -73,9 +73,12 @@ function shades(run, events) {
   if (story.waveAt === null && run.enemies.every(e => !e.hp)) {
     story.waveAt = run.tick + (story.wave === 1 ? spec.second : spec.gate);
   }
-  if (story.waveAt !== run.tick) return;
-  if (story.wave === 1) spawnShades(run, 2, events);
-  else {
+  if (story.waveAt === run.tick) {
+    if (story.wave === 1) spawnShades(run, 2, events);
+    else gate(run, 'court', 'opening', events);
+  }
+  // The gate blocks the way while it sinks, as in the meadow.
+  if (run.gates.court === 'opening' && run.gateTick.court >= spec.sink) {
     gate(run, 'court', 'open', events);
     changeStep(run, 'terrace', events);
   }

@@ -7,7 +7,7 @@ test('a checkpoint survives JSON and restores its step; broken values are null',
   function restore(run, chests = run.story.chests, gates = run.gates) {
     const wanted = {
       v: 1, level: run.level, seed: run.seed, step: run.stepName, cards: run.cards,
-      solved: run.story.solved, chests
+      solved: run.story.solved, gentle: run.story.gentle && !run.story.solved, chests
     };
     const saved = checkpoint(run);
     assert.deepEqual(saved, wanted);
@@ -85,6 +85,14 @@ test('a checkpoint survives JSON and restores its step; broken values are null',
   }
   assert.deepEqual(checked, ['grass', 'puzzle', 'solved in puzzle', 'small', 'reward in puzzle', 'court', 'big', 'reward in court', 'warden', 'end']);
 
+  // The gentle first puzzle comes back gentle, until it is solved.
+  for (const step of ['grass', 'puzzle']) {
+    const first = createRun({ seed: 5, step, firstVisit: true });
+    const again = createRun({ checkpoint: JSON.parse(JSON.stringify(checkpoint(first))) });
+    assert.deepEqual(again.story.mirrors, { A: 6, B: 1 });
+    assert.equal(createRun({ checkpoint: { ...checkpoint(first), gentle: undefined } }).story.gentle, false);
+  }
+
   const heart = createRun({ seed: 2, step: 'warden' });
   assert.ok(heart.cards.includes('heart'));
   heart.hero.hearts = 1;
@@ -93,6 +101,8 @@ test('a checkpoint survives JSON and restores its step; broken values are null',
   const tuned = createRun({ checkpoint: warden, tuning });
   assert.equal(tuned.tuning, tuning);
   assert.equal(tuned.hero.hearts, 3 + tuning.cards.heart);
+
+  assert.equal(readCheckpoint({ ...warden, gentle: true }), null);
 
   const broken = [
     null, undefined, false, 3, 'meadow', [], {}, { ...grass, v: 2 },
