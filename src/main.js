@@ -358,7 +358,7 @@ document.addEventListener('visibilitychange', () => { sound.hidden(document.hidd
 document.addEventListener('pointerlockchange', () => { if (!input.locked && state === 'playing') pause(); });
 
 // ---------------------------------------------------------------- the loop
-Object.defineProperty(window, '__sound', { get: () => ({ state: sound.state, memory: sound.memory(), slowest: sound.slowest(), call: sound.slowestCall(), play: sound.slowestPlay(), level: sound.meter }) });
+Object.defineProperty(window, '__sound', { get: () => ({ state: sound.state, memory: sound.memory(), slowest: sound.slowest(), call: sound.slowestCall(), play: sound.slowestPlay(), heard: sound.heard(), scene: soundScene, fires: soundFires, level: sound.meter }) });
 Object.defineProperty(window, '__game', {
   get() {
     if (!run) return { state };

@@ -185,6 +185,8 @@ export function createEngine(makeContext) {
     return voice;
   }
 
+  // How often each sound was started: agents cannot listen, so tests count instead.
+  const heard = {};
   function play(name, { bus = 'world', gain = 1, pan = 0, rate = 1, at = now(), priority = 1, loop = false, offset = 0 } = empty) {
     const buffer = buffers.get(name);
     if (!buffer || !graph || isHidden || !offline && state !== 'running' && bus !== 'music') return;
@@ -205,6 +207,7 @@ export function createEngine(makeContext) {
       if (!pick || voice.priority < pick.priority || voice.priority === pick.priority && voice.start < pick.start) pick = voice;
     }
     if (!pick) return;
+    heard[name] = (heard[name] ?? 0) + 1;
     try { return start(pick, buffer, name, bus, gain, pan, rate, at, priority, loop, offset); }
     catch { /* A closed or interrupted device can drop a cue. */ }
   }
@@ -384,5 +387,5 @@ export function createEngine(makeContext) {
   return { unlock, play, musicPart, drop, paused, hidden, volume, air, swell, under, meter, keep, now,
     get state() { return state; }, get open() { return !!graph; }, get quiet() { return isPaused || isHidden; },
     decode: data => context.decodeAudioData(data), memory: () => bytes, ready: name => buffers.has(name),
-    buffer: name => buffers.get(name) };
+    buffer: name => buffers.get(name), heard: () => ({ ...heard }) };
 }

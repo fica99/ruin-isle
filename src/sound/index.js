@@ -66,6 +66,7 @@ export function createSound({ music = .8, effects = .8 } = {}) {
     options.gain = placed.gain;
     let names;
     if (e.type === 'flash') {
+      if (score.wanted === 'silence') return;   // the fall and the sea keep their silence; the storm is far behind
       if (e.id != null) {
         if (flashes.has(e.id)) return;
         flashes.add(e.id);
@@ -120,6 +121,6 @@ export function createSound({ music = .8, effects = .8 } = {}) {
   }
   return { unlock, scene, event, air, hidden, reset,
     get state() { return engine.state; },
-    slowestCall: () => slowestCall, slowestPlay: () => slowestPlay,
+    slowestCall: () => slowestCall, slowestPlay: () => slowestPlay, heard: engine.heard,
     volume: engine.volume, paused: engine.paused, meter: engine.meter, memory: engine.memory, slowest: queue.slowest, settled: queue.settled };
 }

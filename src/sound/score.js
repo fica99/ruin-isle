@@ -179,5 +179,5 @@ export function createScore(engine) {
     swells[name] = gain;
     engine.swell(name, gain, ease);
   }
-  return { scene, apply, ready, air };
+  return { scene, apply, ready, air, get wanted() { return wanted; } };
 }
