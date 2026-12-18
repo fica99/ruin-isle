@@ -2,7 +2,6 @@
 // They lean the camera; until the last blow the player's own hand still steers the hero.
 import * as THREE from 'three';
 import { clamp, smoothstep } from '../../../geometry.js';
-import { SEA } from '../../../levels/temple/land.js';
 import { ISLAND } from './layout.js';
 
 const TEMPLE = new THREE.Vector3(30, 44, -140);          // between the near towers and the dome, seen from the stairs
@@ -21,7 +20,7 @@ export function makeShots() {
   /** Sets eye.shot from the run. `hero` is the drawn position of the hero. */
   function shot(run, eye, hero, real, calm) {
     const rig = eye.shot;
-    const { stepName: step, stepTick: t, story } = run, h = run.hero;
+    const { stepName: step, stepTick: t, story } = run;
     let want = 0, lens = 48;
     if (step === 'climb' && run.tick < 200) {
       // The first breath: low behind the hero, the stairs going up and the lit temple over them.
@@ -77,10 +76,11 @@ export function makeShots() {
       to.set(hero.x + (52 - hero.x) * lean, hero.y + (52 - hero.y) * lean, hero.z + (-160 - hero.z) * lean);
       lens = 40 - 6 * wide + near * 8;
       if (calm) {
-        // Reduced motion: one still picture from out over the water, wide enough for the whole throw and the splash.
-        at.set(100, 10, -82);
-        to.set(62, 12, -124);
-        lens = 58;
+        // Reduced motion: one still picture from out over the water, looking back at the temple: the throw, the splash
+        // and both towers' lights stand one above the other, so a tall phone screen holds them too.
+        at.set(60, 36, -60);
+        to.set(55, 22, -140);
+        lens = 70;
       }
     }
     if (step !== 'fall') want *= agrees(eye, at, to);
@@ -94,7 +94,6 @@ export function makeShots() {
     rig.to.copy(to);
     rig.lens = lens;
     rig.free = true;
-    if (h.y < SEA && step === 'fall') rig.at.y = Math.max(rig.at.y, SEA + .4);   // the eye stays over the water
   }
   // A run shown afresh (load, retry, restore) starts where its beat is.
   shot.reset = () => { last = null; };
