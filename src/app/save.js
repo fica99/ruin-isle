@@ -35,12 +35,16 @@ export function readSave(storage) {
   try { return load(storage); } catch { return empty(); }
 }
 
-export function writeSave(storage, { seen, checkpoint } = {}, known = 0) {
+export function writeSave(storage, { seen, checkpoint, newGame = false } = {}, known = 0) {
   try {
     const saved = load(storage);
-    if (checkpoint !== undefined && saved.n > known) return false;
+    // A newer revision of another tab is not replaced, except by a New Game the player confirmed.
+    if (checkpoint !== undefined && saved.n > known && !newGame) return false;
+    const next = checkpoint === undefined ? saved.checkpoint : meadowCheckpoint(checkpoint);
+    // Nothing changes: write nothing, so no other tab sees a new revision and thinks itself behind.
+    if ((seen === undefined || !!seen === saved.seen) && JSON.stringify(next) === JSON.stringify(saved.checkpoint)) return true;
     if (seen !== undefined) saved.seen = !!seen;
-    if (checkpoint !== undefined) saved.checkpoint = meadowCheckpoint(checkpoint);
+    saved.checkpoint = next;
     // The counter first: a tab that hears the save change reads the new count with it.
     storage.setItem(COUNT_KEY, String(saved.n >= LAST ? 1 : saved.n + 1));
     try {
@@ -79,6 +83,8 @@ export function storeSave(storage, effect, known, outdated = false) {
  * Returns { memory, outdated }. Storage that refuses everything (blocked, full) leaves the progress in memory only.
  */
 export function commitSave(storage, memory, effect, { outdated = false, inRun = false } = {}) {
+  // A 'seen' kept only in memory while storage refused goes along with the next write that storage takes.
+  if (memory.seen && effect.seen === undefined) effect = { ...effect, seen: true };
   const result = storeSave(storage, effect, memory, outdated);
   const latest = result.latest;
   if (result.written) return { memory: latest, outdated: result.outdated && inRun };

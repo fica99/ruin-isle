@@ -70,7 +70,7 @@ function waterReady(flow, field) {
 }
 
 function newRun(flow) {
-  return enter(flow, 'loading', [{ type: 'save', checkpoint: null }, { type: 'resume', level: 'temple' }, { type: 'load', stage: 'temple' }],
+  return enter(flow, 'loading', [{ type: 'save', checkpoint: null, newGame: true }, { type: 'resume', level: 'temple' }, { type: 'load', stage: 'temple' }],
     { level: 'temple', stage: 'temple', checkpoint: false, at: null, resume: 'temple', water: emptyWater() });
 }
 

@@ -178,7 +178,9 @@ function storeSaveEffect(effect) {
 window.addEventListener('storage', event => {
   if (testing || !flow || event.key !== SAVE_KEY || event.storageArea !== local) return;
   const latest = readSave(local);
-  if (latest.n > save.n) {
+  // The counter is written before the save: a newer checkpoint may come with a counter this tab already read.
+  const changed = JSON.stringify(latest.checkpoint) !== JSON.stringify(save.checkpoint) || latest.seen !== save.seen;
+  if (latest.n > save.n || latest.n === save.n && changed) {
     // Another tab saved: this run's own later checkpoints must not replace that.
     if (inRun()) outdated = true;
     adoptSave(latest);

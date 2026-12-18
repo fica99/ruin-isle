@@ -83,12 +83,24 @@ test('the save round-trips and broken values count as none', () => {
   assert.deepEqual(mine.checkpoint, later, 'the win of an outdated run dropped the newer checkpoint');
   assert.deepEqual(readSave(tabs).checkpoint, later);
   assert.equal(outdatedRun, false);
+  // A confirmed New Game clears even a revision another tab wrote a moment before; an unchanged write is no revision.
+  writeSave(tabs, { checkpoint: puzzle }, readSave(tabs).n);
+  ({ memory: mine } = commitSave(tabs, mine, { checkpoint: null, newGame: true }, { outdated: false, inRun: false }));
+  assert.equal(readSave(tabs).checkpoint, null);
+  ({ memory: mine } = commitSave(tabs, mine, { seen: true }, { outdated: false, inRun: false }));
+  const n = readSave(tabs).n;
+  commitSave(tabs, mine, { seen: true }, { outdated: false, inRun: false });
+  assert.equal(readSave(tabs).n, n, 'an unchanged write raised the counter');
   // 2. Storage blocked or full: the checkpoint stays in memory for the page's life.
   const shut = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); }, removeItem() {} };
   let kept = commitSave(shut, { seen: true, checkpoint: null, n: 0 }, { checkpoint: puzzle }, { outdated: false, inRun: true });
   assert.deepEqual(kept.memory.checkpoint, puzzle);
   kept = commitSave(null, kept.memory, { checkpoint: later }, { outdated: false, inRun: true });
   assert.deepEqual(kept.memory.checkpoint, later);
+  // Storage that recovers takes the 'seen' that was kept only in memory with the next write.
+  const back = memory();
+  kept = commitSave(back, { seen: true, checkpoint: null, n: 0 }, { checkpoint: puzzle }, { outdated: false, inRun: true });
+  assert.equal(readSave(back).seen, true);
 
   for (const level of ['meadow', 'temple', 'shore', null]) {
     writeResume(storage, level);

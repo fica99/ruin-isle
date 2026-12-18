@@ -96,7 +96,7 @@ test('second launch opens the menu and continue restores the checkpoint', () => 
   assert.equal(game.flow.back, 'menu');
   assert.deepEqual(game.send('confirm-no'), [{ type: 'focus', state: 'menu' }]);
   game.send('menu', { choice: 'new' });
-  assert.deepEqual(game.send('confirm-yes'), [{ type: 'save', checkpoint: null }, { type: 'resume', level: 'temple' }, { type: 'load', stage: 'temple' }]);
+  assert.deepEqual(game.send('confirm-yes'), [{ type: 'save', checkpoint: null, newGame: true }, { type: 'resume', level: 'temple' }, { type: 'load', stage: 'temple' }]);
   assert.equal(game.flow.state, 'loading');
   assert.equal(game.flow.level, 'temple');
   assert.equal(game.flow.checkpoint, false);
