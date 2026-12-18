@@ -2,9 +2,12 @@
 // They lean the camera; until the last blow the player's own hand still steers the hero.
 import * as THREE from 'three';
 import { clamp, smoothstep } from '../../../geometry.js';
+import { SPOTS } from '../../../levels/temple/land.js';
 import { ISLAND } from './layout.js';
 
 const TEMPLE = new THREE.Vector3(30, 44, -140);          // between the near towers and the dome, seen from the stairs
+const OPENING_RISE = Math.tan(5 * Math.PI / 180);
+const THROW = { x: 0, z: 1 };                             // the way of the throw, from the edge to the sea
 const swell = (t, a, b, c, d) => smoothstep(a, b, t) * (1 - smoothstep(c, d, t));
 const ease = (value, goal, rate, dt) => value + (goal - value) * (1 - Math.exp(-rate * dt));
 // The hand wins: a shot that looks far off the way the player steers gives way, so forward stays forward on screen.
@@ -28,7 +31,10 @@ export function makeShots() {
       const tall = typeof innerWidth === 'number' && innerWidth < innerHeight;
       want = 1 - smoothstep(110, 200, run.tick);
       at.set(hero.x + (tall ? .5 : 1.4), hero.y + 1.5, hero.z + (tall ? 7.5 : 6));
-      to.set(TEMPLE.x * (tall ? .12 : .35), TEMPLE.y * .55 + hero.y * .45, TEMPLE.z * .5 + hero.z * .5);
+      to.set(TEMPLE.x * (tall ? .12 : .35), 0, TEMPLE.z * .5 + hero.z * .5);
+      // Aim only a little above level: the hero stays in the lower third and the temple stands in the top of the
+      // picture. Aimed at the temple itself, the eye lost the hero under the bottom edge.
+      to.y = at.y + Math.hypot(to.x - at.x, to.z - at.z) * OPENING_RISE;
       lens = tall ? 58 : 44;
     } else if (step === 'terrace' && (story.fireTick === null || run.tick - story.fireTick > 170)) {
       // Between the fires the eye drifts a little toward the island below; the hand still wins.
@@ -68,13 +74,25 @@ export function makeShots() {
       // Thrown over the edge: first close over the rim, the hero large against the sea far below; then from out over
       // the water the eye sees him fall, and the temple's lights die above him.
       // A cut, not a move, between the two: a camera sliding past under him would lose him.
-      const from = story.from ?? hero, wide = t > 170 ? 1 : 0, near = smoothstep(300, 430, t);
+      const wide = t > 170 ? 1 : 0, near = smoothstep(300, 430, t);
       want = 1;
-      const high = (from.y ?? 33.5) + 4;
-      at.set(from.x - 2 + (84 - near * 6 - from.x + 2) * wide, high + (7 - near * 9 - high) * wide, from.z - 3 + (-100 + near * 6 - from.z + 3) * wide);
-      const lean = .12 * wide * (1 - near);
-      to.set(hero.x + (52 - hero.x) * lean, hero.y + (52 - hero.y) * lean, hero.z + (-160 - hero.z) * lean);
-      lens = 40 - 6 * wide + near * 8;
+      const from = story.from ?? hero, dx = SPOTS.sea.x - from.x, dz = SPOTS.sea.z - from.z, d = Math.hypot(dx, dz) || 1;
+      THROW.x = dx / d;
+      THROW.z = dz / d;
+      if (!wide) {
+        // Close beside him as he goes over: the eye rides along at his side, looking down past him to the sea, so he
+        // fills the picture and the Shadow stays behind the eye.
+        at.set(hero.x - THROW.x * 2.4 + THROW.z * 2.3, hero.y + 1.5, hero.z - THROW.z * 2.4 - THROW.x * 2.3);
+        // At first he rises with the blow: the eye looks level with him, then down past him as he drops.
+        to.set(hero.x + THROW.x * 1.5, hero.y - .9 * smoothstep(20, 90, t), hero.z + THROW.z * 1.5);
+        lens = 50;
+      } else {
+        at.set(84 - near * 6, 7 - near * 9, -100 + near * 6);
+        const lean = .12 * (1 - near);
+        to.set(hero.x + (52 - hero.x) * lean, hero.y + (52 - hero.y) * lean, hero.z + (-160 - hero.z) * lean);
+        // Narrow, so the small falling figure still reads against the cliff and the sky.
+        lens = 26 + near * 10;
+      }
       if (calm) {
         // Reduced motion: one still picture from out over the water, looking back at the temple: the throw, the splash
         // and both towers' lights stand one above the other, so a tall phone screen holds them too.

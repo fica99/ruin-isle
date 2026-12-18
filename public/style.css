@@ -183,6 +183,7 @@ body:not([data-state="loading"]) #loading-screen { opacity: 0; visibility: hidde
 
 @media (max-width: 640px) {
   :root { --left: max(16px, env(safe-area-inset-left)); --right: max(16px, env(safe-area-inset-right)); }
+  .pill { bottom: auto; top: calc(var(--top) + 46px); }          /* a narrow screen keeps the bottom for the hint */
   .screen { align-items: center; text-align: center; padding-top: calc(var(--top) + 5vh); }
   .screen::before { inset: 0; background: linear-gradient(#1d162a73, #1d162a00 34%, #1d162a00 46%, #1d162ab8 64%, #1d162ad0); }
   #menu h1 { font-size: min(27vw, 140px); margin-bottom: auto; }

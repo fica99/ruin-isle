@@ -33,7 +33,7 @@ export function makeShore({ toon }) {
   const sand = Math.max(.05, height(CLOAK.x, CLOAK.z)),        // floats where the sand goes under
     hand = new THREE.Vector3(), side = new THREE.Vector3();
   // The low eye at the waterline and where it looks along the sand.
-  const low = new THREE.Vector3(CLOAK.x + .55, sand + .3, CLOAK.z + 1.5);
+  const low = new THREE.Vector3(CLOAK.x + .55, sand + .62, CLOAK.z + 1.5);     // high enough to see the sand under his boots
   const rest = new THREE.Vector3();
   const forward = new THREE.Vector3(CLOAK.x - .25 - low.x, 0, CLOAK.z - 1.6 - low.z).normalize();
 
@@ -83,7 +83,7 @@ export function makeShore({ toon }) {
         s.on = 1;
         s.lens = rig.camera.aspect < 1 ? 48 : 34;          // a tall screen is narrow: its lens opens up
         s.at.copy(low);
-        s.to.set(CLOAK.x - .3, sand + .12, CLOAK.z - 2.2);
+        s.to.set(CLOAK.x - .3, sand + .16, CLOAK.z - 2.2);
         const gx = CLOAK.x - h.x, gz = CLOAK.z - .8 - h.z, far = Math.hypot(gx, gz);
         if (t > 1.1 && far > .15) order = { x: gx / far * .38, z: gz / far * .38 };
       } else {
