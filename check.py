@@ -1,7 +1,7 @@
 """Plays the built game in a real browser with real inputs only.
 
 npm run build, then: uv run --no-project --with playwright python check.py [--out DIR] [part ...]
-Parts: keys pad touch camera focus temple temple_touch ftue skip second menu pause lost.
+Parts: keys pad touch camera focus temple temple_touch ftue skip second menu pause lost reloads.
 Without a part all of them run. Starts and stops its own server.
 """
 import argparse
@@ -665,6 +665,37 @@ def check_pause(browser, url, out):
     done(page, 'pause', checkpoint=saved['step'])
 
 
+def check_reloads(browser, url, out):
+    """A plain reload goes back to where the game was: the prologue, the shore, the meadow at its checkpoint."""
+    # (a) In the prologue: the night starts again, not the menu.
+    page = open_page(browser, url, states=('prologue',))
+    page.keyboard.press('KeyW')
+    page.wait_for_timeout(800)
+    page.reload()
+    wait_state(page, 'prologue', 'menu')
+    assert page.evaluate('() => __game.state') == 'prologue', f"reload in the prologue opened {page.evaluate('() => __game.state')}"
+    # (b) On the shore: the whole night by keyboard, then a reload while the shore scene plays.
+    play_prologue(page, out)
+    wait_state(page, 'shore', timeout=60000)
+    page.reload()
+    wait_state(page, 'shore', 'menu', timeout=60000)
+    assert page.evaluate('() => __game.state') == 'shore', f"reload on the shore opened {page.evaluate('() => __game.state')}"
+    page.context.close()
+    # (c) In the meadow after a checkpoint: back at that checkpoint.
+    saved = {'v': 1, 'ftue': 'seen', 'checkpoint': {
+        'v': 1, 'level': 'meadow', 'seed': 7, 'step': 'puzzle', 'cards': [],
+        'solved': False, 'chests': {'small': 'shut', 'big': 'hidden'},
+    }}
+    page = open_page(browser, url, saved=saved, states=('menu',))
+    page.keyboard.press('Enter')
+    page.wait_for_function("window.__game?.state === 'playing' && __game.step === 'puzzle'", timeout=3000)
+    page.reload()
+    wait_state(page, 'playing', 'menu')
+    g = page.evaluate('() => [__game.state, __game.step]')
+    assert g == ['playing', 'puzzle'], f'reload in the meadow opened {g}'
+    done(page, 'reloads')
+
+
 def check_lost(browser, url, out):
     saved = {'v': 1, 'ftue': 'seen', 'checkpoint': {
         'v': 1, 'level': 'meadow', 'seed': 7, 'step': 'puzzle', 'cards': [],
@@ -922,7 +953,7 @@ def main():
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(channel='chrome', headless=True, args=FLAGS)
-            for name in args.parts or ['keys', 'pad', 'touch', 'camera', 'focus', 'temple', 'temple_touch', 'ftue', 'skip', 'second', 'menu', 'pause', 'lost']:
+            for name in args.parts or ['keys', 'pad', 'touch', 'camera', 'focus', 'temple', 'temple_touch', 'ftue', 'skip', 'second', 'menu', 'pause', 'lost', 'reloads']:
                 start = time.monotonic()
                 try:
                     globals()[f'check_{name}'](browser, f'http://127.0.0.1:{port}/', args.out)

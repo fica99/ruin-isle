@@ -11,7 +11,7 @@ import { LEVELS } from './levels/index.js';
 import { FLOOR, PLACES, height } from './levels/meadow/land.js';
 import { sandAt } from './view/stages/meadow/land.js';
 import { createFlow, next, playable } from './app/flow.js';
-import { SAVE_KEY, readSave, commitSave, further, readResume, writeResume } from './app/save.js';
+import { SAVE_KEY, readSave, commitSave, readResume, writeResume } from './app/save.js';
 import { DEFAULTS, clean, readSettings, writeSettings } from './app/settings.js';
 import { createScreens } from './app/screens.js';
 
@@ -36,7 +36,8 @@ const soundWhere = {}, hover = { type: 'hover' }, confirm = { type: 'confirm' };
 let soundScene = null, soundFires = 0, soundLevel;
 const storage = name => { try { return window[name]; } catch { return null; } };
 // Storage is asked for again at each use: blocked at startup, it may open later.
-const local = () => storage('localStorage'), session = storage('sessionStorage');
+const local = () => storage('localStorage');
+const session = storage('sessionStorage');
 // Lab pages play on a blank slate; all debug links leave the player's storage alone.
 const labPage = params.has('lab');
 // Links that change the run (place, step, seed) or open the lab never write the player's storage; ?quality only picks
@@ -49,8 +50,6 @@ let taught = { move: 0, strike: 0, dash: 0, jump: 0, mirror: 0 };
 let scene = null, bossSeen = 1, lockWanted = false, padInput = false;
 // The first press starts the audio, which costs one long frame: until then the opening is a still picture.
 let still = false, meadowWon = false;
-// Another tab saved a newer checkpoint while this one plays: this run's checkpoints must not replace it.
-let outdated = false;
 // A load past its deadline may still finish; Retry of such a load reloads the page instead of queueing behind it.
 let loadDeadline = null, stalled = false;
 let pictureDt = 0, pictureReal = 0, changed = true, resized = false, lost = false;
@@ -105,8 +104,6 @@ function send(event) {
   flow = result.flow;
   if (flow.state !== before && chosen.has(event.type)) sound.event(confirm);
   if (event.type === 'won' && event.level === 'meadow') meadowWon = true;
-  // Leaving a run for the menu, or a New Game, ends what made this tab's run outdated: its clearing must go through.
-  if (event.type === 'confirm-yes' || flow.state === 'menu') outdated = false;
   if (event.type === 'confirm-yes') meadowWon = false;                // a new game forgets the old win too
   if (before === 'menu' && flow.state === 'playing' && !lab) lockWanted = input.device === 'keys';
   if (flow.state !== before) {
@@ -164,31 +161,19 @@ function adoptSave(value) {
   save = value;
   flow = next(flow, { type: 'save-updated', ...save }).flow;
 }
-// A meadow run is going on, also under its pause and that pause's settings (not under the main menu's settings).
-const inRun = () => ['playing', 'choosing'].includes(flow.stack[0] ?? flow.state) && !!run && run.level === 'meadow';
 function storeSaveEffect(effect) {
   if (testing) {
     if (effect.seen !== undefined) save.seen = effect.seen;
-    if (effect.checkpoint !== undefined && !outdated) save.checkpoint = effect.checkpoint;
+    if (effect.checkpoint !== undefined) save.checkpoint = effect.checkpoint;
     return;
   }
-  const result = commitSave(local(), save, effect, { outdated, inRun: inRun() });
-  outdated = result.outdated;
-  adoptSave(result.memory);
+  adoptSave(commitSave(local(), save, effect));
 }
+// Another tab saved: while the menu is open, its Continue shows what is stored now (the last write wins).
 window.addEventListener('storage', event => {
-  if (testing || !flow || event.key !== SAVE_KEY || event.storageArea !== local()) return;
-  const latest = readSave(local());
-  // Another tab saved. Its checkpoint becomes this page's only if it is a revision this page has not seen yet and it
-  // is further on (then this run is behind it); a late event of an older revision never undoes this page's word.
-  if (latest.n > save.n && !save.pending && further(latest.checkpoint, save.checkpoint)) {
-    if (inRun()) outdated = true;
-    adoptSave({ ...latest, seen: latest.seen || save.seen });
-    show();
-  } else if (latest.seen && !save.seen) {
-    adoptSave({ ...save, seen: true });
-    show();
-  }
+  if (testing || flow?.state !== 'menu' || event.key !== SAVE_KEY || event.storageArea !== local() || save.pending) return;
+  adoptSave(readSave(local()));
+  show();
 });
 const OVER = new Set(['paused', 'settings', 'credits', 'confirm']);
 const chosen = new Set(['menu', 'pause-menu', 'confirm-yes', 'confirm-no', 'again', 'back', 'resume', 'retry']);
@@ -429,7 +414,6 @@ function owned() {
   if (ui.owned.innerHTML !== value) ui.owned.innerHTML = value;
 }
 function startRun(effect) {
-  if (!effect.keep) outdated = false;                 // a new run starts from the newest save
   if (effect.keep) {
     document.body.classList.remove('scene');
     handCamera();

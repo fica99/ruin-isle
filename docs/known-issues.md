@@ -35,7 +35,7 @@ Tests and documents
 Cost (counted, not measured)
 24. FIXED: grass vertices on bare ground, MSAA depth resolve, discard in every material, floor casting shadows, cloud texture 44 MB on phones, full render while paused. Still there: unused animation clips (about 50 KB).
 25. measured: no real iPhone was measured. Speed is known on a PC and on a Mac M1 (Chrome and Playwright WebKit, which is not Safari).
-26. read: two tabs write the save in two steps (counter, then save); localStorage has no transaction, so two tabs writing in the same instant may both pass the check. The later write wins; the window is a few microseconds. (Final Review 2, N13)
+26. read: Игра в двух вкладках сразу: сохраняется то, что записано последним; одна вкладка может затереть прогресс другой.
 27. read: Частота экрана, которая падает (240 → 120 или 60, 60 → 48), при дрожи отметок времени от 2 мс иногда не распознаётся. Тогда картинка падает до 55 % и до 30 кадров в секунду, пока не начнётся новое место. Причина: при такой дрожи проба частоты обманывается. Нужна новая проба, это больше 30 строк. (Final Review 2, N16)
 28. read: повтор записи называет окно в 60 шагов, а не точный шаг, где игра пошла иначе. (Final Review 2, N7)
 29. read: если сессия play.py не ответила вовремя, smoke считает её живой и пропускает свою проверку лаборатории. (N8)
@@ -43,5 +43,6 @@ Cost (counted, not measured)
 31. read: если вкладка внутри проверки звука в smoke падает только на последней проверке, её снимок экрана пустой: вкладка уже ушла на другую страницу. (N18)
 32. read: при переходе на другой подключённый геймпад его первое короткое нажатие крестовины (один кадр) теряется. (N17)
 33. read: если браузер не даёт сохранять, свежий прогресс живёт только в памяти страницы. После перезагрузки страницы игра берёт то, что успело сохраниться раньше. (Closing read 3, 4)
-34. read: после победы во вкладке, которая отстала от другой вкладки, «Play again» и сбой картинки до первой контрольной точки возвращают в сохранение другой вкладки. (Closing read 3, 5)
+34. read: после возврата на скрытую вкладку первое пропущенное обновление экрана не считается. Это только статистика замера. (Closing read 4)
+35. read: при таймере кадров 64 Гц (так бывает на некоторых Windows) пропущенные обновления экрана считаются не все. Это только статистика замера. (Closing read 4)
 Fixed in this round: start hitch, quality drop for good, blank frame on a quality step, phone limit 34 ms, off-centre stick blocking the keyboard.
