@@ -351,9 +351,9 @@ export async function makeGrass(landscape, tone, random, breathe, phone) {
       return spots;
     },
     regrow() { cut.fill(0); changed = true; },
-    update(camera, tier, tall, frustum) {
+    update(camera, tier, tall, frustum, share = 1) {
       if (changed) { cutTexture.needsUpdate = true; changed = false; }
-      const density = tier.grass, slope = 2 * Math.tan(camera.fov * Math.PI / 360);
+      const density = tier.grass * share, slope = 2 * Math.tan(camera.fov * Math.PI / 360);
       uniforms.uDensity.value = density;
       uniforms.uPixel.value = slope / tall;
       const detail = clamp(Math.sqrt(density / .74 * .00115 * tier.h / slope), MIN_DETAIL, 1.25);

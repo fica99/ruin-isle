@@ -4,7 +4,11 @@
 // is the specification.
 
 const RATES = [30, 48, 50, 60, 72, 75, 85, 90, 100, 120, 144, 165, 180, 200, 240, 360];
-const FLOOR = 55;
+// The ladder of cost: share of the scene's pixels and of its detail (grass, rain). Steps take pixels and detail in
+// turn, because a phone may be held back by either: a fill-bound card wants fewer pixels, a vertex-bound one or a busy
+// main thread fewer blades. The last step is the floor; only below it does the rhythm halve (slow mode).
+const LADDER = [[100, 1], [100, .8], [92, .8], [92, .65], [84, .65], [84, .5], [76, .5], [76, .4], [68, .4], [60, .4], [55, .4]];
+const LAST = LADDER.length - 1;
 
 /** A step as a screen period: the nearest common rate within 4.5 %, else 0 (screens run at these rates; a rate a hair
  * off, such as 143.9 or 59.94 Hz, is then measured by the grid itself over a long baseline). */
@@ -20,21 +24,21 @@ function screenPeriod(step) {
 export function createPace({ sharp = false } = {}) {
   const frame = { real: 0, draw: false };
   const steps = new Float64Array(64), sorted = new Float64Array(64), distances = new Float32Array(240);
-  const failures = new Uint8Array(101), blockedUntil = new Float64Array(101);
+  const failures = new Uint8Array(LADDER.length), blockedUntil = new Float64Array(LADDER.length);
   // The lowest count of lost refreshes over the last second: a callback counted one refresh late and the next counted
   // one early leave no trace in it, a callback that never came does (a monotone queue of [time, count]).
   const lowTimes = new Float64Array(1024), lowValues = new Float64Array(1024);
   // Where the grid stood up to two seconds ago, to measure its period over a long baseline (a ring of [time, refresh]).
   const pastTimes = new Float64Array(64), pastIndex = new Float64Array(64);
   let lowHead = 0, lowTail = 0, pastCount = 0;
-  let scale = 100, period = 1000 / 60, every = 1, slow = false;
+  let rung = 0, period = 1000 / 60, every = 1, slow = false;
   let previous = null, clock = 0, debt = 0;
   let anchor = 0, fresh = true, index = 0, callbacks = 0, target = -1, lastDraw = null, behind = false;
   let hitch = 0, hitchWait = 0, confirmed = 0;
   let stepCount = 0, nextStep = 0, probe = 0, nextProbe = 0, probeWait = 2000;
   let settleUntil = 0, provisional = 0;
-  let windowDrawn = 0, windowLost = 0, smallWindows = 0, floorWindows = 0, calmSince = 0, raisedAt = -Infinity;
-  let lateAtFull = 0, lastLate = 0, deafUntil = 0;
+  let windowDrawn = 0, windowLost = 0, lost1 = 0, lost2 = 0, floorWindows = 0, calmSince = 0, raisedAt = -Infinity;
+  let slowSince = 0, fastTriedAt = -Infinity, fastFailures = 0, fastBlockedUntil = 0;
   let drawn = 0, sampleCount = 0, counted = 0, base = 0, longest = 0;
 
   // Slow mode halves a 60 Hz screen. At 48 or 50 Hz there is no even rhythm left above 30, so every refresh stays.
@@ -45,7 +49,7 @@ export function createPace({ sharp = false } = {}) {
   };
 
   function clearWindows() {
-    windowDrawn = windowLost = smallWindows = floorWindows = 0;
+    windowDrawn = windowLost = lost1 = lost2 = floorWindows = 0;
     calmSince = clock;
   }
 
@@ -66,13 +70,15 @@ export function createPace({ sharp = false } = {}) {
     clearWindows();
   }
 
-  function setPeriod(step) {
-    period = step;
+  function setPeriod(length) {
+    period = length;
     slow = false;                                          // a new screen rate is a new start, also for the slow mode
-    if (!sharp) scale = 100;                               // and what a wrong rhythm made it give up comes back
+    if (!sharp) rung = 0;                                  // and what a wrong rhythm made it give up comes back
     debt = 0;                                              // what the wrong rhythm owed is forgiven
     provisional = clock + 2000;                            // the long sample may still correct it for two seconds
     settleUntil = clock + 400;                             // a new rhythm settles before it may judge the pictures
+    lost1 = lost2 = 0;                                     // windows of the old rhythm judge nothing
+    forget();
     regrid();
   }
 
@@ -84,12 +90,9 @@ export function createPace({ sharp = false } = {}) {
   }
 
   function place() {
-    scale = 100;
+    rung = 0;
     slow = false;
-    raisedAt = -Infinity;
-    deafUntil = 0;
-    failures.fill(0);
-    blockedUntil.fill(0);
+    forget();
     restart();
     drawn = sampleCount = counted = longest = 0;
   }
@@ -197,45 +200,70 @@ export function createPace({ sharp = false } = {}) {
     if (Math.abs(measured - period) < period * .01) period += (measured - period) * .2;
   }
 
+  /** What failed before belongs to the old screen or place. */
+  function forget() {
+    raisedAt = fastTriedAt = -Infinity;
+    fastFailures = fastBlockedUntil = 0;
+    failures.fill(0);
+    blockedUntil.fill(0);
+  }
+
+  // A rung or the full rhythm that was tried and did not hold waits 30 s, then 60, 120, at most 4 minutes: the load may
+  // have been a fight that is over.
+  const backoff = count => clock + 30000 * 2 ** Math.min(3, count - 1);
+
   function lower() {
-    if (clock - raisedAt <= 4000) {
-      failures[scale]++;
-      blockedUntil[scale] = clock + 30000;
+    if (clock - raisedAt <= 4000) {                         // the rung just tried did not hold
+      failures[rung] = Math.min(255, failures[rung] + 1);
+      blockedUntil[rung] = backoff(failures[rung]);
     }
-    if (scale === 100) lateAtFull = windowLost;
-    scale = Math.max(FLOOR, scale - 8);
+    rung = Math.min(LAST, rung + 1);
     raisedAt = -Infinity;
     clearWindows();
   }
 
-  // Resolution: windows of 20 pictures. A picture counts one late refresh at most, so a lone hitch changes nothing.
+  // Cost: windows of 20 pictures. A picture counts one late refresh at most, so a lone hitch changes nothing. Four late
+  // in one window, or five in the last three (about one picture in twelve, as on a phone that cannot keep up), take a
+  // rung down the ladder. At its last rung, late pictures in two windows in a row halve the rhythm.
   function adjust() {
     if (clock < settleUntil) { windowLost = 0; return; }
     windowDrawn++;
-    if (clock < deafUntil) { if (windowDrawn === 20) windowDrawn = windowLost = 0; return; }
-    if (windowLost >= 4 && scale > FLOOR && !sharp) return lower();
+    if (windowLost >= 4 && rung < LAST && !sharp) return lower();
     if (windowDrawn === 20) {
-      smallWindows = windowLost >= 3 ? smallWindows + 1 : 0;      // the design: 3 late of 20 in three windows
-      floorWindows = scale === FLOOR && windowLost >= 4 ? floorWindows + 1 : 0;
-      lastLate = windowLost;
+      const recent = windowLost + lost1 + lost2;
+      // A late window at the floor is late itself: one burst must not count in two windows.
+      floorWindows = rung === LAST && (windowLost >= 3 || windowLost >= 2 && recent >= 5) ? floorWindows + 1 : 0;
       if (windowLost >= 2) calmSince = clock;
+      lost2 = lost1;
+      lost1 = windowLost;
       windowDrawn = windowLost = 0;
-      if (smallWindows === 3 && scale > FLOOR && !sharp) lower();
-      if (floorWindows === 2 && !slow) {
-        // Now and then late, as often at the floor as at full size: the pictures are not what costs. Give the pixels
-        // back and leave the rhythm. Late all the time is load, and half the pictures help.
-        if (lastLate >= lateAtFull - 1 && lastLate < 10) { scale = 100; deafUntil = clock + 30000; clearWindows(); return; }
+      if (recent >= 5 && rung < LAST && !sharp) return lower();
+      if (floorWindows === 2 && !slow && !sharp) {
+        if (clock - fastTriedAt <= 6000) fastBlockedUntil = backoff(fastFailures = Math.min(255, fastFailures + 1));
         slow = true;
+        slowSince = clock;
         every = drawEvery();
         clearWindows();
+        return;
       }
     }
-    if (sharp || scale === 100 || clock - calmSince < 4000) return;
-    const next = Math.min(100, scale + 4);
-    if (failures[next] >= 2 || clock < blockedUntil[next]) return;
-    scale = next;
+    if (sharp || clock - calmSince < 4000) return;
+    if (rung === 0) {
+      // All the pixels and detail are back in the half rhythm: try the full one again after 8 calm seconds, from the
+      // cheapest rung, so a load that is still there shows in a second and the half rhythm comes back at once.
+      if (!slow || clock - Math.max(calmSince, slowSince) < 8000 || clock < fastBlockedUntil) return;
+      slow = false;
+      rung = LAST;
+      every = drawEvery();
+      fastTriedAt = clock;
+      clearWindows();
+      return;
+    }
+    const next = rung - 1;
+    if (clock < blockedUntil[next]) return;
+    rung = next;
     calmSince = raisedAt = clock;
-    windowDrawn = windowLost = smallWindows = 0;
+    windowDrawn = windowLost = lost1 = lost2 = 0;
   }
 
   /** Time for the game: whole refreshes, a small lag paid back slowly, never more than .1 s at once. */
@@ -311,7 +339,9 @@ export function createPace({ sharp = false } = {}) {
   regrid();
   return {
     tick, restart, place,
-    get scale() { return scale / 100; },
+    get scale() { return LADDER[rung][0] / 100; },
+    /** Share of the scene's detail (grass, rain) the pictures can afford. */
+    get detail() { return LADDER[rung][1]; },
     get every() { return every; },
     get rate() { return Math.round(1000 / period); },
     get slow() { return slow; },

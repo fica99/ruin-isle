@@ -4,7 +4,7 @@ import { createPace } from '../src/view/pace.js';
 
 const rhythms = [[60, 1], [72, 1], [75, 1], [90, 1], [120, 2], [144, 2], [240, 3], [30, 1]];
 
-function screen(pace, rate, cost = () => 0, randomJitter = false) {
+function screen(pace, rate, cost = () => 0, randomJitter = false) {   // cost(scale, drawn, detail) in ms
   let now = 0, count = 0, skip = 0, stamp = -1, drawn = 0, seed = 25;
   return {
     get now() { return now; },
@@ -21,7 +21,7 @@ function screen(pace, rate, cost = () => 0, randomJitter = false) {
       const frame = pace.tick(stamp, drawing);
       if (frame.draw) {
         drawn++;
-        skip = Math.floor(this.cost(pace.scale, drawn) / period);
+        skip = Math.floor(this.cost(pace.scale, drawn, pace.detail) / period);
       }
       return frame;
     },
@@ -108,9 +108,11 @@ test('scale drops quickly, recovers slowly and settles below the GPU limit', () 
   assert.ok(firstUp > 0 && changes[firstUp][0] - changes[firstUp - 1][0] >= 3900);
   const failedHeight = changes[firstUp][1];
   const attempts = changes.filter(([, value], i) => value === failedHeight && value > changes[i - 1]?.[1]);
-  assert.equal(attempts.length, 2);
-  assert.ok(attempts[1][0] - changes[firstUp + 1][0] >= 30000);
-  assert.ok(changes.length < 18, JSON.stringify(changes));
+  // A height that failed is tried again later each time (30 s, 60, 120, 240), never given up for good: a fight ends.
+  assert.ok(attempts.length >= 3 && attempts.length <= 5, JSON.stringify(attempts));
+  const waits = attempts.slice(1).map(([time], i) => time - attempts[i][0]);
+  assert.ok(waits[0] >= 30000 && waits.every((wait, i) => !i || wait >= waits[i - 1] * 1.5), JSON.stringify(waits));
+  assert.ok(changes.length < 40, JSON.stringify(changes));
   assert.ok(scale >= .6 && scale <= (1000 / 60 - 3) / 19, String(scale));
   const fixed = createPace({ sharp: true });
   screen(fixed, 60, () => 22).run(10);
@@ -188,10 +190,11 @@ test('slow mode waits for sustained misses at the lowest scale', () => {
 test('small repeated misses lower scale and a screen rate change alone leaves it intact', () => {
   const pace = createPace();
   const display = screen(pace, 60, (_, draw) => draw % 20 < 3 ? 20 : 0);
-  display.run(.9);
+  display.run(.6);
   assert.equal(pace.scale, 1);
-  display.run(.45);
-  assert.equal(pace.scale, .92);
+  assert.equal(pace.detail, 1);
+  display.run(.75);
+  assert.equal(pace.scale * pace.detail < 1, true);        // five late in three windows: one step down the ladder
 
   const phone = createPace(), mobile = screen(phone, 60);
   mobile.run(2, false);
@@ -204,4 +207,68 @@ test('small repeated misses lower scale and a screen rate change alone leaves it
   mobile.run(.3);
   assert.equal(phone.rate, 60);
   assert.equal(phone.scale, 1);
+});
+
+// A phone that cannot keep up: one picture in eight takes two refreshes. What costs decides what helps. Late is a
+// picture shown later than its rhythm asks (in slow mode a refresh skipped between pictures is the rhythm, not a loss).
+function lateOneInEight(work) {
+  const pace = createPace();
+  let drawn = 0, skip = 0, now = 0, previous = null, late = 0;
+  for (let i = 0; now < 25000; i++) {
+    now += 1000 / 60 * (1 + skip);
+    skip = 0;
+    const frame = pace.tick(Math.round(now));
+    if (!frame.draw) continue;
+    drawn++;
+    if (now > 20000 && previous !== null && now - previous > (pace.every + .5) * 1000 / 60) late++;
+    previous = now;
+    skip = Math.floor((drawn % 8 === 0 ? work(pace.scale, pace.detail) : 10) / (1000 / 60));
+  }
+  return { pace, late };
+}
+
+test('a phone late one picture in eight ends steady: fewer pixels, less detail, or half the rhythm', () => {
+  // Fill-bound: fewer pixels help.
+  const fill = lateOneInEight(scale => 6 + 16 * scale);
+  assert.ok(fill.late <= 2 && !fill.pace.slow && fill.pace.scale < 1, JSON.stringify({ late: fill.late, scale: fill.pace.scale }));
+  // Grass-bound (vertices or the main thread): less detail helps, pixels do not.
+  const grass = lateOneInEight((scale, detail) => 9 + 13 * detail);
+  assert.ok(grass.late <= 2 && !grass.pace.slow && grass.pace.detail < 1, JSON.stringify({ late: grass.late, detail: grass.pace.detail }));
+  // Nothing helps: the rhythm halves and stays steady at 30.
+  const busy = lateOneInEight(() => 22);
+  assert.ok(busy.late <= 2 && busy.pace.slow && busy.pace.every === 2, JSON.stringify({ late: busy.late, slow: busy.pace.slow }));
+});
+
+test('a fight that ends gives back the full rhythm, the pixels and the detail', () => {
+  const pace = createPace();
+  let now = 0, skip = 0, drawn = 0;
+  const run = (seconds, cost) => {
+    const end = now + seconds * 1000;
+    while (now < end) {
+      now += 1000 / 60 * (1 + skip);
+      skip = 0;
+      if (pace.tick(Math.round(now)).draw) skip = Math.floor(cost(++drawn, pace.detail) / (1000 / 60));
+    }
+  };
+  run(20, n => n % 8 === 0 ? 22 : 10);                     // a fight nothing helps: half rhythm
+  assert.equal(pace.slow, true);
+  run(120, () => 8);                                        // then a quiet walk
+  assert.equal(pace.slow, false);
+  assert.equal(pace.scale, 1);
+  assert.equal(pace.detail, 1);
+  // While the load lasts, the full rhythm is tried from the cheapest rung, fails within a second, and waits longer each time.
+  const held = createPace();
+  now = skip = drawn = 0;
+  let tries = 0, unsteady = 0, wasSlow = false;
+  const end = 300000;
+  while (now < end) {
+    now += 1000 / 60 * (1 + skip);
+    skip = 0;
+    if (held.tick(Math.round(now)).draw) skip = Math.floor((++drawn % 8 === 0 ? 22 : 10) / (1000 / 60));
+    if (wasSlow && !held.slow) tries++;
+    if (now > 20000 && !held.slow) unsteady += 1000 / 60;
+    wasSlow = held.slow;
+  }
+  assert.ok(tries >= 2 && tries <= 5, String(tries));
+  assert.ok(unsteady < 6000, `${Math.round(unsteady)} ms at full rhythm under the load`);
 });
