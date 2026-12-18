@@ -33,13 +33,13 @@ export function createScreens(ui, { send, pick, guard, onHover, changeSettings, 
     marked = el;
     if (marked?.matches('button')) marked.dataset.on = 'true';
   }
-  function select(el, sound = false) {
+  function select(el, sound = false, scroll = false) {
     if (!el) return;
     if (sound && document.activeElement !== el) onHover();
     if (document.activeElement !== el) {
       el.focus({ preventScroll: true });
-      // A short screen scrolls its panel: keep the chosen control in view.
-      if (top?.scrollHeight > top?.clientHeight) el.scrollIntoView({ block: 'nearest' });
+      // A short screen scrolls its panel: keep a control chosen by keys or pad in view (never on hover).
+      if (scroll && top?.scrollHeight > top?.clientHeight) el.scrollIntoView({ block: 'nearest' });
     }
     mark(el);
   }
@@ -80,7 +80,7 @@ export function createScreens(ui, { send, pick, guard, onHover, changeSettings, 
       const was = top, active = document.activeElement;
       back = was && openers.get(was);
       if (next && was?.contains(active)) openers.set(next, active);
-      if (was) openers.delete(was);
+      if (was && back && next?.contains(back)) openers.delete(was);     // a way back used; a nested panel keeps it
       mark(null);
       top = next;
       if (top) pendingFocus = state;
@@ -167,7 +167,7 @@ export function createScreens(ui, { send, pick, guard, onHover, changeSettings, 
     const all = controls();
     if (!all.length) return;
     const current = all.indexOf(document.activeElement), step = dir === 'up' || dir === 'left' ? -1 : 1;
-    select(all[current < 0 ? 0 : (current + step + all.length) % all.length], true);
+    select(all[current < 0 ? 0 : (current + step + all.length) % all.length], true, true);
   }
   function confirm() {
     const el = controls().find(el => el === document.activeElement) ?? controls()[0];
@@ -187,7 +187,7 @@ export function createScreens(ui, { send, pick, guard, onHover, changeSettings, 
   document.addEventListener('focusin', e => { if (top?.contains(e.target)) mark(e.target); });
   for (const panel of panels.map(name => ui[name])) panel.addEventListener('pointerover', e => {
     const el = e.target.closest('button');
-    if (e.pointerType === 'mouse' && panel === top && el && el !== marked && !el.closest('[hidden]')) select(el, true);
+    if (e.pointerType === 'mouse' && panel === top && el && el !== document.activeElement && !el.closest('[hidden]')) select(el, true);
   });
   const click = (el, event) => el.addEventListener('click', () => { if (guard()) send(event); });
   for (const el of ui.menu.querySelectorAll('[data-choice]')) click(el, { type: 'menu', choice: el.dataset.choice });

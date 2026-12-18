@@ -79,6 +79,7 @@ function send(event) {
   flow = result.flow;
   if (flow.state !== before && chosen.has(event.type)) sound.event(confirm);
   if (event.type === 'won' && event.level === 'meadow') meadowWon = true;
+  if (event.type === 'confirm-yes') meadowWon = false;                // a new game forgets the old win too
   if (before === 'menu' && flow.state === 'playing' && !lab) lockWanted = input.device === 'keys';
   if (flow.state !== before) {
     opened = clock.now();
@@ -107,7 +108,7 @@ function send(event) {
     if (flow.state === 'menu' && scene) { scene = null; document.body.classList.remove('scene'); }
     if (flow.state === 'menu' && before !== 'shore' && !rig.shot.on && run?.level === 'meadow') titleShot();
     if (flow.state === 'result') resultScreen();
-    if (before === 'loading' && flow.state === 'prologue' && !lab) still = true;
+    if (before === 'loading' && flow.state === 'prologue' && !lab && !save.seen) still = true;
     // The world fades under a pause and its settings; menu sounds stay.
     sound.paused(['paused', 'settings'].includes(flow.state) && ['playing', 'prologue', 'choosing'].includes(flow.stack[0]));
   }
@@ -648,8 +649,8 @@ function reload() {
   // Lost again soon after our own reload: another one would not help.
   const key = 'ruin-isle.context-lost', now = Date.now();
   try {
-    if (!lab && now - Number(session.getItem(key)) < 10000) return queueMicrotask(loadingError);
-    if (!lab) session.setItem(key, String(now));
+    if (!testing && now - Number(session.getItem(key)) < 10000) return queueMicrotask(loadingError);
+    if (!testing) session.setItem(key, String(now));
   } catch {
     if (performance.now() < 10000 && performance.getEntriesByType('navigation')[0]?.type === 'reload') return queueMicrotask(loadingError);
   }

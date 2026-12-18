@@ -171,8 +171,8 @@ export function createInput({ surface, stick, strikeButton, dashButton, jumpButt
   function poll(dt) {
     if (held.has('KeyQ')) turnX -= dt * 2.3;
     if (held.has('KeyE')) turnX += dt * 2.3;
-    checkHold();                                    // a held key or finger finishes even without focus
-    if (document.hidden || !document.hasFocus()) return;
+    // A held key or finger finishes even without focus; the pad is read first below, so its release counts.
+    if (document.hidden || !document.hasFocus()) { checkHold(); return; }
     const pads = [...navigator.getGamepads?.() ?? []].filter(p => p?.connected);
     const busy = p => p.buttons.some(b => b.pressed) || p.axes.slice(0, 4).some(a => Math.abs(a) > .3);
     const now = pads.find(busy) ?? pads.find(p => p.index === padIndex) ?? pads[0];

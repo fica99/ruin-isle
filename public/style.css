@@ -188,7 +188,8 @@ body:not([data-state="loading"]) #loading-screen { opacity: 0; visibility: hidde
   #menu h1 { font-size: min(27vw, 140px); margin-bottom: auto; }
   #menu .list { justify-items: center; }
   .field { grid-template-columns: 7em 1fr 2.4em; font-size: 17px; }
-  .choice { grid-template-columns: 7em repeat(3, auto); }
+  .choice { grid-template-columns: 7em repeat(3, minmax(0, auto)); gap: 6px; }
+  .choice span { padding: 11px 10px 12px; }
   .controls { grid-template-columns: 7em 1fr; }
   #hearts svg { width: 26px; height: 26px; }
   #choices { grid-template-columns: minmax(0, 380px); gap: 12px; }
