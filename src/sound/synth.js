@@ -1,0 +1,174 @@
+export function randomFrom(seed) {
+  const next = () => {
+    seed = scramble(seed);
+    return (seed >>> 0) / 4294967296;
+  };
+  next.fill = data => {
+    let value = seed;
+    for (let i = 0; i < data.length; i++) {
+      value = scramble(value);
+      data[i] = (value >>> 0) / 2147483648 - 1;
+    }
+    seed = value;
+  };
+  return next;
+}
+
+function scramble(seed) {
+  seed ^= seed << 13;
+  seed ^= seed >>> 17;
+  return seed ^ seed << 5;
+}
+
+export function noiseBuffer(ctx, random) {
+  const buffer = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate);
+  random.fill(buffer.getChannelData(0));
+  return buffer;
+}
+
+export const song = [392, 440, 523.3, 587.3, 698.5, 784, 880];
+export const note = midi => 440 * 2 ** ((midi - 69) / 12);
+
+export function synthesizer(ctx, output = ctx.destination) {
+  const random = randomFrom(0x83a12de5);
+  let noise;
+
+  function filter(type, hz, q, to) {
+    const node = ctx.createBiquadFilter();
+    node.type = type;
+    node.frequency.value = hz;
+    node.Q.value = q;
+    if (to) node.connect(to);
+    return node;
+  }
+  function shape(at, gain, length, attack, to) {
+    const node = ctx.createGain();
+    const end = at + length, peak = at + Math.min(attack, length * .9);
+    node.gain.setValueAtTime(0, at);
+    node.gain.linearRampToValueAtTime(gain, peak);
+    node.gain.exponentialRampToValueAtTime(.00001, end);
+    node.gain.setValueAtTime(0, end + .005);
+    node.connect(to);
+    return node;
+  }
+  function oscillator(type, hz, at, length, to) {
+    const o = ctx.createOscillator();
+    o.type = type;
+    o.frequency.value = hz;
+    o.connect(to);
+    o.start(at);
+    o.stop(at + length + .005);
+    return o;
+  }
+  function tone(type, from, to, at, gain, length, attack = .006, dest = output) {
+    const o = oscillator(type, from, at, length, shape(at, gain, length, attack, dest));
+    o.frequency.setValueAtTime(from, at);
+    o.frequency.exponentialRampToValueAtTime(to, at + length);
+  }
+  function noiseSource(at, length, to) {
+    noise ??= noiseBuffer(ctx, random);
+    const source = ctx.createBufferSource();
+    source.buffer = noise;
+    source.loop = true;
+    source.connect(to);
+    source.start(at, random() * 2);
+    source.stop(at + length + .005);
+    return source;
+  }
+  function hush(from, to, q, at, gain, length, attack = .01, type = 'bandpass') {
+    const f = filter(type, from, q, shape(at, gain, length, attack, output));
+    f.frequency.setValueAtTime(from, at);
+    f.frequency.exponentialRampToValueAtTime(to, at + length);
+    noiseSource(at, length, f);
+  }
+  function ring(base, at, gain, length, parts = [1, 2.76, 5.4, 8.93]) {
+    parts.forEach((p, i) => tone('sine', base * p, base * p * .998, at, gain / (i + 1) ** 1.2, length / (1 + i * .55), .002));
+  }
+  function thud(at, hz, gain, length) {
+    tone('sine', hz, hz * .32, at, gain, length);
+    hush(hz * 5, hz * 1.5, .7, at, gain * .7, length * .55, .003, 'lowpass');
+  }
+  function* grind(at, length, gain) {
+    hush(150, 95, 1.4, at, gain, length, .15);
+    yield;
+    hush(520, 300, 2.5, at, gain * .5, length, .2);
+    for (let t = 0; t < length - .2; t += .14) {
+      yield;
+      hush(260 + random() * 200, 120, 2, at + t, gain * .6, .16, .02);
+    }
+  }
+  function chime(notes, at, gap, gain, length = 1.1) {
+    notes.forEach((n, i) => ring(song[n], at + i * gap, gain, length, [1, 2.01, 3.9]));
+  }
+  function pluck(freq, at, gain, length) {
+    const f = filter('lowpass', freq * 4, .65, output);
+    f.frequency.setValueAtTime(freq * 4, at);
+    f.frequency.exponentialRampToValueAtTime(freq * 1.2, at + .25);
+    tone('sawtooth', freq, freq, at, gain * .55, length, .003, f);
+    tone('triangle', freq, freq, at, gain * .65, length, .003, f);
+  }
+  function held(at, gain, length, attack, release, to) {
+    const node = ctx.createGain();
+    node.gain.setValueAtTime(0, at);
+    node.gain.linearRampToValueAtTime(gain, at + attack);
+    node.gain.setValueAtTime(gain, at + length - release);
+    node.gain.linearRampToValueAtTime(0, at + length);
+    node.connect(to);
+    return node;
+  }
+  function bow(freq, at, gain, length) {
+    const f = filter('lowpass', 1200, .65, held(at, gain, length, .25, .16, output));
+    const string = oscillator('sawtooth', freq, at, length, f);
+    const depth = ctx.createGain();
+    depth.gain.value = 3;
+    depth.connect(string.detune);
+    oscillator('sine', 5, at, length, depth);
+    hush(1400, 950, .8, at, gain * .13, length, .25);
+  }
+  function pad(freqs, at, gain, length) {
+    const f = filter('lowpass', 900, .7, held(at, gain, length, .6, .55, output));
+    for (const freq of freqs) {
+      oscillator('triangle', freq * .998, at, length, f);
+      oscillator('triangle', freq * 1.002, at, length, f);
+    }
+  }
+  function drum(at, gain) {
+    tone('sine', 58, 38, at, gain, .5);
+    hush(300, 90, .7, at, gain * .75, .43, .007, 'lowpass');
+  }
+  function breath(at, gain, length) {
+    hush(900, 250, .8, at, gain, length, Math.min(.32, length * .45));
+  }
+  function crack(at, gain) {
+    hush(580, 230, .4, at, gain, .065, .001, 'highpass');
+    hush(4400, 1800, .7, at, gain * .55, .025, .001, 'highpass');
+  }
+  return { random, filter, oscillator, held, noiseSource, tone, hush, ring, thud, grind, chime, pluck, bow, pad, drum, breath, crack };
+}
+
+export async function render({ seconds, rate, loop }, draw, nextIdle) {
+  const Offline = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
+  const length = Math.ceil(seconds * rate), tail = loop ? rate / 2 : 0;
+  const ctx = new Offline(1, length + tail, rate);
+  const steps = draw(ctx, synthesizer(ctx));
+  if (steps) {
+    // Keep the longer arrangements inside short idle slices of one render job.
+    let until = performance.now() + 1.25;
+    while (!steps.next().done) {
+      if (nextIdle && performance.now() >= until) {
+        await nextIdle();
+        until = performance.now() + 1.25;
+      }
+    }
+  }
+  const sound = await ctx.startRendering();
+  if (!loop) return sound;
+  const kept = ctx.createBuffer(1, length, rate), samples = sound.getChannelData(0);
+  const data = kept.getChannelData(0);
+  data.set(samples.subarray(0, length));
+  for (let i = 0; i < tail; i++) {
+    const angle = i / (tail - 1) * Math.PI / 2;
+    data[i] = samples[length + i] * Math.cos(angle) + samples[i] * Math.sin(angle);
+  }
+  return kept;
+}

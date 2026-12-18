@@ -15,6 +15,7 @@ A small 3D sword adventure in the browser: three.js, plain ES modules, esbuild. 
 npm ci
 npm test                 # rules, levels, pace, lab: under 10 s
 npm run fights           # every bot against every fight and level; exit 1 on a fault
+npm run listen           # every sound and scene to WAV in .local/listen/, with peak, loudness and silence; exit 1 on a fault
 npm run build && npm run smoke
 ```
 

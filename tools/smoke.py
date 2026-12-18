@@ -69,6 +69,42 @@ def keys(page, url, _extra_context):
     wait(page, "() => __game.hero.state === 'strike'")
 
 
+def sound(page, url, _extra_context):
+    notices = []
+
+    def watch(tab):
+        tab.on('pageerror', lambda error: notices.append(str(error)))
+        tab.on('console', lambda msg: notices.append(msg.text)
+               if msg.type == 'error' or msg.type == 'warning' and 'audiocontext' in msg.text.lower() else None)
+
+    def waiting(tab):
+        load(tab, url)
+        assert tab.evaluate("() => __sound.state === 'waiting' && __sound.level < -90")
+
+    running = "() => __sound.state === 'running'"
+    watch(page)
+    waiting(page)
+    page.keyboard.press('KeyW')
+    wait(page, running)
+    wait(page, '() => __sound.level > -60')
+
+    browser = page.context.browser
+    with browser.new_context(reduced_motion='reduce') as mouse:
+        tab = mouse.new_page()
+        watch(tab)
+        waiting(tab)
+        start(tab)
+        wait(tab, running)
+    if browser.browser_type.name == 'chromium':
+        with browser.new_context(has_touch=True, reduced_motion='reduce') as touch:
+            tab = touch.new_page()
+            watch(tab)
+            waiting(tab)
+            tab.get_by_role('button', name='Play', exact=True).tap()
+            wait(tab, running)
+    assert not notices, '\n'.join(notices)
+
+
 def pause(page, url, _extra_context):
     load(page, url)
     start(page)
@@ -276,7 +312,7 @@ def main():
                 code = max(code, first)
                 if first:
                     continue
-                cases = [boot, keys, pause, speed]
+                cases = [boot, keys, sound, pause, speed]
                 if kind == 'chromium':
                     cases.append(chest)
                 for case in cases:

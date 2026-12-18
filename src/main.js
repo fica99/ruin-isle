@@ -1,6 +1,7 @@
 import { createInput } from './input.js';
 import { createCamera } from './camera.js';
-import { createSound } from './sound.js';
+import { createSound } from './sound/index.js';
+import { sceneOf, firesOf } from './sound/score.js';
 import { clock } from './clock.js';
 import { createView } from './view/view.js';
 import { createPace } from './view/pace.js';
@@ -25,12 +26,16 @@ const art = id => `<svg class="sign" viewBox="0 0 64 64" aria-hidden="true"><use
 const duration = seconds => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
 const input = createInput({ surface: ui.world, stick: ui.stick, strikeButton: ui.strike, dashButton: ui.dash, jumpButton: ui.jump });
-const sound = createSound(), rig = createCamera();
-const visitKey = 'ruin-isle.visited';
-let visited = false;
+const visitKey = 'ruin-isle.visited', soundKey = 'ruin-isle.sound';
+let visited = false, soundOff = false;
 try { visited = localStorage.getItem(visitKey) === 'yes'; } catch { /* private mode */ }
+try { soundOff = localStorage.getItem(soundKey) === 'off'; } catch { /* private mode */ }
+const sound = createSound(soundOff ? { music: 0, effects: 0 } : {}), rig = createCamera();
+const ear = { x: 0, z: 0, rx: -1, rz: 0 }, air = { dt: 0, moving: 0, ground: false, surface: 'grass', time: 0 };
+const soundWhere = {}, hover = { type: 'hover' }, confirm = { type: 'confirm' };
+let soundScene = null, soundFires = 0;
 
-let state = 'loading', run, view, opened = 0, focus = 0, started = false;
+let state = 'loading', run, view, opened = 0, focus = 0;
 let pile = 0, device = '', hearts = '', hintKey = '', taught = { move: 0, strike: 0, dash: 0, jump: 0, mirror: 0 };
 let scene = null, bossSeen = 1, lockWanted = false;
 let pictureDt = 0, pictureReal = 0, changed = true, resized = false, lost = false;
@@ -44,6 +49,7 @@ function setState(next) {
   if (state === next) return;
   if (state === 'paused' && next === 'playing') pace.restart();
   state = next;
+  sound.paused(next === 'paused');
   changed = true;
   document.body.dataset.state = next;
   opened = clock.now();
@@ -148,7 +154,7 @@ function select(index, tick = true) {
   focus = (index + 3) % 3;
   [...ui.choices.children].forEach((c, i) => { c.dataset.on = i === focus; });
   ui.choices.children[focus].focus({ preventScroll: true });
-  if (tick) sound.event({ type: 'hover' });
+  if (tick) sound.event(hover);
 }
 const canPick = () => state === 'choosing' && clock.now() - opened >= 350;
 function pick(index) {
@@ -156,6 +162,7 @@ function pick(index) {
   lab?.stepping?.(run);
   const events = choose(run, index);
   if (!events.length) return;
+  sound.event(confirm);
   lab?.chose(run, index, events);
   happen(events);
   ui.owned.innerHTML = run.cards.map(id => `<span title="${cardOf.get(id).name}">${art(id)}</span>`).join('');
@@ -201,6 +208,10 @@ function endScene() {
   ui.skip.hidden = true;
   done?.();
 }
+function skipScene() {
+  endScene();
+  syncSoundScene(true);
+}
 function titleShot() {
   if (run.level !== 'meadow') { rig.shot.on = 0; return; }   // the temple has its own first picture
   // Over the hero's shoulder: the field, the ruin, the sea, and far behind them the temple.
@@ -218,7 +229,6 @@ function begin(first, part) {
   run = createRun({ seed: part?.seed ?? (first ? run.seed : fixedSeed ?? newSeed()), level: part?.level ?? level, step, firstVisit: !part && !visited });
   visited = true;
   if (!lab && run.level === 'meadow') try { localStorage.setItem(visitKey, 'yes'); } catch { /* private mode */ }   // the meadow's first visit is its own
-  started = true;
   pile = 0;
   hearts = '';
   bossSeen = 1;
@@ -228,9 +238,11 @@ function begin(first, part) {
   if (scene) { scene.done = null; endScene(); }
   view.reset(run, true);
   sound.unlock();
-  sound.event({ type: 'start' });
   lockWanted = !part;
   setState('playing');
+  syncSoundScene(true);
+  sound.reset();
+  sound.event({ type: 'start' });
   if (step === 'grass') { titleShot(); if (first && keep && !motion.matches) play('opening'); else rig.shot.on = 0; } else rig.shot.on = 0;
 }
 function pause() {
@@ -251,7 +263,7 @@ function result() {
 function happen(events) {
   for (const e of events) {
     view.event(e, run, motion.matches);
-    sound.event(e);
+    sound.event(e, ear);
     switch (e.type) {
       case 'swing': taught.strike++; break;
       case 'dash': taught.dash++; break;
@@ -262,7 +274,7 @@ function happen(events) {
       case 'wave': announce(e.index === 1 ? 'The court closes.' : 'More come.'); break;
       case 'wake': play('warden'); announce('The Warden wakes.'); break;
       case 'tired': announce(run.level === 'meadow' ? 'The Warden is tired.' : 'The Shadow opens.'); break;
-      case 'retry': view.reset(run, false); hearts = ''; bossSeen = 1; break;
+      case 'retry': view.reset(run, false); sound.reset(); syncSoundScene(true); hearts = ''; bossSeen = 1; break;
       case 'won': if (run.level === 'meadow') play('ending'); else result(); break;   // the shell takes the temple's end to the shore
     }
   }
@@ -276,27 +288,42 @@ function tick(order) {
 }
 
 // ---------------------------------------------------------------- menus
-ui.play.addEventListener('click', () => begin(true));
-ui.again.addEventListener('click', () => begin(false));
-ui.restart.addEventListener('click', () => begin(false));
-ui.resume.addEventListener('click', () => { setState('playing'); announce('Resumed.'); });
+ui.play.addEventListener('click', () => { sound.event(confirm); begin(true); });
+ui.again.addEventListener('click', () => { sound.event(confirm); begin(false); });
+ui.restart.addEventListener('click', () => { sound.event(confirm); begin(false); });
+ui.resume.addEventListener('click', () => { sound.event(confirm); setState('playing'); announce('Resumed.'); });
 ui.pause.addEventListener('click', pause);
-ui.skip.addEventListener('click', () => { if (scene && scene.t > .4) endScene(); });
-ui.sound.addEventListener('click', () => { if (lab?.speed) return; sound.unlock(); sound.toggle(); showSound(); });
-function showSound() { ui.sound.textContent = `Sound ${sound.muted ? 'off' : 'on'}`; }
+ui.skip.addEventListener('click', () => { if (scene && scene.t > .4) skipScene(); });
+ui.sound.addEventListener('click', () => {
+  if (lab?.speed) return;
+  soundOff = !soundOff;
+  const value = soundOff ? 0 : .8;
+  sound.volume({ music: value, effects: value });
+  try { localStorage.setItem(soundKey, soundOff ? 'off' : 'on'); } catch { /* private mode */ }
+  showSound();
+});
+function showSound() { ui.sound.textContent = `Sound ${soundOff ? 'off' : 'on'}`; }
 ui.choices.addEventListener('pointerover', e => { const c = e.target.closest('.card'); if (c && e.pointerType === 'mouse' && Number(c.dataset.index) !== focus) select(Number(c.dataset.index)); });
 ui.choices.addEventListener('click', e => { const c = e.target.closest('.card'); if (c) pick(Number(c.dataset.index)); });
-ui.world.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse' && state === 'playing') { sound.unlock(); if (!input.locked) input.lock(); } });
-for (const name of ['pointerup', 'keydown']) window.addEventListener(name, () => { if (started) sound.unlock(); }, { passive: true });
+ui.world.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse' && state === 'playing' && !input.locked) input.lock(); });
+for (const name of ['keydown', 'pointerup', 'touchend', 'pointerdown']) window.addEventListener(name, e => {
+  if (e.isTrusted && (name !== 'pointerdown' || e.pointerType === 'mouse')) sound.unlock();
+}, { capture: true, passive: true });
 
 const menuOf = () => state === 'paused' ? [ui.resume, ui.restart, ui.sound] : state === 'result' ? [ui.again] : state === 'ready' ? [ui.play] : [];
+function moveMenu(menu, index) {
+  const next = menu[index];
+  if (!next || next === document.activeElement) return;
+  next.focus();
+  sound.event(hover);
+}
 input.onMenu((action, e) => {
   if (action === 'pause') {
-    if (scene?.kind === 'ending') { if (scene.t > .4) endScene(); } else if (state === 'playing') pause();
+    if (scene?.kind === 'ending') { if (scene.t > .4) skipScene(); } else if (state === 'playing') pause();
     else if (state === 'paused' && clock.now() - opened > 200) ui.resume.click();
     return;
   }
-  if (state === 'playing') { if (action === 'confirm' && scene && scene.t > .4 && scene.kind !== 'opening') endScene(); return; }
+  if (state === 'playing') { if (action === 'confirm' && scene && scene.t > .4 && scene.kind !== 'opening') skipScene(); return; }
   if (clock.now() - opened < 350) return;
   if (state === 'choosing') {
     if (action === 'confirm') pick(focus);
@@ -307,8 +334,8 @@ input.onMenu((action, e) => {
   }
   const menu = menuOf(), at = menu.indexOf(document.activeElement);
   if (action === 'confirm') (menu[Math.max(0, at)])?.click();
-  else if (action === 'up' || action === 'left') menu[(at - 1 + menu.length) % menu.length]?.focus();
-  else if (action === 'down' || action === 'right') menu[(at + 1) % menu.length]?.focus();
+  else if (action === 'up' || action === 'left') moveMenu(menu, (at - 1 + menu.length) % menu.length);
+  else if (action === 'down' || action === 'right') moveMenu(menu, (at + 1) % menu.length);
 });
 window.addEventListener('keydown', e => {
   if (e.code !== 'Tab') return;
@@ -320,10 +347,11 @@ window.addEventListener('keydown', e => {
 });
 window.addEventListener('blur', () => { pace.restart(); pause(); });
 input.onLost(pause);
-document.addEventListener('visibilitychange', () => { pace.restart(); changed = true; if (document.hidden) pause(); });
+document.addEventListener('visibilitychange', () => { sound.hidden(document.hidden); pace.restart(); changed = true; if (document.hidden) pause(); });
 document.addEventListener('pointerlockchange', () => { if (!input.locked && state === 'playing') pause(); });
 
 // ---------------------------------------------------------------- the loop
+Object.defineProperty(window, '__sound', { get: () => ({ state: sound.state, level: sound.meter(), memory: sound.memory() }) });
 Object.defineProperty(window, '__game', {
   get() {
     if (!run) return { state };
@@ -338,6 +366,24 @@ Object.defineProperty(window, '__game', {
 });
 
 const wantsPicture = () => changed || resized || (state !== 'paused' && state !== 'choosing') || clock.now() - opened < 500;
+function syncSoundScene(now = false) {
+  soundWhere.state = state;
+  soundWhere.level = run?.level;
+  soundWhere.step = run?.stepName;
+  soundWhere.story = run?.story;
+  const name = sceneOf(soundWhere), fires = firesOf(run?.story);
+  if (now || name !== soundScene || fires !== soundFires) {
+    soundScene = name;
+    soundFires = fires;
+    sound.scene(name, { fires, now, level: soundWhere.level });
+  }
+}
+function listenFromCamera() {
+  ear.x = rig.camera.position.x;
+  ear.z = rig.camera.position.z;
+  ear.rx = -Math.cos(rig.yaw);
+  ear.rz = Math.sin(rig.yaw);
+}
 
 export function advance(ms, draw = true) {
   if (lost || state === 'loading') return;
@@ -348,6 +394,8 @@ export function advance(ms, draw = true) {
   const playing = state === 'playing';
   const turn = input.turn();
   if (playing && !scene?.bars) rig.turn(turn.x, turn.y);
+  listenFromCamera();
+  air.moving = 0;
   let dt = playing || state === 'ready' || state === 'result' ? real : 0;
   if (playing && run.status !== 'won') {
     pile += real * run.pace;
@@ -359,7 +407,9 @@ export function advance(ms, draw = true) {
         strike: press.strike && !held, dash: press.dash && !held, jump: press.jump && !held };
       if (calm && run.freeze) { tick(order); while (run.freeze) tick({}); }
       happen(tick(order));
-      taught.move += Math.hypot(run.hero.x - run.hero.px, run.hero.z - run.hero.pz);
+      const walked = Math.hypot(run.hero.x - run.hero.px, run.hero.z - run.hero.pz);
+      taught.move += walked;
+      air.moving += walked;
     }
     if (run.freeze) dt = 0;
   }
@@ -374,7 +424,15 @@ export function advance(ms, draw = true) {
   // The eye rests with the picture: what it does while nothing is drawn, the hand would not see.
   if (draw && resized) { view.resize(); resized = false; changed = true; }
   if (wantsPicture()) view.follow(run, mix, real, calm);
-  if (state === 'playing') { hud(real); sound.air(now / 1000, run.hero.air || run.status === 'down' ? 0 : Math.hypot(run.hero.vx, run.hero.vz), run.hero.z > 3, false); }
+  listenFromCamera();
+  syncSoundScene();
+  const hero = run.hero;
+  air.dt = real;
+  air.ground = hero.air === 0 && run.status !== 'down' && hero.state !== 'fallen' && hero.state !== 'held';
+  air.surface = run.level === 'meadow' && hero.z > 3 ? 'grass' : 'stone';
+  air.time = now / 1000;
+  sound.air(air);
+  if (state === 'playing') hud(real);
   if (draw || wantsPicture()) { pictureDt += dt; pictureReal += real; }
   if (!draw) return;
   view.render(run, mix, pictureDt, pictureReal, calm);
@@ -450,6 +508,7 @@ async function openLab() {
   if (params.has('lab')) await openLab();
   run = createRun({ seed: fixedSeed ?? newSeed(), level, step: startStep, firstVisit: !visited });
   view = await createView(ui.world, rig, { quality, pace });
+  view.cue(e => { if (e.type === 'flash') sound.event(e, ear); });
   view.onLost(contextLost);
   requestAnimationFrame(frame);                          // the pace learns the screen's rate while the place loads
   await view.load(level, progress);
@@ -460,5 +519,6 @@ async function openLab() {
   ui.loading.hidden = true;
   ui.play.hidden = false;
   setState('ready');
+  syncSoundScene();
   lab?.ready?.();
 })().catch(error => { if (!lost) { loadingError(error); lab?.failed?.('The 3D picture could not start.'); } });
