@@ -477,22 +477,32 @@ def check_focus(browser, url, out):
     done(page, 'held keys and cards')
 
 
-def play_prologue(page):
-    """The playable temple will be added when its stage is restacked."""
-    if page.evaluate('() => __game.state') != 'prologue':
-        return
-    raise AssertionError('the playable prologue needs its browser route')
+def still_until_first_press(page):
+    """The first press starts the audio in one long frame: until it, nothing moves and nothing is drawn."""
+    first = page.locator('#world').screenshot()
+    tick = page.evaluate('() => __game.tick')
+    page.wait_for_timeout(1500)
+    assert page.evaluate('() => __game.tick') == tick, 'the prologue ran before the first press'
+    assert page.locator('#world').screenshot() == first, 'the picture moved before the first press'
+
+
+def play_prologue(page, out=None):
+    """The whole night of the temple by keyboard, from the first step to the sea."""
+    player = TemplePlayer(page, out=out)
+    player.terrace(player.shades(player.climb()))
+    return player.shadow()
 
 
 def check_ftue(browser, url, out):
     """Fresh storage, the whole shore scene, then Continue and walk."""
-    page = open_page(browser, url, trace=True, states=('prologue', 'water'))
-    play_prologue(page)
+    page = open_page(browser, url, trace=True, states=('prologue',))
+    still_until_first_press(page)
+    play_prologue(page, out)
     wait_state(page, 'shore')
     wait_state(page, 'menu')
     page.wait_for_timeout(1000)
     states = page.evaluate('() => __states')
-    assert states == ['loading', 'water', 'shore', 'menu'], states
+    assert states == ['loading', 'prologue', 'water', 'shore', 'menu'], states
     assert page.evaluate('() => __waterVisible'), 'the water veil was never visible'
     assert page.evaluate("() => JSON.parse(localStorage.getItem('ruin-isle.save')).ftue") == 'seen'
     assert page.locator('#menu [data-on]').inner_text() == 'Continue'
@@ -509,9 +519,28 @@ def check_ftue(browser, url, out):
 
 
 def check_skip(browser, url, out):
-    page = open_page(browser, url, states=('shore',))
-    assert page.locator('#skip').is_visible()
-    assert page.locator('#skip-text').inner_text() == 'Skip'
+    """Hold Enter one second in the prologue: water, then the menu. On the shore a single press ends the scene."""
+    page = open_page(browser, url, trace=True, states=('prologue',))
+    assert page.locator('#skip').is_visible(), 'no skip pill in the prologue'
+    assert page.locator('#skip-text').inner_text() == 'Skip intro', page.locator('#skip-text').inner_text()
+    page.keyboard.down('Enter')
+    page.wait_for_timeout(500)
+    assert page.evaluate('() => __game.state') == 'prologue', 'half a hold skipped the intro'
+    page.wait_for_timeout(700)
+    page.keyboard.up('Enter')
+    wait_state(page, 'water', 'menu', timeout=3000)
+    wait_state(page, 'menu')
+    page.wait_for_timeout(300)                          # the trace samples every 50 ms
+    states = page.evaluate('() => __states')
+    assert states == ['loading', 'prologue', 'water', 'menu'], states
+    assert page.evaluate("() => JSON.parse(localStorage.getItem('ruin-isle.save')).ftue") == 'seen'
+    page.context.close()
+    # The last beat of the prologue leads to the shore; any key ends its scene.
+    page = open_page(browser, url + '?level=temple&step=fall&seed=7', states=('prologue',))
+    page.keyboard.press('KeyW')                         # the first press: the still opening starts
+    wait_state(page, 'shore', timeout=60000)
+    assert page.locator('#skip-text').inner_text() == 'Skip', page.locator('#skip-text').inner_text()
+    page.wait_for_timeout(500)
     page.keyboard.press('Space')
     wait_state(page, 'menu', timeout=1000)
     done(page, 'skip')
@@ -652,7 +681,7 @@ class TemplePlayer(Player):
             raise AssertionError(f'{label} timed out after {timeout} ms: {json.dumps(context)}') from error
 
     def next_tick(self, g):
-        return self.until('simulation tick', 'g.tick > a || g.state === "result"', 3000, g['tick'])
+        return self.until('simulation tick', 'g.tick > a || !["prologue", "playing"].includes(g.state)', 3000, g['tick'])
 
     def tap_button(self, name):
         box = self.page.locator(f'#{name}').bounding_box()
@@ -682,7 +711,7 @@ class TemplePlayer(Player):
             )
 
     def climb(self):
-        g = self.until('start climb', 'g.state === "playing" && g.step === "climb"')
+        g = self.until('start climb', 'g.state === "prologue" && g.step === "climb"')
         deadline = time.monotonic() + 55
         jumped, falls = False, 0
         while g['step'] == 'climb':
@@ -834,14 +863,14 @@ class TemplePlayer(Player):
         self.until('fall turns down', 'g.hero.y < a - 3', 6000, fall['hero']['y'])
         self.shot('fall')
         self.until('fall reaches the sea', 'g.step === "fall" && g.hero.y <= -6', 12000)
-        return self.until('won result', 'g.state === "result" && g.status === "won"', 7000)
+        # The end of the prologue is the dark water, then the shore.
+        return self.until('into the water', '["water", "shore", "menu"].includes(g.state)', 7000)
 
 
 def check_temple(browser, url, out):
     start = time.monotonic()
-    page = open_page(browser, url + '?level=temple&seed=7')
+    page = open_page(browser, url + '?level=temple&seed=7', states=('prologue',))
     player = TemplePlayer(page, out=out)
-    player.press('confirm')
     player.terrace(player.shades(player.climb()))
     g = player.shadow()
     done(page, 'temple', seconds=round(time.monotonic() - start, 1), stats=g['stats'])
@@ -849,9 +878,8 @@ def check_temple(browser, url, out):
 
 def check_temple_touch(browser, url, out):
     start = time.monotonic()
-    page = open_page(browser, url + '?level=temple&seed=7', size=(390, 844), touch=True)
+    page = open_page(browser, url + '?level=temple&seed=7', size=(390, 844), touch=True, states=('prologue',))
     player = TemplePlayer(page, 'touch', out)
-    player.tap_button('play')
     g = player.climb()
     done(page, 'temple_touch', seconds=round(time.monotonic() - start, 1), stats=g['stats'])
 

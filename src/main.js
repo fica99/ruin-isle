@@ -664,7 +664,8 @@ async function openLab() {
 }
 (async () => {
   if (params.has('lab')) await openLab();
-  save = testing ? { seen: params.get('ftue') !== '1', checkpoint: null } : readSave(local);
+  // The speed page measures a first launch; the lab tools start where an agent asks.
+  save = testing ? { seen: params.get('lab') !== 'bench' && params.get('ftue') !== '1', checkpoint: null } : readSave(local);
   settings = testing ? { ...DEFAULTS } : readSettings(local);
   apply(settings);
   screens.fill(settings);

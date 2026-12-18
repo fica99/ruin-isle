@@ -181,7 +181,7 @@ export function next(flow, event) {
       break;
     // The speed lab restarts its measured route without going through the player's menu.
     case 'lab-start':
-      if (event.part?.level === flow.stage) return enter(flow, 'playing', [
+      if (event.part?.level === flow.stage) return enter(flow, flow.stage === 'temple' ? 'prologue' : 'playing', [
         { type: 'start', ...event.part }
       ], { level: flow.stage });
       break;
