@@ -102,7 +102,7 @@ export async function build(kit, { ruins: file }, breathe) {
       project.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       frustum.setFromProjectionMatrix(project);
       floor.update(frustum);
-      grass.update(camera, frame.tier, tall, frustum);
+      grass.update(camera, frame.tier, tall, frustum, frame.detail);
     }
   };
 }

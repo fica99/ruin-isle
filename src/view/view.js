@@ -286,14 +286,14 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
     sun.target.updateMatrixWorld();
   }
 
-  function updatePicture(run, camera, mix, dt, real, calm, scale) {
+  function updatePicture(run, camera, mix, dt, real, calm, scale, detail = 1) {
     hero.update(run, at.x, at.y, at.z, dt, real, mix);
     foes.update(run, mix, dt, real);
     const side = Math.sqrt(scale);
     frame.width = Math.max(1, Math.floor(tier.w * side));
     frame.tall = Math.max(1, Math.floor(tier.h * side));
     frame.camera = camera; frame.time = time; frame.dt = dt; frame.real = real;
-    frame.mix = mix; frame.calm = calm; frame.tier = tier;
+    frame.mix = mix; frame.calm = calm; frame.tier = tier; frame.detail = detail;
     effects.update(run, frame);
     stage.update(run, frame);
     stage.fade?.(camera.position, at, real);
@@ -486,7 +486,7 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
 
   function present(run, mix, dt, real, calm) {
     const camera = rig.camera, scale = pace.scale;
-    updatePicture(run, camera, mix, dt, real, calm, scale);
+    updatePicture(run, camera, mix, dt, real, calm, scale, pace.detail);
     shadow(rig.yaw);
     renderer.info.reset();
     post.render(scene, camera, frame.width, frame.tall);
@@ -534,7 +534,7 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
               clearBodies();
               stage.reset?.(lastRun, false);
               place(lastRun, lastMix);
-              for (let i = 0; i < 40; i++) updatePicture(lastRun, rig.camera, lastMix, 1 / 60, 1 / 60, true, pace.scale);
+              for (let i = 0; i < 40; i++) updatePicture(lastRun, rig.camera, lastMix, 1 / 60, 1 / 60, true, pace.scale, pace.detail);
               present(lastRun, lastMix, 0, 0, lastCalm);
             }
           }
@@ -551,7 +551,7 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
     },
     get frame() {
       const { shadows, textures, buffers } = memory;
-      return { level: tier?.index, scale: pace.scale, every: pace.every, slow: pace.slow,
+      return { level: tier?.index, scale: pace.scale, detail: pace.detail, every: pace.every, slow: pace.slow,
         ...pace.stats, ...stats, pixels, costs,
         bytes: { targets: post.bytes() + shadows, textures, buffers: buffers + canvas.width * canvas.height * 8 } };
     },

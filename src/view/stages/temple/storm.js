@@ -68,7 +68,7 @@ export function makeStorm(cue) {
   return {
     group,
     update(frame, calm, camera) {
-      rain.count = Math.round(MOST * (frame.tier?.rain ?? .5));
+      rain.count = Math.round(MOST * (frame.tier?.rain ?? .5) * (frame.detail ?? 1));
       next -= frame.real;
       if (next <= 0) {
         // Never faster than three a second; with reduced motion softer and single.

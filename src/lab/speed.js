@@ -93,7 +93,8 @@ function samples(part) {
   // Fixed storage keeps the observer out of the allocator while rendering.
   const size = Math.min(part.seconds, 60) * 1024;          // a minute at 240 Hz fits; a slow device draws far fewer
   return { part, stamps: new Float64Array(size), cpu: new Float32Array(size),
-    slots: new Float32Array(size), count: 0, shown: false, firstPictureMs: null, picture: null, screenHz: 0, slow: false };
+    slots: new Float32Array(size), count: 0, shown: false, firstPictureMs: null, picture: null, screenHz: 0, slow: false,
+    scale: 1, detail: 1 };
 }
 
 function readPart(record) {
@@ -297,6 +298,8 @@ export function createLab(game) {
     current.slots[i] = sampled ? slot : 0;
     if (sampled && slot && current.firstPictureMs === null) current.firstPictureMs = round(Math.max(0, now - current.start));
     current.slow ||= game.pace.slow;
+    current.scale = Math.min(current.scale, game.pace.scale);       // the lowest the pace went in this part
+    current.detail = Math.min(current.detail, game.pace.detail);
     const until = current.part.until;
     const reached = typeof until === 'string' ? until === game.state : !!until && until.step === game.run?.stepName;
     const late = now >= current.start + current.part.seconds * 1000;
@@ -334,7 +337,8 @@ export function createLab(game) {
       collect(change, data.change);
       const part = { ...record.part, ...summarize(data.steady), afterChange: summarize(data.change),
         elapsedSeconds: round((record.end - record.start) / 1000),
-        picture: record.picture, screenHz: record.screenHz, slow: record.slow, firstPictureMs: record.firstPictureMs };
+        picture: record.picture, screenHz: record.screenHz, slow: record.slow, firstPictureMs: record.firstPictureMs,
+        scale: round(record.scale), detail: round(record.detail) };
       return { ...part, verdict: LIMITS[rating(part)].verdict };
     });
     const worst = [...parts].sort((a, b) => rating(b) - rating(a) || b.missedShare - a.missedShare || b.longest - a.longest || b.p95 - a.p95)[0];
@@ -390,7 +394,9 @@ export function createLab(game) {
       result.gameVersion && `Game ${result.gameVersion}`, `Route v${ROUTE.v}`,
       `sound ${result.sound}`,
       result.skipped.length && `Skipped (stage unavailable) · ${result.skipped.join(', ')}`].filter(Boolean).join(' · ');
-    text = [heading.textContent, ...values.map(([value, label]) => `${label}: ${value}`), summary.textContent, timingLine.textContent, details.textContent].join('\n');
+    // Per place, for whoever reads a pasted result: what the main thread cost and how far the pace had to go.
+    const places = error ? [] : result.parts.map(part => `${part.name} · ${part.fps} fps · ${pct(part.missedShare)} missed · gap p95 ${ms(part.p95)} · cpu p50 ${ms(part.cpuP50)}, p95 ${ms(part.cpuP95)} · pixels ${pct(part.scale)} · detail ${pct(part.detail)}${part.picture ? ` · tier ${part.picture.tier}` : ''}${part.slow ? ' · slow mode' : ''}`);
+    text = [heading.textContent, ...values.map(([value, label]) => `${label}: ${value}`), summary.textContent, timingLine.textContent, details.textContent, ...places].join('\n');
     copy.hidden = !!error;
     share.hidden = !!error || typeof navigator.share !== 'function';
     save.hidden = !!error || !matchMedia('(any-pointer: fine)').matches;
