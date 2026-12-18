@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createFlow, next, screenOf, playable, inTemple } from '../src/app/flow.js';
 import { checkpoint, createRun } from '../src/sim.js';
+import { sandAt } from '../src/view/stages/meadow/land.js';
 
 const saved = checkpoint(createRun({ level: 'meadow', step: 'court' }));
 const make = (options = {}) => createFlow({ seen: false, checkpoint: null, resume: null, at: null, ...options });
@@ -74,6 +75,9 @@ test('first launch goes from the prologue through the water and the shore to the
   assert.equal(bench.flow.state, 'loading');
   assert.deepEqual(bench.send('loaded'), [{ type: 'start', level: 'meadow', step: undefined, from: 'shore', seed: 7 }]);
   assert.equal(bench.flow.state, 'playing');
+  // The shore's footsteps: sand in the cove, grass on the high ground above it (7.8 m up at -5.4, 91).
+  assert.equal(sandAt(-11.5, 106.5), true);
+  assert.equal(sandAt(-5.4, 91), false);
 });
 
 test('second launch opens the menu and continue restores the checkpoint', () => {

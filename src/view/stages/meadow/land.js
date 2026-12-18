@@ -6,6 +6,8 @@ import { NOISE, world } from '../../light.js';
 
 export { COURT, FLOOR, height, COLLIDERS, PLACES, walk, land, raycast };
 export const ground = (x, z) => z < 1.4 ? FLOOR : height(x, z);
+// Where the ground's shader paints sand (grass.js), without its noise: low and near the sea. Footsteps follow it.
+export const sandAt = (x, z) => smoothstep(1.25, .85, height(x, z)) * smoothstep(-1.5, .3, land(x, z)) > .5;
 
 export const AREA = { x0: -44, z0: -64, w: 88, d: 176 };
 export const STEP = .5;

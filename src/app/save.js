@@ -73,6 +73,25 @@ export function storeSave(storage, effect, known, outdated = false) {
   return { written, latest: null, outdated };
 }
 
+/**
+ * The page's memory of the save after one write of the flow: what main.js keeps and what Continue restores.
+ * { outdated, inRun } tell whether this run is behind another tab's save and whether a run is going on.
+ * Returns { memory, outdated }. Storage that refuses everything (blocked, full) leaves the progress in memory only.
+ */
+export function commitSave(storage, memory, effect, { outdated = false, inRun = false } = {}) {
+  const result = storeSave(storage, effect, memory, outdated);
+  const latest = result.latest;
+  if (result.written) return { memory: latest, outdated: result.outdated && inRun };
+  // Another tab's revision is newer than ours: it is the save now, whatever this run wanted.
+  if (latest && latest.n > memory.n) return { memory: latest, outdated: result.outdated && inRun };
+  if (outdated) return { memory, outdated: inRun };
+  // Nobody else wrote and storage took nothing: keep the progress in this page.
+  const kept = { ...memory };
+  if (effect.seen !== undefined) kept.seen = effect.seen;
+  if (effect.checkpoint !== undefined) kept.checkpoint = effect.checkpoint;
+  return { memory: kept, outdated: false };
+}
+
 export function readResume(storage) {
   try {
     const level = storage.getItem(RESUME_KEY);

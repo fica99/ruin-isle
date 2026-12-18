@@ -8,9 +8,10 @@ import { createPace } from './view/pace.js';
 import { DT, choose, createRun, checkpoint, dropPresses, step } from './sim.js';
 import { CARDS } from './cards.js';
 import { LEVELS } from './levels/index.js';
-import { FLOOR, PLACES, height, land } from './levels/meadow/land.js';
+import { FLOOR, PLACES, height } from './levels/meadow/land.js';
+import { sandAt } from './view/stages/meadow/land.js';
 import { createFlow, next, playable } from './app/flow.js';
-import { SAVE_KEY, readSave, storeSave, readResume, writeResume } from './app/save.js';
+import { SAVE_KEY, readSave, commitSave, readResume, writeResume } from './app/save.js';
 import { DEFAULTS, clean, readSettings, writeSettings } from './app/settings.js';
 import { createScreens } from './app/screens.js';
 
@@ -170,15 +171,9 @@ function storeSaveEffect(effect) {
     if (effect.checkpoint !== undefined && !outdated) save.checkpoint = effect.checkpoint;
     return;
   }
-  const result = storeSave(local, effect, save, outdated);
-  outdated = result.outdated && inRun();
-  if (result.latest) adoptSave(result.latest);
-  // Storage refused us and nobody else wrote (blocked, full): keep the progress in memory for this page at least.
-  if (!result.written && result.latest?.n === save.n && !outdated) {
-    if (effect.seen !== undefined) save.seen = effect.seen;
-    if (effect.checkpoint !== undefined) save.checkpoint = effect.checkpoint;
-    flow = next(flow, { type: 'save-updated', ...save }).flow;
-  }
+  const result = commitSave(local, save, effect, { outdated, inRun: inRun() });
+  outdated = result.outdated;
+  adoptSave(result.memory);
 }
 window.addEventListener('storage', event => {
   if (testing || !flow || event.key !== SAVE_KEY || event.storageArea !== local) return;
@@ -627,8 +622,9 @@ function listenToSteps(moving) {
   air.time = clock.now() / 1000;
   air.ground = hero.air === 0 && run.status !== 'down' && hero.state !== 'fallen' && hero.state !== 'held';
   air.moving = air.ground ? moving : 0;
-  // Sand where the island's own map has no grass (beaches), grass elsewhere on the meadow, stone in the ruin and temple.
-  air.surface = run.level === 'meadow' && hero.z > 3 ? (land(hero.x, hero.z) > -.4 ? 'sand' : 'grass') : 'stone';
+  // Sand where the ground's own shader paints sand (low and near the sea, grass.js), grass elsewhere on the meadow,
+  // stone in the ruin and the temple.
+  air.surface = run.level === 'meadow' && hero.z > 3 ? (sandAt(hero.x, hero.z) ? 'sand' : 'grass') : 'stone';
   sound.air(air);
 }
 
