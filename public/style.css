@@ -142,7 +142,7 @@ body:not([data-state="loading"]) #loading-screen { opacity: 0; visibility: hidde
 .cover p { max-width: 34ch; text-align: center; font-size: 19px; color: #f1e6d0; }
 .credits { display: grid; gap: 14px; max-width: 46ch; text-align: center; }
 .credits dt { font: 700 22px/1.1 Almendra, serif; color: var(--amber); }
-.credits dd { margin-top: 3px; font-size: 17px; color: #f1e6d0; }
+.credits dd { margin-top: 3px; font-size: 17px; color: #f1e6d0; text-wrap: pretty; }
 .fields { display: grid; gap: 10px; width: min(460px, 100%); margin-bottom: 8px; }
 .field { display: grid; grid-template-columns: 9.5em 1fr 2.6em; align-items: center; gap: 14px; min-height: 44px; font-size: 19px; border: 0; padding: 0; }
 .field output { text-align: right; font-variant-numeric: tabular-nums; color: #f1e6d0; }
@@ -184,7 +184,7 @@ body:not([data-state="loading"]) #loading-screen { opacity: 0; visibility: hidde
 @media (max-width: 640px) {
   :root { --left: max(16px, env(safe-area-inset-left)); --right: max(16px, env(safe-area-inset-right)); }
   .screen { align-items: center; text-align: center; padding-top: calc(var(--top) + 5vh); }
-  .screen::before { inset: 0; background: linear-gradient(#1d162a73, #1d162a00 34%, #1d162a00 52%, #1d162a99); }
+  .screen::before { inset: 0; background: linear-gradient(#1d162a73, #1d162a00 34%, #1d162a00 46%, #1d162ab8 64%, #1d162ad0); }
   #menu h1 { font-size: min(27vw, 140px); margin-bottom: auto; }
   #menu .list { justify-items: center; }
   .field { grid-template-columns: 7em 1fr 2.4em; font-size: 17px; }

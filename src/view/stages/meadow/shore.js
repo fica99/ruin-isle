@@ -81,7 +81,7 @@ export function makeShore({ toon }) {
         // Low at the waterline, looking down the sand: the cloak in the foam, then two boots come to it.
         // The eye never rises above the knees: the cloak goes up out of the picture and comes back over the lens.
         s.on = 1;
-        s.lens = 34;
+        s.lens = rig.camera.aspect < 1 ? 48 : 34;          // a tall screen is narrow: its lens opens up
         s.at.copy(low);
         s.to.set(CLOAK.x - .3, sand + .12, CLOAK.z - 2.2);
         const gx = CLOAK.x - h.x, gz = CLOAK.z - .8 - h.z, far = Math.hypot(gx, gz);
@@ -94,10 +94,11 @@ export function makeShore({ toon }) {
         // A tall screen looks lower and wider, so the hero stays clear of its bottom edge.
         const tall = rig.camera.aspect < 1;
         rest.copy(REST.to);
-        if (tall) rest.y -= 5;
+        if (tall) rest.y -= 8;
         s.at.set(h.x + .6, (h.y ?? sand) + 1.3, h.z + 2.6).lerp(REST.at, rise);
         s.to.set(h.x - 1, (h.y ?? sand) + 1.6, h.z - 6).lerp(rest, rise);
-        s.lens = 44 + ((tall ? 50 : REST.lens) - 44) * rise;
+        const from = tall ? 62 : 44;
+        s.lens = from + ((tall ? 60 : REST.lens) - from) * rise;
       }
       return order;
     }
