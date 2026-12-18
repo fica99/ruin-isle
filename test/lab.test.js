@@ -125,7 +125,9 @@ test('a recording replays tick for tick', t => {
     assert.equal(saved.engine, 'node');
     assert.ok(Math.abs(saved.seconds - seconds) < 1e-8);
     assert.equal(saved.calls, calls);
-    assert.equal(tail.calls, calls); // Both runs finish in less than 90 seconds of game time.
+    // The rolling one keeps 60 to 90 s: all of a short run, the last part of a long one (the temple takes about 100 s).
+    if (seconds < 60) assert.equal(tail.calls, calls);
+    else assert.ok(tail.calls === calls || tail.calls < calls && tail.seconds >= 60 && tail.seconds <= 90 + 1e-8, `${tail.seconds}`);
     const played = replay(saved, { inspect: true });
     assert.ok(played.same);
     assert.deepEqual(played.faults, []);

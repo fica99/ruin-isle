@@ -137,6 +137,11 @@ export async function build(kit, { temple: file }, breathe) {
   slab.scale.set(court.hx * 2, court.tall / .3, court.hz * 2);
   slab.castShadow = slab.receiveShadow = true;
   let sunk = 1, smoke = 0;
+  // The slab sinks while the sim says 'opening' (it blocks until then), and is gone once 'open': a function of the run.
+  const sinking = (run, mix = 0) => {
+    const state = run.gates.court;
+    return state === 'open' ? 1 : state === 'opening' ? Math.min(1, (run.gateTick.court + mix) / run.tuning.temple.fight.sink) : 0;
+  };
   group.add(fires.mesh);
   const beams = LIGHTS.map(([x, y, z, width, tall]) => {
     const beam = makeShaft(0xffb060, width, tall, .5);
@@ -191,7 +196,7 @@ export async function build(kit, { temple: file }, breathe) {
     reset(run) {
       shot.reset();
       shown = null;
-      sunk = run.gates.court === 'open' ? 1 : 0;
+      sunk = sinking(run);
       smoke = run.gates.smoke === 'shut' ? 1 : 0;
       readLost(run);
       for (let i = 0; i < island; i++) burn[i] = run.story?.fires?.[i] ?? 1;
@@ -202,7 +207,7 @@ export async function build(kit, { temple: file }, breathe) {
     event() {},
     update(run, frame) {
       readLost(run);
-      sunk = run.gates.court === 'open' ? Math.min(1, sunk + frame.real / 1.6) : 0;
+      sunk = sinking(run, frame.mix);
       slab.position.set(court.x, land.height(court.x, court.z) + court.tall * (1 - sunk * sunk) - .02, court.z);
       slab.visible = sunk < 1;
       smoke = run.gates.smoke === 'shut' ? Math.min(1, smoke + frame.real / 1.2) : Math.max(0, smoke - frame.real);
