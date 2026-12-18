@@ -492,7 +492,7 @@ class Session:
 
     def save_recording(self, name, force=False):
         if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,60}', name):
-            raise PlayError('Use a recording name of 1–60 letters, numbers, _ or -.')
+            raise PlayError('Use a recording name of 1 to 60 letters, numbers, _ or -.')
         if re.fullmatch(r'CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]', name, re.I):
             raise PlayError('Use a name that is not reserved on Windows.')
         folder = OUT / 'recordings'
