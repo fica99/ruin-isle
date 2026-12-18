@@ -7,7 +7,7 @@ import { height } from './land.js';
 const COLUMNS = 9, ROWS = 9;
 const CLOAK = { x: -10.7, z: 109.35 };            // where the last wave left it, in the foam
 // The menu's picture: out over the sea, the hero small in the cove, the path up the cliff, the far temple above it.
-const REST = { at: new THREE.Vector3(-14, 10.5, 131), to: new THREE.Vector3(-14, 7, 80), lens: 38 };
+const REST = { at: new THREE.Vector3(-14, 10.5, 131), to: new THREE.Vector3(-14, 5, 80), lens: 38 };
 export const SHORE_LONG = 9.2;                   // seconds; reduced motion keeps the same beats
 const ease = t => t * t * (3 - 2 * t);
 const part = (t, a, b) => ease(clamp((t - a) / (b - a), 0, 1));
@@ -34,6 +34,7 @@ export function makeShore({ toon }) {
     hand = new THREE.Vector3(), side = new THREE.Vector3();
   // The low eye at the waterline and where it looks along the sand.
   const low = new THREE.Vector3(CLOAK.x + .55, sand + .3, CLOAK.z + 1.5);
+  const rest = new THREE.Vector3();
   const forward = new THREE.Vector3(CLOAK.x - .25 - low.x, 0, CLOAK.z - 1.6 - low.z).normalize();
 
   // Three authored poses blended by the scene: lying in the foam, hanging from a hand, spread over the lens.
@@ -90,9 +91,13 @@ export function makeShore({ toon }) {
         if (t < 5.3) order = { x: 0, z: -.12 };
         const rise = calm ? 1 : part(t, 5.0, SHORE_LONG);
         s.on = 1;
+        // A tall screen looks lower and wider, so the hero stays clear of its bottom edge.
+        const tall = rig.camera.aspect < 1;
+        rest.copy(REST.to);
+        if (tall) rest.y -= 5;
         s.at.set(h.x + .6, (h.y ?? sand) + 1.3, h.z + 2.6).lerp(REST.at, rise);
-        s.to.set(h.x - 1, (h.y ?? sand) + 1.6, h.z - 6).lerp(REST.to, rise);
-        s.lens = 44 + (REST.lens - 44) * rise;
+        s.to.set(h.x - 1, (h.y ?? sand) + 1.6, h.z - 6).lerp(rest, rise);
+        s.lens = 44 + ((tall ? 50 : REST.lens) - 44) * rise;
       }
       return order;
     }

@@ -1,7 +1,8 @@
 """Plays the built game in a real browser with real inputs only.
 
 npm run build, then: uv run --no-project --with playwright python check.py [--out DIR] [part ...]
-Parts: keys pad touch camera focus temple temple_touch. Without a part all of them run. Starts and stops its own server.
+Parts: keys pad touch camera focus ftue skip second menu pause lost.
+Without a part all of them run. Starts and stops its own server.
 """
 import argparse
 import json
@@ -13,7 +14,7 @@ import subprocess
 import sys
 import time
 
-from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
+from playwright.sync_api import sync_playwright
 
 HERE = pathlib.Path(__file__).resolve().parent
 FLAGS = ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--mute-audio'] if os.name == 'nt' else ['--enable-gpu', '--mute-audio']
@@ -24,6 +25,31 @@ PAD = """(() => {
   const pad = { id: 'Simulated', index: 0, connected: false, mapping: 'standard', axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) };
   window.__pad = pad;
   navigator.getGamepads = () => pad.connected ? [pad] : [];
+})()"""
+
+SECOND_LAUNCH = """(() => {
+  if (!localStorage.getItem('ruin-isle.save')) {
+    localStorage.setItem('ruin-isle.save', JSON.stringify({v: 1, ftue: 'seen'}));
+  }
+})()"""
+
+STATE_TRACE = """(() => {
+  window.__states = [];
+  window.__waterVisible = false;
+  const sample = () => {
+    const state = window.__game?.state ?? document.body?.dataset.state;
+    if (state && state !== __states.at(-1)) __states.push(state);
+    if (state === 'water') {
+      const water = document.querySelector('#water');
+      if (water && !water.hidden && water.getClientRects().length) __waterVisible = true;
+    }
+  };
+  // Catch the loading markup even if the game boots before the first interval.
+  const initial = new MutationObserver(() => {
+    if (document.body) { sample(); initial.disconnect(); }
+  });
+  initial.observe(document, {childList: true, subtree: true});
+  setInterval(sample, 50);
 })()"""
 
 
@@ -88,7 +114,7 @@ class Player:
         if self.how == 'keys':
             self.page.keyboard.press({'strike': 'KeyJ', 'dash': 'ShiftLeft', 'jump': 'Space', 'confirm': 'Enter', 'right': 'KeyD', 'left': 'KeyA'}[name])
         elif self.how == 'pad':
-            i = {'strike': 2, 'dash': 1, 'jump': 0, 'confirm': 0, 'right': 15, 'left': 14}[name]
+            i = {'strike': 2, 'dash': 1, 'jump': 0, 'confirm': 0, 'down': 13, 'right': 15, 'left': 14}[name]
             self.page.evaluate('i => { __pad.buttons[i] = { pressed: true, value: 1 }; }', i)
             self.page.wait_for_timeout(45)
             self.page.evaluate('i => { __pad.buttons[i] = { pressed: false, value: 0 }; }', i)
@@ -162,8 +188,8 @@ class Player:
             self.halt()
             self.press('strike')
 
-    def play(self, limit=420, die=False):
-        """From the first step to the result. Returns the time line."""
+    def play(self, limit=420, die=False, until=None):
+        """From the first step to the result, or stop at a named step."""
         line, at, spot, start, died = [], '', 0, time.time(), False
         jumped = False
         while time.time() - start < limit:
@@ -173,6 +199,9 @@ class Player:
                 at = g['step']
                 line.append((at, round(time.time() - start, 1)))
                 print(f'  {self.how}: {at} at {line[-1][1]} s, hearts {g["hearts"]}', flush=True)
+            if at == until:
+                self.halt()
+                return g
             if g['state'] == 'result':
                 self.halt()
                 self.page.wait_for_timeout(900)
@@ -253,7 +282,11 @@ class Player:
         self.page.wait_for_timeout(650)
 
 
-def open_page(browser, url, size=(1440, 900), touch=False, pad=False, **more):
+def wait_state(page, *states, timeout=40000):
+    page.wait_for_function('states => states.includes(window.__game?.state)', arg=states, timeout=timeout)
+
+
+def open_page(browser, url, size=(1440, 900), touch=False, pad=False, second=False, trace=False, states=('playing',), **more):
     context = browser.new_context(viewport={'width': size[0], 'height': size[1]}, has_touch=touch, is_mobile=touch, device_scale_factor=2 if touch else 1, **more)
     page = context.new_page()
     page.problems = []
@@ -261,8 +294,12 @@ def open_page(browser, url, size=(1440, 900), touch=False, pad=False, **more):
     page.on('pageerror', lambda e: page.problems.append(str(e)))
     if pad:
         page.add_init_script(PAD)
+    if second:
+        page.add_init_script(SECOND_LAUNCH)
+    if trace:
+        page.add_init_script(STATE_TRACE)
     page.goto(url)
-    page.wait_for_function("window.__game?.state === 'ready'", timeout=40000)
+    wait_state(page, *states)
     page.wait_for_timeout(1000)
     return page
 
@@ -275,44 +312,46 @@ def done(page, name, **facts):
 
 def check_keys(browser, url, out):
     """Whole slice by keyboard alone, with one fall; Play again."""
-    page = open_page(browser, url + '?seed=7')
-    page.keyboard.press('Enter')
+    page = open_page(browser, url + '?step=grass&seed=7')
     player = Player(page, 'keys', out)
     facts = player.play(die=True)
     assert facts['stats']['deaths'] >= 1, 'the fall did not count'
+    assert page.locator('#again').evaluate('el => el === document.activeElement')
     page.keyboard.press('Enter')
     page.wait_for_function("window.__game.state === 'playing' && window.__game.step === 'grass' && window.__game.cards.length === 0", timeout=3000)
+    # Reach the result again from the last step to exercise its other button.
+    page.goto(url + '?step=end&seed=7')
+    wait_state(page, 'result', timeout=40000)
+    page.wait_for_timeout(1000)
+    page.keyboard.press('ArrowDown')
+    assert page.locator('#result-menu').evaluate('el => el === document.activeElement')
+    page.keyboard.press('Enter')
+    wait_state(page, 'menu', timeout=3000)
     done(page, 'keys', **facts)
 
 
 def check_pad(browser, url, out):
-    page = open_page(browser, url + '?seed=11', pad=True)
+    page = open_page(browser, url + '?step=grass&seed=11', pad=True)
     page.evaluate('() => { __pad.connected = true; }')
     player = Player(page, 'pad', out)
     page.wait_for_timeout(400)
-    player.press('confirm')
-    page.wait_for_function("window.__game.state === 'playing'", timeout=3000)
     facts = player.play()
     done(page, 'pad', **facts)
 
 
 def check_touch(browser, url, out):
-    page = open_page(browser, url + '?seed=5', size=(390, 844), touch=True)
+    page = open_page(browser, url + '?step=grass&seed=5', size=(390, 844), touch=True)
     player = Player(page, 'touch', out)
-    player.shot('title')
-    box = page.locator('#play').bounding_box()
-    page.touchscreen.tap(box['x'] + 30, box['y'] + 20)
-    page.wait_for_function("window.__game.state === 'playing'", timeout=3000)
     facts = player.play()
     done(page, 'touch', **facts)
 
 
 def check_camera(browser, url, out):
     """Mouse with and without pointer lock, Q and E, the right stick, a finger; a drag never strikes, a click does."""
-    page = open_page(browser, url)
+    page = open_page(browser, url + '?step=grass')
     game = lambda: page.evaluate('() => window.__game')
-    page.locator('#play').click()
-    page.wait_for_timeout(2600)
+    page.locator('#world').click()
+    page.wait_for_timeout(600)
     assert game()['state'] == 'playing'
     locked, before = game()['locked'], game()['camera']['yaw']
     page.mouse.move(700, 400)
@@ -323,8 +362,11 @@ def check_camera(browser, url, out):
         page.evaluate('() => document.exitPointerLock()')
         page.wait_for_function("window.__game.state === 'paused'", timeout=3000)
         page.evaluate("() => { HTMLCanvasElement.prototype.requestPointerLock = () => Promise.reject(new Error('denied')); }")
+        page.wait_for_timeout(500)
         page.locator('#resume').click()
         page.wait_for_timeout(400)
+    else:
+        page.evaluate("() => { HTMLCanvasElement.prototype.requestPointerLock = () => Promise.reject(new Error('denied')); }")
     g = game()
     assert g['state'] == 'playing' and not g['locked'], 'denied lock must still play'
     swings = lambda: page.evaluate("() => window.__game.hero.state")
@@ -346,12 +388,10 @@ def check_camera(browser, url, out):
     assert abs(game()['camera']['yaw'] - yaw) > .2, 'E does not turn'
     done(page, 'camera mouse', pointerLockGranted=locked)
 
-    page = open_page(browser, url, pad=True)
+    page = open_page(browser, url + '?step=grass', pad=True)
     page.evaluate('() => { __pad.connected = true; __pad.buttons[0] = { pressed: false, value: 0 }; }')
     player = Player(page, 'pad')
     page.wait_for_timeout(300)
-    player.press('confirm')
-    page.wait_for_timeout(2500)
     yaw = player.game()['camera']['yaw']
     page.evaluate('() => { __pad.axes[2] = 1; }')
     page.wait_for_timeout(300)
@@ -363,11 +403,8 @@ def check_camera(browser, url, out):
     assert player.game()['state'] == 'paused', 'a lost controller must pause'
     done(page, 'camera pad and lost controller')
 
-    page = open_page(browser, url, size=(390, 844), touch=True)
+    page = open_page(browser, url + '?step=grass', size=(390, 844), touch=True)
     player = Player(page, 'touch')
-    box = page.locator('#play').bounding_box()
-    page.touchscreen.tap(box['x'] + 30, box['y'] + 20)
-    page.wait_for_timeout(2500)
     yaw = player.game()['camera']['yaw']
     player.touch('touchStart', [(300, 400)])
     for i in range(8):
@@ -381,10 +418,8 @@ def check_camera(browser, url, out):
 
 def check_focus(browser, url, out):
     """Blur, hidden tab, held keys across pause and cards."""
-    page = open_page(browser, url)
+    page = open_page(browser, url + '?step=grass')
     game = lambda: page.evaluate('() => window.__game')
-    page.keyboard.press('Enter')
-    page.wait_for_timeout(2500)
     page.keyboard.down('KeyW')
     page.wait_for_timeout(300)
     page.evaluate("() => dispatchEvent(new Event('blur'))")
@@ -393,10 +428,18 @@ def check_focus(browser, url, out):
     tick = game()['tick']
     page.wait_for_timeout(600)
     assert game()['tick'] == tick, 'time runs while paused'
-    page.keyboard.press('Enter')
+    assert page.locator('#paused button:visible').all_text_contents() == ['Resume', 'Settings', 'Main Menu']
+    for name in ['resume', 'to-settings', 'to-menu']:
+        assert page.locator('#' + name).evaluate('el => el === document.activeElement'), f'pause focus: {name}'
+        page.keyboard.press('Tab')
+    assert page.locator('#resume').evaluate('el => el === document.activeElement')
+    page.keyboard.press('Shift+Tab')
+    assert page.locator('#to-menu').evaluate('el => el === document.activeElement')
+    page.keyboard.press('Escape')
     page.wait_for_timeout(500)
     g = game()
-    assert g['state'] == 'playing' and g['tick'] - tick < 45, 'time was made up after the pause'
+    assert g['state'] == 'playing', f'Escape did not resume play: {g["state"]}'
+    assert g['tick'] - tick < 45, f'time was made up after the pause: {g["tick"] - tick} ticks'
     assert math.hypot(g['hero']['vx'], g['hero']['vz']) < .05, 'an old key still moves the hero'
     page.keyboard.up('KeyW')
     # A hidden tab: the page is told so, as the browser does it.
@@ -407,7 +450,6 @@ def check_focus(browser, url, out):
 
     # Walk into the small chest with strike and jump held down.
     page = open_page(browser, url + '?seed=3&step=puzzle')
-    page.keyboard.press('Enter')
     player = Player(page, 'keys')
     end = time.time() + 90
     while time.time() < end:
@@ -435,223 +477,161 @@ def check_focus(browser, url, out):
     done(page, 'held keys and cards')
 
 
-class TemplePlayer(Player):
-    def until(self, label, condition, timeout=5000, arg=None):
-        try:
-            return self.page.wait_for_function(
-                f'a => {{ const g = window.__game; return ({condition}) ? g : false; }}',
-                arg=arg, timeout=timeout,
-            ).json_value()
-        except PlaywrightTimeout as error:
-            g = self.game()
-            context = {k: g.get(k) for k in ('step', 'state', 'status', 'tick', 'crumble', 'wave', 'gates', 'stats', 'marks')}
-            context['hero'] = {k: g['hero'][k] for k in ('x', 'y', 'z', 'vx', 'vz', 'state', 'air')}
-            context['foes'] = [(e['type'], e['hp'], e['state'], e['move']) for e in g['enemies']]
-            raise AssertionError(f'{label} timed out after {timeout} ms: {json.dumps(context)}') from error
-
-    def next_tick(self, g):
-        return self.until('simulation tick', 'g.tick > a || g.state === "result"', 3000, g['tick'])
-
-    def tap_button(self, name):
-        box = self.page.locator(f'#{name}').bounding_box()
-        assert box, f'{name} button is hidden'
-        self.page.touchscreen.tap(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
-
-    def jump(self):
-        if self.how == 'keys':
-            self.press('jump')
-        else:
-            box = self.page.locator('#jump').bounding_box()
-            assert box, 'jump button is hidden'
-            # Keep the stick finger down while a second finger taps Jump.
-            point = (box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
-            self.touch('touchStart', [self.stick_point, point])
-            self.halt()
-            g = self.game()
-            self.go(g, -g['hero']['x'], -1.5)
-
-    def go(self, g, x, z):
-        super().go(g, x, z)
-        if self.how == 'touch' and self.finger:
-            yaw, length = g['camera']['yaw'], math.hypot(x, z)
-            self.stick_point = (
-                90 + 44 * (-x * math.cos(yaw) + z * math.sin(yaw)) / length,
-                640 - 44 * (x * math.sin(yaw) + z * math.cos(yaw)) / length,
-            )
-
-    def climb(self):
-        g = self.until('start climb', 'g.state === "playing" && g.step === "climb"')
-        deadline = time.monotonic() + 55
-        jumped, falls = False, 0
-        while g['step'] == 'climb':
-            h = g['hero']
-            assert time.monotonic() < deadline, f'climb stalled at tick {g["tick"]}: {h}'
-            if h['state'] == 'fallen':
-                # A fall costs nothing in the prologue (the hero comes back at the edge); a slow machine's touch may cause one.
-                falls += 1
-                assert falls <= 2, f'fell {falls} times while climbing, last at tick {g["tick"]}: {h}'
-                print(f'  note: fell at z {h["z"]:.2f}, tick {g["tick"]}', flush=True)
-                g = self.until('back after a fall', 'g.hero.state !== "fallen"', 1800)
-                jumped = jumped and g['hero']['z'] < -99.2      # back south of the hole: the jump is to be made again
-                continue
-            if -97 < h['z'] < -62:
-                lead = g['crumble'] - h['z']
-                assert lead > 0, f'crumbling edge reached hero: edge {g["crumble"]}, hero z {h["z"]}'
-            if h['z'] < -22:
-                self.shot('climb')
-            self.go(g, -h['x'], -1.5)
-            if not jumped and -97 < h['z'] <= -96.05:
-                assert not h['air'] and h['vz'] < -3, f'expected running at the lip: {h}'
-                self.jump()
-                airborne = self.until('hole takeoff', 'g.hero.air > 0 || g.hero.state === "fallen"', 900)
-                if airborne['hero']['state'] != 'fallen':
-                    self.shot('hole')
-                    g = self.until('hole landing', 'g.hero.air === 0 || g.hero.state === "fallen"', 1800)
-                else:
-                    g = airborne
-                landed = g['hero']
-                if landed['state'] == 'fallen':
-                    continue                                  # the loop counts it and waits for the hero to come back
-                assert airborne['hero']['air'] > 0, airborne['hero']
-                assert landed['z'] < -99.2, f'expected landing north of -99.2: {landed}'
-                assert g['crumble'] < -56, f'crumble did not start: {g["crumble"]}'
-                jumped = True
-                if self.how == 'touch':
-                    self.halt()
-                    self.tap_button('strike')
-                    g = self.until('touch strike', 'g.stats.strikes > 0')
-            else:
-                g = self.next_tick(g)
-        self.halt()
-        assert jumped, f'reached {g["step"]} at tick {g["tick"]} without verifying the jump'
-        assert g['step'] == 'fight' and g['wave'] == 1, f'expected the first shade wave: {g["step"]}, {g["wave"]}'
-        return g
-
-    def shades(self, g):
-        deadline = time.monotonic() + 65
-        dashed = pictured = False
-        while g['step'] == 'fight':
-            assert time.monotonic() < deadline, f'shades stalled at tick {g["tick"]}: {g["enemies"]}'
-            h = g['hero']
-            foes = [e for e in g['enemies'] if e['hp'] and e['state'] != 'spawn']
-            if not dashed and h['z'] < -129 and h['dashCooldown'] == 0:
-                self.press('dash')
-            elif not foes:
-                if h['z'] > -130:
-                    self.go(g, -h['x'], -2)
-                else:
-                    self.halt()
-            else:
-                foe = min(foes, key=lambda e: math.hypot(e['x'] - h['x'], e['z'] - h['z']))
-                dx, dz = foe['x'] - h['x'], foe['z'] - h['z']
-                distance = math.hypot(dx, dz)
-                if not pictured and distance < 3.5:
-                    self.shot('fight')                  # the hero and a shade face to face
-                    pictured = True
-                if distance > foe['radius'] + 1.45 or dx * h['fx'] + dz * h['fz'] < .5 * distance:
-                    self.go(g, dx, dz)
-                else:
-                    self.halt()
-                    self.press('strike')
-            g = self.next_tick(g)
-            dashed |= g['hero']['dashCooldown'] > 0
-        self.halt()
-        assert dashed and g['stats']['strikes'] > 0, f'expected dash and strikes in the court: {g["stats"]}'
-        assert g['step'] == 'terrace' and g['gates']['court'] == 'open', g['gates']
-        return g
-
-    def terrace(self, g):
-        deadline = time.monotonic() + 28
-        for x, z in [(6, -135), (13, -135), (28, -135), (42, -135), (50, -139)]:
-            while g['step'] == 'terrace':
-                h = g['hero']
-                assert time.monotonic() < deadline, f'terrace stalled at tick {g["tick"]}: {h}, target {(x, z)}'
-                if math.hypot(x - h['x'], z - h['z']) < .9:
-                    break
-                if 16 < h['x'] < 37:
-                    self.shot('terrace')
-                self.go(g, x - h['x'], z - h['z'])
-                g = self.next_tick(g)
-        self.halt()
-        return self.until('shadow rises in the door court',
-                          'g.step === "shadow" && g.enemies.some(e => e.type === "shadow")', 16000)
-
-    def warning(self, move):
-        g = self.until(f'{move} warning', '''
-            g.enemies.some(e => e.type === "shadow" && e.state === "tell" && e.move === a
-                && g.marks.some(m => m.enemyId === e.id && m.due > g.tick))
-        ''', 18000, move)
-        enemy = next(e for e in g['enemies'] if e['type'] == 'shadow')
-        mark = next(m for m in g['marks'] if m['enemyId'] == enemy['id'])
-        assert bool(mark['low']) == (move == 'sweep') and bool(mark['forced']) == (move == 'last'), mark
-        return g, mark
-
-    def impact(self, move, mark, before, hits):
-        g = self.until(f'{move} cast {mark["cast"]} impact',
-                       'g.tick >= a.due && !g.marks.some(m => m.cast === a.cast)', 6500, mark)
-        taken = g['stats']['hitsTaken'] - before['stats']['hitsTaken']
-        assert taken == hits, (f'{move} cast {mark["cast"]}, due tick {mark["due"]}: expected {hits} hits, got {taken}; '
-                               f'hero ({g["hero"]["x"]:.3f}, {g["hero"]["z"]:.3f}), last hit {g["lastHit"]}')
-        assert g['hearts'] == before['hearts'], f'{move} changed hearts: {before["hearts"]} -> {g["hearts"]}'
-        if hits:
-            assert g['lastHit'] == {'type': 'shadow', 'move': move}, g['lastHit']
-        return g
-
-    def shadow(self):
-        # Let the first slam hit. Its repeat gives the dash a warning of the same kind.
-        before, mark = self.warning('slam')
-        self.shot('shadow-slam')
-        self.impact('slam', mark, before, 1)
-        before, mark = self.warning('slam')
-        assert not before['hero']['dashCooldown'], f'dash cooldown at slam: {before["hero"]["dashCooldown"]}'
-        g = self.until('slam reaction window', 'g.tick >= a - 32', 3000, mark['due'])
-        h = g['hero']
-        self.go(g, 52 - h['x'] or 1, -139 - h['z'])
-        self.press('dash')
-        self.until(f'dash during slam cast {mark["cast"]} before tick {mark["due"]}',
-                   'g.hero.dashCooldown > 0 && g.tick < a', 1000, mark['due'])
-        self.halt()
-        self.impact('slam', mark, before, 0)
-
-        before, mark = self.warning('sweep')
-        h = before['hero']
-        gap = math.hypot(h['x'] - mark['x'], h['z'] - mark['z'])
-        assert gap < mark['r'], f'sweep cast {mark["cast"]}: hero distance {gap:.3f}, radius {mark["r"]}'
-        self.shot('shadow-sweep')
-        self.until('sweep reaction window', 'g.tick >= a - 22', 3000, mark['due'])
-        self.press('jump')
-        self.until('jump clears the sweep before impact', 'g.hero.y > a.y + .35 && g.tick < a.due',
-                   1000, {'y': h['y'], 'due': mark['due']})
-        self.impact('sweep', mark, before, 0)
-
-        before, mark = self.warning('last')
-        self.shot('last')
-        self.impact('last', mark, before, 1)
-        fall = self.until('scripted throw', 'g.step === "fall" && g.hero.state === "held"')
-        self.until('fall clears the ledge', 'g.hero.y > a + 1', 3500, fall['hero']['y'])
-        self.until('fall turns down', 'g.hero.y < a - 3', 6000, fall['hero']['y'])
-        self.shot('fall')
-        self.until('fall reaches the sea', 'g.step === "fall" && g.hero.y <= -6', 12000)
-        return self.until('won result', 'g.state === "result" && g.status === "won"', 7000)
+def play_prologue(page):
+    """The playable temple will be added when its stage is restacked."""
+    if page.evaluate('() => __game.state') != 'prologue':
+        return
+    raise AssertionError('the playable prologue needs its browser route')
 
 
-def check_temple(browser, url, out):
-    start = time.monotonic()
-    page = open_page(browser, url + '?level=temple&seed=7')
-    player = TemplePlayer(page, out=out)
+def check_ftue(browser, url, out):
+    """Fresh storage, the whole shore scene, then Continue and walk."""
+    page = open_page(browser, url, trace=True, states=('prologue', 'water'))
+    play_prologue(page)
+    wait_state(page, 'shore')
+    wait_state(page, 'menu')
+    page.wait_for_timeout(1000)
+    states = page.evaluate('() => __states')
+    assert states == ['loading', 'water', 'shore', 'menu'], states
+    assert page.evaluate('() => __waterVisible'), 'the water veil was never visible'
+    assert page.evaluate("() => JSON.parse(localStorage.getItem('ruin-isle.save')).ftue") == 'seen'
+    assert page.locator('#menu [data-on]').inner_text() == 'Continue'
+    page.keyboard.press('Enter')
+    wait_state(page, 'playing', timeout=3000)
+    before = page.evaluate('() => __game.hero')
+    assert before['z'] > 95, before
+    page.keyboard.down('KeyW')
+    page.wait_for_timeout(1000)
+    page.keyboard.up('KeyW')
+    after = page.evaluate('() => __game.hero')
+    assert math.hypot(after['x'] - before['x'], after['z'] - before['z']) > .5, 'the hero did not walk'
+    done(page, 'ftue', states=states)
+
+
+def check_skip(browser, url, out):
+    page = open_page(browser, url, states=('shore',))
+    assert page.locator('#skip').is_visible()
+    assert page.locator('#skip-text').inner_text() == 'Skip'
+    page.keyboard.press('Space')
+    wait_state(page, 'menu', timeout=1000)
+    done(page, 'skip')
+
+
+def check_second(browser, url, out):
+    """Returning player, confirmation, saved settings and credits."""
+    page = open_page(browser, url, second=True, trace=True, states=('menu',))
+    states = page.evaluate('() => __states')
+    assert states == ['loading', 'menu'], states
+    page.get_by_role('button', name='New Game', exact=True).click()
+    wait_state(page, 'confirm', timeout=3000)
+    assert page.locator('#confirm-yes').evaluate('el => el === document.activeElement')
+    page.wait_for_timeout(500)
+    page.keyboard.press('Escape')
+    wait_state(page, 'menu', timeout=3000)
+    page.wait_for_timeout(500)
+    page.get_by_role('button', name='Settings', exact=True).click()
+    wait_state(page, 'settings', timeout=3000)
+    music = page.locator('#settings input[name=music]')
+    assert float(music.input_value()) == .8
+    music.focus()
+    page.keyboard.press('ArrowLeft')
+    page.keyboard.press('ArrowLeft')
+    assert float(music.input_value()) == .6
+    page.wait_for_timeout(500)
+    page.locator('#settings .back').click()
+    wait_state(page, 'menu', timeout=3000)
+    page.reload()
+    wait_state(page, 'menu')
+    page.wait_for_timeout(1000)
+    page.get_by_role('button', name='Settings', exact=True).click()
+    wait_state(page, 'settings', timeout=3000)
+    assert float(music.input_value()) == .6, 'music setting was not saved'
+    page.wait_for_timeout(500)
+    page.locator('#settings .back').click()
+    wait_state(page, 'menu', timeout=3000)
+    page.wait_for_timeout(500)
+    page.get_by_role('button', name='Credits', exact=True).click()
+    wait_state(page, 'credits', timeout=3000)
+    page.wait_for_timeout(500)
+    page.locator('#credits .back').click()
+    wait_state(page, 'menu', timeout=3000)
+    done(page, 'second', states=states, music=.6)
+
+
+def check_menu(browser, url, out):
+    page = open_page(browser, url, second=True, pad=True, states=('menu',))
+    mark = page.locator('#menu [data-on]')
+    assert page.locator('#menu button').all_text_contents() == ['Continue', 'New Game', 'Settings', 'Credits']
+    assert mark.inner_text() == 'Continue'
+    for name in ['New Game', 'Settings', 'Credits', 'Continue']:
+        page.keyboard.press('ArrowDown')
+        assert mark.inner_text() == name, f'expected the mark on {name}'
+    page.evaluate('() => { __pad.connected = true; }')
+    page.wait_for_timeout(400)
+    player = Player(page, 'pad')
+    for name in ['New Game', 'Settings']:
+        player.press('down')
+        assert mark.inner_text() == name, f'pad: expected the mark on {name}'
     player.press('confirm')
-    player.terrace(player.shades(player.climb()))
-    g = player.shadow()
-    done(page, 'temple', seconds=round(time.monotonic() - start, 1), stats=g['stats'])
+    wait_state(page, 'settings', timeout=3000)
+    done(page, 'menu keys and pad')
+
+    for size in [(390, 844), (844, 390)]:
+        page = open_page(browser, url, second=True, states=('menu',), size=size, touch=True)
+        buttons = page.locator('#menu button')
+        assert buttons.count() == 4
+        for button in buttons.all():
+            box = button.bounding_box()
+            assert box and box['height'] >= 44 and box['x'] >= 0 and box['y'] >= 0 \
+                and box['x'] + box['width'] <= size[0] and box['y'] + box['height'] <= size[1], (size, button.inner_text(), box)
+        if out:
+            page.screenshot(path=str(out / f'menu-{size[0]}x{size[1]}.png'))
+        page.get_by_role('button', name='Continue', exact=True).tap()
+        wait_state(page, 'playing', timeout=3000)
+        done(page, f'menu touch {size[0]}x{size[1]}')
 
 
-def check_temple_touch(browser, url, out):
-    start = time.monotonic()
-    page = open_page(browser, url + '?level=temple&seed=7', size=(390, 844), touch=True)
-    player = TemplePlayer(page, 'touch', out)
-    player.tap_button('play')
-    g = player.climb()
-    done(page, 'temple_touch', seconds=round(time.monotonic() - start, 1), stats=g['stats'])
+def check_pause(browser, url, out):
+    page = open_page(browser, url + '?step=grass&seed=7', second=True)
+    player = Player(page)
+    player.play(until='puzzle', limit=90)
+    saved = page.evaluate("() => JSON.parse(localStorage.getItem('ruin-isle.save')).checkpoint")
+    assert saved['step'] == 'puzzle', saved
+    page.keyboard.press('Escape')
+    wait_state(page, 'paused', timeout=3000)
+    page.wait_for_timeout(500)
+    page.locator('#to-settings').click()
+    wait_state(page, 'settings', timeout=3000)
+    page.wait_for_timeout(500)
+    page.keyboard.press('Escape')
+    wait_state(page, 'paused', timeout=3000)
+    page.wait_for_timeout(500)
+    assert player.game()['state'] == 'paused'
+    page.locator('#to-menu').click()
+    wait_state(page, 'menu', timeout=3000)
+    page.wait_for_timeout(500)
+    page.get_by_role('button', name='Continue', exact=True).click()
+    wait_state(page, 'playing', timeout=3000)
+    assert player.game()['step'] == saved['step'] and player.game()['seed'] == saved['seed']
+    done(page, 'pause', checkpoint=saved['step'])
+
+
+def check_lost(browser, url, out):
+    page = open_page(browser, url, second=True, states=('menu',))
+    page.keyboard.press('Enter')
+    wait_state(page, 'playing', timeout=3000)
+    navigations = []
+    page.on('framenavigated', lambda frame: navigations.append(frame.url) if frame == page.main_frame else None)
+    page.evaluate("""() => {
+      const gl = document.querySelector('#world').getContext('webgl2');
+      gl.getExtension('WEBGL_lose_context').loseContext();
+    }""")
+    page.wait_for_function("() => performance.getEntriesByType('navigation')[0]?.type === 'reload'", timeout=40000)
+    wait_state(page, 'playing', 'menu')
+    assert len(navigations) == 1, navigations
+    page.wait_for_timeout(1000)
+    page.problems = [problem for problem in page.problems if 'WebGL: CONTEXT_LOST_WEBGL' not in problem]
+    done(page, 'lost', state=page.evaluate('() => __game.state'), reloads=len(navigations))
 
 
 def main():
@@ -669,14 +649,15 @@ def main():
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(channel='chrome', headless=True, args=FLAGS)
-            for name in args.parts or ['keys', 'pad', 'touch', 'camera', 'focus', 'temple', 'temple_touch']:
-                start = time.monotonic()
+            for name in args.parts or ['keys', 'pad', 'touch', 'camera', 'focus', 'ftue', 'skip', 'second', 'menu', 'pause', 'lost']:
                 try:
                     globals()[f'check_{name}'](browser, f'http://127.0.0.1:{port}/', args.out)
                 except Exception as error:  # noqa: BLE001 - every part reports, the exit code tells
                     failed += 1
-                    elapsed = f' after {time.monotonic() - start:.1f} s' if name in ('temple', 'temple_touch') else ''
-                    print(f'FAIL {name}{elapsed}: {error}', flush=True)
+                    print(f'FAIL {name}: {error}', flush=True)
+                finally:
+                    for context in browser.contexts:
+                        context.close()
             browser.close()
     finally:
         server.terminate()

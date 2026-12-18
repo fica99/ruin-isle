@@ -118,7 +118,7 @@ body:not([data-state="loading"]) #loading-screen { opacity: 0; visibility: hidde
 
 /* ---- menus: words on the picture, a mark that moves to the choice */
 .list { display: grid; justify-items: start; gap: 2px; }
-.list button { position: relative; min-height: 48px; padding: 6px 4px 8px 34px; font: 700 clamp(25px, 3vw, 31px)/1.1 Almendra, serif; color: #fff4dccc; text-shadow: 0 1px 14px #1d162a99; transition: color 160ms, translate 220ms cubic-bezier(.16, 1, .3, 1); }
+.list button { position: relative; min-height: 48px; padding: 6px 4px 8px 34px; font: 700 clamp(25px, 3vw, 31px)/1.1 Almendra, serif; color: #fff4dce0; text-shadow: 0 1px 3px #1d162a80, 0 2px 16px #1d162acc; transition: color 160ms, translate 220ms cubic-bezier(.16, 1, .3, 1); }
 .list button::before { content: ""; position: absolute; left: 6px; top: 50%; width: 13px; height: 13px; background: var(--amber); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); opacity: 0; transform: translate(-10px, -50%) scale(.4); transition: opacity 160ms, transform 260ms cubic-bezier(.16, 1, .3, 1); }
 .list button:is(:focus-visible, [data-on]), .list button:hover { color: #fff8e8; translate: 4px 0; }
 .list button:is(:focus-visible, [data-on])::before { opacity: 1; transform: translate(0, -50%) scale(1); }
@@ -127,7 +127,7 @@ body:not([data-state="loading"]) #loading-screen { opacity: 0; visibility: hidde
 .list.row { grid-auto-flow: column; gap: 6px 28px; }
 .screen { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; padding: var(--top) var(--right) max(8vh, var(--bottom)) max(6.5vw, var(--left)); color: #fff4dc; animation: fade 900ms cubic-bezier(.16, 1, .3, 1); }
 .screen::before { content: ""; position: absolute; inset: 0 55% 0 0; z-index: -1; background: linear-gradient(to right, #1d162a8c, #1d162a00); pointer-events: none; }
-#menu h1 { font-size: clamp(72px, 11vw, 170px); line-height: .82; letter-spacing: -.035em; margin: 0 0 30px -.04em; text-shadow: 0 3px 30px #1d162a8a; }
+#menu h1 { font-size: clamp(72px, 11vw, 170px); line-height: .82; letter-spacing: -.035em; margin: 0 0 30px -.04em; text-shadow: 0 2px 4px #1d162a59, 0 4px 34px #1d162ab3; }
 #menu-hint { margin-top: 22px; gap: 8px 22px; flex-wrap: wrap; justify-content: flex-start; min-height: 30px; font-size: 16px; opacity: .9; }
 
 /* ---- over the picture */
@@ -181,7 +181,7 @@ body:not([data-state="loading"]) #loading-screen { opacity: 0; visibility: hidde
 @media (max-width: 640px) {
   :root { --left: max(16px, env(safe-area-inset-left)); --right: max(16px, env(safe-area-inset-right)); }
   .screen { align-items: center; text-align: center; padding-top: calc(var(--top) + 5vh); }
-  .screen::before { inset: 40% 0 0; background: linear-gradient(#1d162a00, #1d162a99); }
+  .screen::before { inset: 0; background: linear-gradient(#1d162a73, #1d162a00 34%, #1d162a00 52%, #1d162a99); }
   #menu h1 { font-size: min(27vw, 140px); margin-bottom: auto; }
   #menu .list { justify-items: center; }
   #menu-hint { justify-content: center; }

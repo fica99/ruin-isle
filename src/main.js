@@ -288,7 +288,9 @@ function handCamera() {
 // ---------------------------------------------------------------- run
 function optionsFor(effect) {
   return effect.checkpoint ? { checkpoint: save.checkpoint }
-    : { seed: effect.seed ?? fixedSeed ?? newSeed(), level: effect.level, step: effect.step, from: effect.from };
+    // A first walk up from the cove, with nothing saved yet, gets the gentle first puzzle.
+    : { seed: effect.seed ?? fixedSeed ?? newSeed(), level: effect.level, step: effect.step, from: effect.from,
+      firstVisit: effect.from === 'shore' && !flow.checkpoint };
 }
 function loadStart(stage) {
   if (flow.at) return { ...flow.at };
