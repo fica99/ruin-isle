@@ -467,7 +467,7 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
       const now = rows();
       if (now[chosen.index].w !== chosen.w || now[chosen.index].h !== chosen.h) {
         if (again) return await preparePicture(breathe, report, false, false);      // turned or resized meanwhile
-        chosen = now[chosen.index];
+        chosen = now[quality ?? highest(now, fits, chosen.index)];     // turned again: what fits now
       }
       setup(chosen);
       shot(stage.views[0]);

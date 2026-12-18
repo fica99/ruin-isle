@@ -48,6 +48,14 @@ test('rounded and jittery stamps give the screen rate and draw cadence', () => {
     shaky.run(5);
     assert.ok((shaky.drawn - from) * 1000 / (shaky.now - at) <= rate / every + 1, `${rate} Hz with 4 ms jitter`);
     assert.equal(pace.stats.missed, missed);
+    if (rate === 240) {
+      // Stamps 2 ms early for 17 refreshes, then 2 ms late for 5: still every third refresh, 800 pictures in 10 s.
+      const steady240 = createPace();
+      let pictures = 0;
+      for (let i = 0; i < 240 * 12; i++) if (steady240.tick(Math.round(i * 1000 / 240 + (i % 22 < 17 ? -2 : 2))).draw && i >= 480) pictures++;
+      assert.equal(pictures, 800);
+      assert.equal(steady240.stats.missed, 0);
+    }
     if (every > 1) {
       while (!display.next().draw) {}
       display.miss(every - 1);

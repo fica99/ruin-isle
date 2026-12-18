@@ -21,7 +21,7 @@ export function createPace({ sharp = false } = {}) {
   const steps = new Float64Array(32), distances = new Float32Array(240);
   const failures = new Uint8Array(101), blockedUntil = new Float64Array(101);
   let scale = 100, period = 1000 / 60, every = 1, slow = false;
-  let previous = null, lastDraw = null, debt = 0, slots = 0, beat = 0;
+  let previous = null, lastDraw = null, debt = 0, slots = 0, beat = 0, early = 0;
   let clock = 0, calmSince = 0, raisedAt = -Infinity;
   let stepCount = 0, nextStep = 0, probe = 0, nextProbe = 0, probeWait = 10000;
   let windowDrawn = 0, windowLag = 0, calmLag = 0, smallWindows = 0, floorWindows = 0;
@@ -87,6 +87,7 @@ export function createPace({ sharp = false } = {}) {
   function setPeriod(step) {
     period = refreshPeriod(step);
     debt = beat = stepCount = 0;                           // what the wrong rhythm owed is forgiven
+    slow = false;                                          // a new screen rate is a new start, also for the slow mode
     cadence();
   }
 
@@ -99,7 +100,7 @@ export function createPace({ sharp = false } = {}) {
       const clear = steady(3);
       if (clear > period * 1.07 && known(clear)) setPeriod(clear);
       lastDraw = null;
-      slots = missRun = stepCount = 0;
+      slots = missRun = early = stepCount = 0;
       return false;
     }
     const estimate = steady(10);
@@ -140,8 +141,8 @@ export function createPace({ sharp = false } = {}) {
 
   // Browsers deliver callbacks some milliseconds late and catch up later without losing a picture. So slots are
   // counted over a window: time that passed against pictures drawn. One gap counts as one late frame, however long.
-  function adjust(gap) {
-    const slot = every * period, behind = Math.min(gap, slot + period) - slot;
+  function adjust(extra) {
+    const behind = Math.min(extra, 1) * period;          // refreshes this picture came late, one at most per picture
     windowDrawn++;
     windowLag += behind;
     calmLag = Math.max(0, calmLag + behind);
@@ -175,10 +176,13 @@ export function createPace({ sharp = false } = {}) {
   // Refreshes since the last callback, for the cadence of pictures. The phase of the screen is followed smoothly, so the
   // jitter of one stamp does not add a refresh (at 240 Hz with 4 ms of jitter step counting drew 89 pictures a second, not 80),
   // while a callback that really went missing leaves the phase a whole refresh behind.
+  const carry = n => Math.min(Math.max(0, n - every), Math.max(0, every - 2));
+
   function refreshes(step) {
     const late = (beat += step) - period;
     if (late > period * 8) { beat = 0; return Math.round(step / period); }
-    const n = late > period / 2 + 1 ? 1 + Math.round(late / period) : 1;
+    // An early callback, after one that came late, stands for no refresh of its own.
+    const n = late > period / 2 + 1 ? 1 + Math.round(late / period) : late < -period / 2 - 1 ? 0 : 1;
     beat -= n * period;
     beat *= .9;
     return n;
@@ -188,7 +192,9 @@ export function createPace({ sharp = false } = {}) {
     // One long step is a lost slot. A small lag is paid back below; only a whole slot of it is passed on, or held back, at once.
     const elapsed = debt + step, gap = step > period + Math.max(period * .6, Math.min(5, period * .8));
     const passed = gap ? Math.max(1, Math.round(elapsed / period)) : elapsed > period * 2.5 ? 2 : elapsed < period * -.5 ? 0 : 1;
-    slots += refreshes(step);
+    const n = refreshes(step);
+    slots += n;
+    if (!n) early++;
     const snapped = passed * period;
     if (step >= 100) {
       debt = 0;
@@ -209,10 +215,10 @@ export function createPace({ sharp = false } = {}) {
     clock += step;
     const skip = !first && observe(step, drawing);
     frame.real = first ? 0 : timeStep(step);
-    frame.draw = drawing && !skip && (lastDraw === null || slots >= every);
+    frame.draw = drawing && !skip && (lastDraw === null || slots >= every || every === 1);     // at every refresh, every callback draws
     if (!drawing) {
       lastDraw = null;
-      slots = missRun = 0;
+      slots = missRun = early = 0;
       calmSince = clock;
       clearWindows();
     }
@@ -221,16 +227,21 @@ export function createPace({ sharp = false } = {}) {
     drawn++;
     if (lastDraw !== null) {
       distances[sampleCount++ % distances.length] = now - lastDraw;
-      const gap = now - lastDraw, over = gap - every * period, lost = over > period * 1.5 + 4 ? Math.round(over / period) : 0;     // smaller ones may be caught up: the lag decides
+      // Refreshes this picture came late, by the screen's phase. An early callback since pays one back: browsers
+      // that hand out callbacks late and then catch up lose no picture. One late refresh stays pending, more are lost.
+      const owed = Math.max(0, slots - every) - early;
+      lag = Math.max(-1, lag + owed);
+      const lost = lag > 1 ? Math.floor(lag - 1) : 0;
       missed += lost;
-      lag = Math.max(-period, lag + over - lost * period);     // an early picture pays for a late one
-      if (lag > period + Math.max(period * .5, 5)) { lag -= period; missed++; }
+      lag -= lost;
       missRun = lost ? missRun + lost : 0;
       longest = Math.max(longest, missRun);
-      adjust(gap);
+      adjust(owed);
     }
     lastDraw = now;
-    slots = 0;
+    // A refresh too many, owed to jitter, is kept for the next picture, unless that would draw on the very next refresh.
+    slots = lastDraw === null ? 0 : carry(slots);
+    early = 0;
     return frame;
   }
 
