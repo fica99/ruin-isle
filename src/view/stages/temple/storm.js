@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { shared } from '../../light.js';
 
+let flashes = 0;              // ids of flashes stay unique across loads of the stage: sound answers each id once
 const MOST = 5000;            // drops on the top tier; each tier takes its share (tiers.js: rain)
 const BOX = [34, 24, 34];
 
@@ -63,7 +64,7 @@ function makeBolt() {
 export function makeStorm(cue) {
   const rain = makeRain(), bolt = makeBolt(), group = new THREE.Group();
   group.add(rain, bolt);
-  let next = 3.5, flash = -1, id = 0, strength = 1;
+  let next = 3.5, flash = -1, strength = 1;
   return {
     group,
     update(frame, calm, camera) {
@@ -78,7 +79,7 @@ export function makeStorm(cue) {
         bolt.position.set(camera.position.x + Math.cos(a) * far, 160, camera.position.z + Math.sin(a) * far);
         bolt.scale.set(160, 170, 1);
         bolt.lookAt(camera.position.x, 160, camera.position.z);
-        cue({ type: 'flash', id: ++id, x: bolt.position.x, z: bolt.position.z });
+        cue({ type: 'flash', id: ++flashes, x: bolt.position.x, z: bolt.position.z });
       }
       let storm = 0;
       if (flash >= 0) {

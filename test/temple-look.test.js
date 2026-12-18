@@ -7,6 +7,7 @@ import { ground, SPOTS } from '../src/levels/temple/land.js';
 import { PIECES } from '../src/view/stages/temple/index.js';
 import { FLIGHTS, FLOORS, GATES, layout, treads } from '../src/view/stages/temple/layout.js';
 import { byPiece, instances, kitGeometry } from '../src/view/stages/temple/place.js';
+import { makeStorm } from '../src/view/stages/temple/storm.js';
 
 const lists = Object.values(layout());
 const asset = readFile(new URL('../public/temple.glb', import.meta.url)).then(async bytes => {
@@ -116,4 +117,13 @@ test('the temple asset holds its budget', async () => {
     bytes > 1300000 && `${bytes} bytes, limit 1300000`
   ].filter(Boolean);
   assert.equal(failures.length, 0, failures.join('\n'));
+});
+
+test('each lightning is reported once, with a new id and its place', () => {
+  const cues = [], camera = new THREE.PerspectiveCamera(), frame = { real: 1 / 60, tier: { rain: .5 } };
+  const storm = makeStorm(e => cues.push(e)), again = makeStorm(e => cues.push(e));
+  for (let i = 0; i < 60 * 60; i++) { storm.update(frame, false, camera); again.update(frame, true, camera); }
+  assert.ok(cues.length >= 8, `${cues.length} flashes in a minute`);
+  assert.equal(new Set(cues.map(e => e.id)).size, cues.length);
+  for (const e of cues) assert.ok(e.type === 'flash' && Number.isFinite(e.x) && Number.isFinite(e.z) && Math.hypot(e.x, e.z) > 200);
 });
