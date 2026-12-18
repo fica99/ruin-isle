@@ -27,3 +27,18 @@
 - Thunder in play: no stage sends the `flash` cue yet (the temple stage will; main already forwards it).
 - Pad-only play cannot unlock sound (no user activation); the hint belongs to the shell.
 
+## Restack onto the temple (game/temple-night c0124bf)
+
+Head 5ef952d. Two conflicts in `src/main.js`, both kept from the two sides: the temple's level-aware lines (meadow-only visit flag, "The Shadow opens.", a temple `won` goes to the result) with sound's `reset()` on retry; `view.show(level, run)` without the old `sound.prepare()`.
+
+New after closure (read by the lane only):
+- `__sound` now also gives `heard` (how often each sound started), `scene` and `fires`: agents cannot listen, so they count.
+- Thunder is skipped while the scene is `silence` (the fall and the sea): before, a flash during the fall broke its silence.
+
+Checks on 5ef952d: `npm test` 39/39, `npm run build`, `npm run listen` green, `npm run smoke` all OK (Chromium incl. `sound`; Playwright WebKit on Windows has no Web Audio).
+
+Temple in Chrome, `?level=temple&step=…`, a real click on Play, then `__sound` read every 0.5 s:
+- climb (walking up, 40 s): scene `storm`, thunder started 5 times (first at 3.5 s after the first flash, then every 6–11 s), longest sound call 0.3 ms, no page errors.
+- fight `fight`, terrace `hush` with 4 fires, shadow `shadow` with 0 fires, fall `silence` with no thunder: as `sceneOf` says.
+- Not checked in the browser: the fires going out one by one on the terrace (the rule is in `sceneOf`/`firesOf` and the temple's own tests).
+

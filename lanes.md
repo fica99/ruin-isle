@@ -6,8 +6,8 @@
 | stage | mcp:launch:c2c9ae4bffbe2e54901799967bcda173b59d97f4e311823b6508e179a41b2389 | game/steady-stages | d18f558 (sim) | #4 | gates closed, floor green, head b43ff29; receipt PR comment 7824106469 | Final Review |
 | lab | mcp:launch:e01b9e86e40f063b34f3c72bfad97c22bbafdaa2c1addc4e2cbc680536dfbfb2 | game/test-lab | b43ff29 (stage) | #5 | gates closed, floor green, head 524bfaa, CI green; receipt 7826550482; unread by first-order pass 416d30b, ac49546, 4dfd09f, 79190d3, 9d99957, 524bfaa | receipt, Final Review |
 | temple | mcp:launch:4562f765f450a0d51007e2c334bcd22bb586ac82a133e7acf069483723a921ff | game/temple-night | 79190d3? (restack sent) | #6 | gates closed, Mac PASS on 4 configs, head c0124bf; receipts 7828063369, 7828247545; unread 580a054..c0124bf | Final Review |
-| sound | mcp:launch:4629f705ca601520734d0c5048da985c37ae93b00ed96790ccb8742e544ce43c | game/score-and-storm | 524bfaa (lab) | #7 | gates closed, floor green, head 250893d; receipt 7827626388; unread by first-order pass 86446fd..250893d | restack onto c0124bf sent |
-| shell | mcp:launch:5e4b419d0892df00ed7db47ef0037cf67f8e96e3a9c9347bbceb1920fbd2b59b | game/first-launch | 250893d (sound) | #8 | sound wired, head 7b4bcf4; code review of the pre-temple part now | temple final |
+| sound | mcp:launch:4629f705ca601520734d0c5048da985c37ae93b00ed96790ccb8742e544ce43c | game/score-and-storm | c0124bf (temple) | #7 | closed, restacked, head 5ef952d; receipts 7827626388, 7828603113; unread 86446fd..250893d + 5ef952d thunder fix | Final Review |
+| shell | mcp:launch:5e4b419d0892df00ed7db47ef0037cf67f8e96e3a9c9347bbceb1920fbd2b59b | game/first-launch | 250893d -> 5ef952d (restack sent) | #8 | review fixes, then temple wiring | nothing |
 
 Stack: main <- sim <- stage <- lab <- temple <- sound <- shell (linear since 18 Dec). Driver thread 5a0a8522-5532-40df-8939-f043735e21b9.
 Design gate: 6 of 6 validated by codex gpt-6.2-sol/high, all "sound with refinements"; refinements folded into contract.md and the designs.
