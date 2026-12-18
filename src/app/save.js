@@ -46,7 +46,8 @@ export function writeSave(storage, { seen = false, checkpoint = null } = {}) {
  * takes, so a New Game's clear stays cleared and nothing older comes back from storage.
  */
 export function commitSave(storage, memory, { seen, checkpoint } = {}) {
-  const intent = { seen: seen === undefined ? memory.seen : !!seen, checkpoint: checkpoint === undefined ? memory.checkpoint : checkpoint };
+  // The first launch, once seen, stays seen.
+  const intent = { seen: memory.seen || !!seen, checkpoint: checkpoint === undefined ? memory.checkpoint : checkpoint };
   intent.checkpoint = intent.checkpoint === null ? null : meadowCheckpoint(intent.checkpoint);
   return writeSave(storage, intent) ? intent : { ...intent, pending: true };
 }

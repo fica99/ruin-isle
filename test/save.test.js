@@ -108,10 +108,23 @@ test('after every step Continue and a reload give what this page last saved, wha
         if (!page.pending) stored = { seen: page.seen, checkpoint: page.checkpoint };
       }
       assert.deepEqual(page.checkpoint, want, label);
+      // A reload at this moment would give the last save storage took.
+      assert.deepEqual(readSave(storage), kind === 'blocked' ? { seen: false, checkpoint: null } : stored, `${label}: reload`);
     }
     // Storage that works in the end holds this page's last word.
     if (kind === 'ok' || kind === 'recovers') assert.deepEqual(readSave(storage), { seen: true, checkpoint: null }, `${kind}: stored`);
   }
+  // A refused New Game, then storage works again for the prologue's 'seen' only: the clear goes along, seen stays.
+  const once = memory(), put = once.setItem;
+  once.setItem(SAVE_KEY, JSON.stringify({ v: 1, ftue: 'seen', checkpoint: old }));
+  let refused = 1;
+  once.setItem = (k, v) => { if (refused-- > 0) throw new Error('quota'); put(k, v); };
+  let mine = readSave(once);
+  mine = commitSave(once, mine, { checkpoint: null });
+  assert.equal(mine.pending, true);
+  mine = commitSave(once, mine, { seen: true });
+  assert.deepEqual(readSave(once), { seen: true, checkpoint: null });
+  assert.equal(commitSave(once, mine, { seen: false }).seen, true, 'a write lowered seen');
   // The exact case of closing read 3: storage that reads but refuses writes, a New Game, then the prologue's 'seen'.
   const full = kinds.full();
   let page = readSave(full);

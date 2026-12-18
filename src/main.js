@@ -36,8 +36,7 @@ const soundWhere = {}, hover = { type: 'hover' }, confirm = { type: 'confirm' };
 let soundScene = null, soundFires = 0, soundLevel;
 const storage = name => { try { return window[name]; } catch { return null; } };
 // Storage is asked for again at each use: blocked at startup, it may open later.
-const local = () => storage('localStorage');
-const session = storage('sessionStorage');
+const local = () => storage('localStorage'), session = () => storage('sessionStorage');
 // Lab pages play on a blank slate; all debug links leave the player's storage alone.
 const labPage = params.has('lab');
 // Links that change the run (place, step, seed) or open the lab never write the player's storage; ?quality only picks
@@ -143,7 +142,7 @@ function send(event) {
       case 'save':
         storeSaveEffect(effect);
         break;
-      case 'resume': if (!testing) writeResume(session, effect.level); break;
+      case 'resume': if (!testing) writeResume(session(), effect.level); break;
       case 'scene': startShore(); break;
       case 'veil':
         waterAt = effect.on ? clock.now() : null;
@@ -725,10 +724,10 @@ function reload() {
   const key = 'ruin-isle.context-lost', now = Date.now();
   try {
     if (!lab) {                                   // debug links are guarded too; only the lab's own runs are not
-      const raw = JSON.parse(session.getItem(key) ?? '[]');
+      const raw = JSON.parse(session().getItem(key) ?? '[]');
       const recent = (Array.isArray(raw) ? raw : [raw]).filter(time => Number.isFinite(time) && now - time < 60000);
       if (recent.length >= 2) return queueMicrotask(loadingError);
-      session.setItem(key, JSON.stringify([...recent, now]));
+      session().setItem(key, JSON.stringify([...recent, now]));
     }
   } catch {
     if (performance.now() < 60000 && performance.getEntriesByType('navigation')[0]?.type === 'reload') return queueMicrotask(loadingError);
@@ -757,7 +756,7 @@ async function openLab() {
 (async () => {
   if (params.has('lab')) await openLab();
   // The speed page measures a first launch; the lab tools start where an agent asks.
-  save = labPage ? { seen: params.get('lab') !== 'bench' && params.get('ftue') !== '1', checkpoint: null, n: 0 } : readSave(local());
+  save = labPage ? { seen: params.get('lab') !== 'bench' && params.get('ftue') !== '1', checkpoint: null } : readSave(local());
   settings = labPage ? { ...DEFAULTS } : readSettings(local());
   apply(settings);
   screens.fill(settings);
@@ -766,7 +765,10 @@ async function openLab() {
     for (const radio of ui['settings-form'].elements.namedItem('picture')) radio.disabled = true;
     ui['settings-form'].querySelector('.choice legend').textContent = 'Picture (set by the link)';
   }
-  flow = createFlow({ ...save, resume: labPage ? null : readResume(session), at });
+  const resume = labPage ? null : readResume(session());
+  // Back on the shore or in the meadow after a reload, the first launch was seen, even if storage refused to say so.
+  if (resume === 'shore' || resume === 'meadow') save = { ...save, seen: true };
+  flow = createFlow({ ...save, resume, at });
   show();
   requestAnimationFrame(frame);                          // the pace learns the screen's rate while the place loads
   send({ type: 'boot' });

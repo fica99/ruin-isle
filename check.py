@@ -667,13 +667,21 @@ def check_pause(browser, url, out):
 
 def check_reloads(browser, url, out):
     """A plain reload goes back to where the game was: the prologue, the shore, the meadow at its checkpoint."""
-    # (a) In the prologue: the night starts again, not the menu.
-    page = open_page(browser, url, states=('prologue',))
+    # (a) In the prologue of a New Game (the first launch was seen): the night starts again, not the menu.
+    page = open_page(browser, url, second=True, states=('menu',))
+    page.wait_for_timeout(500)
+    page.get_by_role('button', name='New Game', exact=True).click()
+    wait_state(page, 'confirm', timeout=3000)
+    page.wait_for_timeout(500)
+    page.get_by_role('button', name='Start a new game', exact=True).click()
+    wait_state(page, 'prologue')
     page.keyboard.press('KeyW')
     page.wait_for_timeout(800)
     page.reload()
     wait_state(page, 'prologue', 'menu')
     assert page.evaluate('() => __game.state') == 'prologue', f"reload in the prologue opened {page.evaluate('() => __game.state')}"
+    page.context.close()
+    page = open_page(browser, url, states=('prologue',))
     # (b) On the shore: the whole night by keyboard, then a reload while the shore scene plays.
     play_prologue(page, out)
     wait_state(page, 'shore', timeout=60000)
