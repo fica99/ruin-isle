@@ -1,6 +1,6 @@
 const rates = [30, 48, 50, 60, 72, 75, 85, 90, 100, 120, 144, 165, 180, 200, 240, 360];
 // A screen's rate is one of these. A rate guessed from a lag or a probe is believed only when it is one of them.
-const known = step => rates.some(hz => Math.abs(hz - 1000 / step) < hz * .045);
+const known = step => step > 0 && rates.some(hz => Math.abs(hz - 1000 / step) < hz * .045);
 const floor = 55;
 
 function refreshPeriod(step, tolerance = .045) {
@@ -21,7 +21,7 @@ export function createPace({ sharp = false } = {}) {
   const steps = new Float64Array(32), distances = new Float32Array(240);
   const failures = new Uint8Array(101), blockedUntil = new Float64Array(101);
   let scale = 100, period = 1000 / 60, every = 1, slow = false;
-  let previous = null, lastDraw = null, debt = 0, slots = 0, due = 0;
+  let previous = null, lastDraw = null, debt = 0, slots = 0, beat = 0;
   let clock = 0, calmSince = 0, raisedAt = -Infinity;
   let stepCount = 0, nextStep = 0, probe = 0, nextProbe = 0, probeWait = 10000;
   let windowDrawn = 0, windowLag = 0, calmLag = 0, smallWindows = 0, floorWindows = 0;
@@ -47,7 +47,7 @@ export function createPace({ sharp = false } = {}) {
 
   function restart() {
     previous = null;
-    debt = stepCount = nextStep = probe = 0;
+    debt = beat = stepCount = nextStep = probe = 0;
     cadence();
   }
 
@@ -86,7 +86,7 @@ export function createPace({ sharp = false } = {}) {
 
   function setPeriod(step) {
     period = refreshPeriod(step);
-    debt = stepCount = 0;                                  // what the wrong rhythm owed is forgiven
+    debt = beat = stepCount = 0;                           // what the wrong rhythm owed is forgiven
     cadence();
   }
 
@@ -106,8 +106,9 @@ export function createPace({ sharp = false } = {}) {
     const drift = Math.max(period * .08, 5 / 10);
     const longer = estimate > period + drift && steady(10, period);
     // A browser that catches up after a lag gives a few short steps too: believe a run of clearly short ones, or a long sample.
-    const shorter = steady(10, 0, period * .8) || (sampled(32) < period * .9 && known(sampled(32)) && sampled(32));
-    if (shorter || (!drawing && longer)) {
+    const quick = steady(10, 0, period * .8), long = sampled(32);
+    const shorter = (known(quick) && quick) || (long < period * .9 && known(long) && long);
+    if (shorter || (!drawing && longer && known(longer))) {
       setPeriod(shorter || longer);
     } else if (drawing && clock >= nextProbe &&
         (longer || steady(4, period * 1.08) > period * 1.12)) {
@@ -171,11 +172,23 @@ export function createPace({ sharp = false } = {}) {
     clearWindows();
   }
 
+  // Refreshes since the last callback, for the cadence of pictures. The phase of the screen is followed smoothly, so the
+  // jitter of one stamp does not add a refresh (at 240 Hz with 4 ms of jitter step counting drew 89 pictures a second, not 80),
+  // while a callback that really went missing leaves the phase a whole refresh behind.
+  function refreshes(step) {
+    const late = (beat += step) - period;
+    if (late > period * 8) { beat = 0; return Math.round(step / period); }
+    const n = late > period / 2 + 1 ? 1 + Math.round(late / period) : 1;
+    beat -= n * period;
+    beat *= .9;
+    return n;
+  }
+
   function timeStep(step) {
     // One long step is a lost slot. A small lag is paid back below; only a whole slot of it is passed on, or held back, at once.
     const elapsed = debt + step, gap = step > period + Math.max(period * .6, Math.min(5, period * .8));
     const passed = gap ? Math.max(1, Math.round(elapsed / period)) : elapsed > period * 2.5 ? 2 : elapsed < period * -.5 ? 0 : 1;
-    slots += gap ? Math.round(step / period) : Math.max(1, passed);     // a held-back slot still lets the picture come
+    slots += refreshes(step);
     const snapped = passed * period;
     if (step >= 100) {
       debt = 0;
@@ -196,8 +209,7 @@ export function createPace({ sharp = false } = {}) {
     clock += step;
     const skip = !first && observe(step, drawing);
     frame.real = first ? 0 : timeStep(step);
-    // Every refresh when every is 1. Above that a draw clock keeps the cadence: jittery stamps would add slots and pictures.
-    frame.draw = drawing && !skip && (lastDraw === null || (every === 1 ? slots >= 1 : now >= due - Math.max(period / 2, Math.min(period * .9, 3))));     // stamps can jitter by more than half a 240 Hz refresh
+    frame.draw = drawing && !skip && (lastDraw === null || slots >= every);
     if (!drawing) {
       lastDraw = null;
       slots = missRun = 0;
@@ -209,18 +221,14 @@ export function createPace({ sharp = false } = {}) {
     drawn++;
     if (lastDraw !== null) {
       distances[sampleCount++ % distances.length] = now - lastDraw;
-      const gap = now - lastDraw, over = gap - every * period, lost = over > period * 1.5 ? Math.round(over / period) : 0;     // smaller ones may be caught up: the lag decides
+      const gap = now - lastDraw, over = gap - every * period, lost = over > period * 1.5 + 4 ? Math.round(over / period) : 0;     // smaller ones may be caught up: the lag decides
       missed += lost;
-      lag = Math.max(0, lag + over - lost * period);
+      lag = Math.max(-period, lag + over - lost * period);     // an early picture pays for a late one
       if (lag > period + Math.max(period * .5, 5)) { lag -= period; missed++; }
       missRun = lost ? missRun + lost : 0;
       longest = Math.max(longest, missRun);
       adjust(gap);
     }
-    // A first picture, every refresh, or a draw far behind its clock sets the clock anew; else it leans a little
-    // towards the stamps, so that it sits in their middle and their jitter falls inside its half refresh.
-    const next = now + every * period;
-    due = lastDraw === null || every === 1 || now - due > every * period ? next : due + every * period + (next - due - every * period) * .2;
     lastDraw = now;
     slots = 0;
     return frame;

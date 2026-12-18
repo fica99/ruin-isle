@@ -23,7 +23,7 @@ function textures(material, add) {
 // Bytes of one texel: channels by format times bytes by type.
 const CHANNELS = { [THREE.RedFormat]: 1, [THREE.RedIntegerFormat]: 1, [THREE.RGFormat]: 2, [THREE.RGIntegerFormat]: 2, [THREE.RGBFormat]: 3 };
 const SIZE = { [THREE.UnsignedByteType]: 1, [THREE.ByteType]: 1, [THREE.HalfFloatType]: 2, [THREE.UnsignedShortType]: 2, [THREE.ShortType]: 2 };
-const texelBytes = t => (CHANNELS[t.format] ?? 4) * (SIZE[t.type] ?? 4);
+const texelBytes = t => t.type === THREE.UnsignedInt101111Type ? 4 : (CHANNELS[t.format] ?? 4) * (SIZE[t.type] ?? 4);
 
 function materials(o, visit) {
   if (Array.isArray(o.material)) for (const m of o.material) visit(m);
@@ -101,11 +101,16 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
     sun.shadow.mapSize.set(row.shadow, row.shadow);
   }
 
+  // Targets, shadow maps and textures together stay in the budget (the contract's count: the canvas has its own cap).
+  const fits = row => post.bytesFor(row.w, row.h, row) + row.shadow ** 2 * 8 + memory.textures <= (phone ? MEMORY.phone : MEMORY.other);
+  const highest = (list, from = list.length - 1) => { let i = from; while (i > 0 && !fits(list[i])) i--; return i; };
+
   function resize() {
     readSize();
     rig.resize(width, tall);
     if (!show || selecting) return;
-    setTier(rows()[tier.index]);
+    const list = rows();
+    setTier(list[quality ?? highest(list, tier.index)]);      // a bigger window may not fit the tier it had
     if (canvas.width !== tier.w || canvas.height !== tier.h) renderer.setSize(tier.w, tier.h, false);
   }
 
@@ -422,10 +427,9 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
 
   async function preparePicture(breathe, report, warm, again = true) {
     accountMemory();
-    const list = rows(), old = tier, budget = phone ? MEMORY.phone : MEMORY.other;
-    // The highest tier whose targets, shadow and canvas fit beside what the place already holds.
-    const fits = row => post.bytesFor(row.w, row.h, row) + row.shadow ** 2 * 8 + row.w * row.h * 8 + memory.textures + memory.buffers <= budget;
-    const top = Math.max(0, list.findLastIndex(fits)), first = list[quality ?? Math.min(phone ? 1 : 2, top)];
+    const list = rows(), old = tier;
+    let top = highest(list);
+    const first = list[quality ?? Math.min(phone ? 1 : 2, top)];
     const measured = [], output = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
     const setup = row => { setTier(row); output.setSize(row.w, row.h); };
     selecting = true;
@@ -433,6 +437,8 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
       setup(first);
       shot(stage.views[0]);
       if (warm) await warmDraws(output, breathe, report);
+      accountMemory();                                      // the warm-up made bone textures
+      top = highest(list);
       // Never more than a 60 Hz slot: the rate may be disturbed by loading, and steady 30 is not a goal.
       let chosen = quality !== null ? first : await chooseTier(list, picture, Math.min(1000 / 60, 1000 * pace.every / pace.rate), async row => {
         setup(row);

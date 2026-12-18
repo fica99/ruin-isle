@@ -1,5 +1,6 @@
 // The largest picture of each tier, in pixels. Pace only changes the part drawn.
-// What a place may ask of the two phone tiers: 120 draws and 450 000 triangles in view, 90 MB; of the top tier 250, 1 900 000 and 260 MB.
+// What a place may ask of the two phone tiers: 120 draws and 450 000 triangles in view, 90 MB of targets, shadow maps and
+// textures; of the top tier 250, 1 900 000 and 260 MB. A tier above the memory is never chosen; ?quality= may force one.
 export const MEMORY = { phone: 90e6, other: 260e6 };
 const tiers = [
   { grass: .34, most: 800000, samples: 0, glow: false, shadow: 1024, rain: .35 },
