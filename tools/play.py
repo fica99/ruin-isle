@@ -190,13 +190,12 @@ def ask(session, cmd, args, timeout=TIMEOUT + 5):
 
 
 def wait_closed(session):
-    until = time.monotonic() + 15
-    while time.monotonic() < until:
-        current = session_info()
-        if not current or current['token'] != session['token']:
-            return
-        time.sleep(.1)
-    raise PlayError('The session did not finish closing. ' + last_log())
+    # The process holds serve.lock until its browser is closed; closing can take a while on a busy machine.
+    try:
+        with lock('serve.lock', wait=30):
+            pass
+    except PlayError as error:
+        raise PlayError('The session did not finish closing in 30 s. ' + last_log()) from error
 
 
 def query(options):
@@ -540,6 +539,9 @@ class Session:
             else:
                 ticks = frames(args['seconds']) if command == 'hold' else 1
                 reply['message'] = self.action_key(key, count, ticks)
+                if command == 'hold':
+                    change = reply['message'].split(': ', 1)[1]
+                    reply['message'] = f'Held {key} for {ticks / 60:.2f} s.' + (f' {change}' if '->' in change else '')
         elif command == 'tap':
             target = args['target']
             pair = re.fullmatch(r'\s*(\d+(?:\.\d*)?|\.\d+)\s*,\s*(\d+(?:\.\d*)?|\.\d+)\s*', target)
@@ -734,6 +736,8 @@ def serve(options):
                         with conn:
                             used, stop = handle(conn, token, session)
                         if stop:
+                            # Gone for every client at once; the browser closes after this.
+                            SESSION.unlink(missing_ok=True)
                             print('Session stopped', flush=True)
                             break
                         if used:
@@ -768,7 +772,7 @@ def start(options):
         except (OSError, PlayError, ValueError, KeyError, TypeError, RecursionError):
             pass
         # A live daemon owns this lock until it finishes browser cleanup.
-        with lock('serve.lock', wait=15):
+        with lock('serve.lock', wait=30):
             SESSION.unlink(missing_ok=True)
         if not options['no_build']:
             result = subprocess.run(['node', 'build.mjs', '--lab'], cwd=ROOT, capture_output=True,
@@ -798,7 +802,10 @@ def start(options):
             time.sleep(.15)
         if child.poll() is None:
             child.terminate()
-        raise PlayError('Background session failed to start. ' + last_log())
+            raise PlayError('The background session did not start in 100 s. ' + last_log())
+        # The process says why it ended in its last line, e.g. a refused --at.
+        lines = LOG.read_text(encoding='utf-8', errors='replace').strip().splitlines() if LOG.exists() else []
+        raise PlayError(lines[-1] if lines else 'The background session ended at once.')
 
 
 def parser():
@@ -877,7 +884,7 @@ def main():
         else:
             current = session_info()
             if current is None:
-                raise PlayError(last_log())
+                raise PlayError('No session. Run start.')
             try:
                 reply = ask(current, command, options)
             except OSError as error:

@@ -123,7 +123,12 @@ export function createLab(game) {
   window.__lab = {
     advance, plan, bot,
     look: () => describe(game.run, { yaw: game.rig.yaw, state: game.state, screen: screenOf(game) }),
-    state: path => JSON.parse(JSON.stringify(at(snapshot(), path) ?? null)),
+    state(path) {
+      const value = at(snapshot(), path);
+      // A misspelt path must not look like a real null.
+      if (path && value === undefined) throw new Error(`Unknown state path "${path}". Try hero, hero.x, enemies.0.hp, story, step or state.`);
+      return JSON.parse(JSON.stringify(value ?? null));
+    },
     events: (n = 50, since = 0) => log.slice(Math.max(0, log.length - Math.max(0, Number(n) || 0), since - eventId + log.length)),
     eventId: () => eventId,
     menuWait() {
