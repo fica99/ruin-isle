@@ -42,6 +42,7 @@ const CSS = `
 #speed .metrics dt, #speed .details { font-size: 1rem; }
 #speed .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
 #speed .actions button { min-height: 44px; padding: .35rem 1rem; }
+#speed .preparing { font-size: 1.35rem; }
 #speed .line { position: absolute; inset: auto 0 env(safe-area-inset-bottom) 0; width: 100%; height: 3px;
   background: var(--amber); transform: scaleX(var(--speed-done, 0)); transform-origin: left; }
 #speed textarea { display: block; width: 100%; margin-top: .5rem; font: inherit; color: var(--ink);
@@ -160,6 +161,7 @@ export function createLab(game) {
     <button class="main measure" type="button">Measure speed</button>
     <p class="safe">Your save is not touched.</p>
   </article>
+  <p class="preparing" role="status" hidden>Preparing sound</p>
   <div class="line" hidden role="progressbar" aria-label="Measuring speed"></div>
   <article id="speed-report" hidden>
     <h1 tabindex="-1" aria-live="polite"></h1>
@@ -180,11 +182,11 @@ export function createLab(game) {
   const get = selector => panel.querySelector(selector);
   const intro = get('#speed-intro'), report = get('#speed-report'), heading = report.querySelector('h1');
   const measure = get('.measure'), line = get('.line'), metrics = get('.metrics'), summary = get('.summary');
-  const timingLine = get('.timing'), details = get('.device');
+  const timingLine = get('.timing'), details = get('.device'), preparing = get('.preparing');
   const copy = get('[data-action="copy"]'), share = get('[data-action="share"]'), save = get('[data-action="save"]');
   const status = get('[role="status"]'), selection = get('textarea');
   let route, skipped, totalSeconds, records, position, current, memory, bot, startAt, progressAt, raf;
-  let cold = null, card = 'hidden', text, drawnAt = -1, cost = 0, slot = 0;
+  let cold = null, card = 'hidden', text, drawnAt = -1, cost = 0, slot = 0, soundMs = 0;
 
   function ready() {
     cold = performance.now();
@@ -202,17 +204,24 @@ export function createLab(game) {
     else measure.focus({ preventScroll: true });
   }
 
-  function start() {
+  async function start() {
     if (api.state === 'running') return;
     game.unlock();
     report.hidden = selection.hidden = true;
     intro.hidden = true;
     status.textContent = '';
+    api.result = null;
+    api.state = 'running';
+    // Sound is measured too, but not while its buffers are still being rendered: a player hears none of that time either.
+    const since = performance.now();
+    preparing.hidden = false;
+    await game.settled?.();
+    preparing.hidden = true;
+    soundMs = performance.now() - since;
+    if (api.state !== 'running') return;
     panel.dataset.running = '';
     line.style.setProperty('--speed-done', 0);
     line.hidden = false;
-    api.result = null;
-    api.state = 'running';
     delete document.body.dataset.speed;
     if (document.hidden || !document.hasFocus()) return finish('The page was out of focus.');
     records = route.map(samples);
@@ -300,7 +309,7 @@ export function createLab(game) {
     const device = window.__speedDevice;
     const browser = device?.browser ?? browserName(navigator.userAgent, navigator.webdriver);
     const webkit = device?.webkit;
-    const result = { valid: !error, error: error ?? null, ...(!error && numbers()), coldMs: cold === null ? null : round(cold),
+    const result = { valid: !error, error: error ?? null, ...(!error && numbers()), coldMs: cold === null ? null : round(cold), soundMs: round(soundMs),
       card, browser, screen: { width: screen.width, height: screen.height }, viewport: { width: innerWidth, height: innerHeight },
       ratio: devicePixelRatio, automated: !!navigator.webdriver || !!device, emulated: !!device?.emulated,
       gameVersion: document.querySelector('meta[name="game-version"]')?.content ?? null, routeVersion: ROUTE.v,
@@ -316,7 +325,7 @@ export function createLab(game) {
     const size = result.picture;
     const values = error ? [] : [[result.fps, 'pictures / second'], [pct(result.missedShare), 'missed pictures'],
       [ms(result.longest), 'longest pause'], [`${size.width} × ${size.height}`, `picture · tier ${size.tier}`],
-      [result.slow ? 'On' : 'Off', 'slow mode used'], [`${round(result.coldMs / 1000)} s`, 'until playable']];
+      [result.slow ? 'On' : 'Off', 'slow mode used'], [`${round(result.coldMs / 1000)} s`, 'until playable'], [`${round(result.soundMs / 1000)} s`, 'preparing sound']];
     metrics.replaceChildren(...values.map(([value, label]) => {
       const cell = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
       dt.textContent = label;

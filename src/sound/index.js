@@ -16,19 +16,22 @@ export function createSound({ music = .8, effects = .8 } = {}) {
   const engine = createEngine(() => new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' }));
   const score = createScore(engine), queue = createQueue(engine, score.ready);
   const options = { bus: 'world', gain: 1, pan: 0, rate: 1, at: 0, priority: 1 };
-  const placed = {}, flash = { variant: 0 }, flashes = new Array(8);
+  const placed = {}, flash = { variant: 0 }, flashes = new Set();
   const random = randomFrom(0x4d9c3117);
-  let total = 0, foot = 0, stepUntil = -Infinity, lastHit = -Infinity, nextId = 0, far = 1, surface;
+  let total = 0, foot = 0, stepUntil = -Infinity, lastHit = -Infinity, far = 1, surface, level;
   engine.volume({ music, effects });
 
-  function unlock() {
-    if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
+  function unlock(trusted = false) {
     const built = engine.open;
-    engine.unlock();
+    engine.unlock(trusted);
     if (!built && engine.open) score.apply(true);
     queue.start();
   }
   function scene(name, opts) {
+    if (opts?.level && level !== opts.level) {
+      level = opts.level;
+      flashes.clear();
+    }
     queue.prioritize(name, opts?.level);
     score.scene(name, opts);
   }
@@ -53,9 +56,8 @@ export function createSound({ music = .8, effects = .8 } = {}) {
     let names;
     if (e.type === 'flash') {
       if (e.id != null) {
-        if (flashes.includes(e.id)) return;
-        flashes[nextId] = e.id;
-        nextId = (nextId + 1) % flashes.length;
+        if (flashes.has(e.id)) return;
+        flashes.add(e.id);
       }
       const d = placed.distance;
       flash.variant = d < 60 ? 0 : far;
@@ -94,15 +96,13 @@ export function createSound({ music = .8, effects = .8 } = {}) {
     engine.under(20000);
     total = 0;
     stepUntil = lastHit = -Infinity;
-    flashes.fill(undefined);
-    nextId = 0;
-    score.apply(true);
+    flashes.clear();
   }
   function hidden(on) {
     engine.hidden(on);
     if (!on) score.apply(true);
   }
-  return { prepare() {}, unlock, scene, event, air, hidden, reset,
-    get state() { return engine.state; }, get locked() { return engine.state !== 'running'; },
-    volume: engine.volume, paused: engine.paused, meter: engine.meter, memory: engine.memory };
+  return { unlock, scene, event, air, hidden, reset,
+    get state() { return engine.state; },
+    volume: engine.volume, paused: engine.paused, meter: engine.meter, memory: engine.memory, slowest: queue.slowest, settled: queue.settled };
 }

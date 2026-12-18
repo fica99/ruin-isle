@@ -1,13 +1,13 @@
-import { createEngine } from './engine.js';
+import { AMBIENCE_NOISE, createEngine } from './engine.js';
 import { RECIPES, SOUNDS } from './effects.js';
 import { createQueue } from './queue.js';
 import { PARTS, SCENES, createScore } from './score.js';
+import { db } from './synth.js';
 
 const RATE = 48000, LEAD = .2;
 // ITU-R BS.1770-4, Annex 1 coefficients at 48 kHz.
 const shelf = [1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, .73248077421585];
 const highpass = [1, -2, 1, -1.99004745483398, .99007225036621];
-const db = peak => 20 * Math.log10(peak);
 const lu = power => -.691 + 10 * Math.log10(power);
 
 function biquad(input, [b0, b1, b2, a1, a2]) {
@@ -87,7 +87,7 @@ function wav(left, right) {
 function makeEngine(seconds) {
   const context = new OfflineAudioContext(2, Math.ceil(seconds * RATE), RATE);
   const engine = createEngine(() => context);
-  engine.unlock();
+  engine.unlock(true);
   if (!engine.open) throw new Error('Offline audio engine did not start');
   return { context, engine };
 }
@@ -107,6 +107,7 @@ export async function renderAll() {
     output.push({ name, kind, wav: wav(left, right), ...metrics(left, right, leadIn) });
   }
   function scene(engine, load, name, fires) {
+    if (Object.keys(SCENES[name].ambience).length) load(AMBIENCE_NOISE);
     for (const part of Object.keys(SCENES[name].parts)) {
       if (PARTS[part]) load(part);
     }

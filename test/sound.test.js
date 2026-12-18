@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { RECIPES, SOUNDS } from '../src/sound/effects.js';
+import { NOISE_RATE, NOISE_SECONDS, PCM_LIMIT } from '../src/sound/engine.js';
 import { BAR, PARTS, SCENES } from '../src/sound/score.js';
 
 const src = new URL('../src/', import.meta.url);
@@ -25,16 +26,21 @@ test('every event the sim can send has a sound or is silent on purpose', async (
   }
   for (const type of events) assert.ok(Object.hasOwn(SOUNDS, type), `No sound decision for ${type}`);
 
-  const enemies = ['blob', 'raider', 'tusker', 'warden', 'shade', 'shadow', 'other'];
-  const moves = ['slam', 'sweep', 'stones', 'last', 'lunge', 'swipe'];
+  const movesByEnemy = {
+    blob: ['blob'], raider: ['raider'], tusker: ['tusker'], warden: ['slam', 'sweep', 'stones'],
+    shade: ['shade'], shadow: ['slam', 'sweep', 'last']
+  };
   const flags = [false, true];
   for (const [type, sound] of Object.entries(SOUNDS)) {
     if (sound === null) continue;
-    for (const enemyType of enemies) for (const move of moves) for (const index of [0, 1, 2]) {
+    for (const [enemyType, moves] of Object.entries(movesByEnemy)) for (const move of moves) for (const index of [0, 1, 2]) {
       for (const fire of flags) for (const hard of flags) for (const cut of flags) {
         const choice = sound.choose({ type, enemyType, move, index, fire, hard, cut, name: fire ? 'eye' : 'A', variant: index });
-        for (const name of [choice].flat()) {
-          if (name != null) assert.ok(Object.hasOwn(RECIPES, name), `${type} chose missing recipe ${name}`);
+        const names = [choice].flat();
+        assert.ok(names.length, `${type} chose no recipe`);
+        for (const name of names) {
+          assert.ok(typeof name === 'string' && Object.hasOwn(RECIPES, name),
+            `${type} chose missing recipe ${name} for ${enemyType}/${move}`);
         }
       }
     }
@@ -45,14 +51,15 @@ test("the score's parts share one bar and no scene is empty but silence", () => 
   for (const [name, part] of Object.entries(PARTS)) {
     const bars = part.seconds / BAR;
     assert.ok(bars > 0 && Math.abs(bars - Math.round(bars)) < 1e-9, `${name} is off the bar grid`);
+    assert.ok(Number.isInteger(part.seconds * part.rate), `${name} has a fractional sample`);
   }
   for (const [name, { parts, ambience }] of Object.entries(SCENES)) {
     for (const part of Object.keys(parts)) assert.ok(Object.hasOwn(PARTS, part), `${name} uses missing part ${part}`);
     assert.equal([...Object.values(parts), ...Object.values(ambience)].some(gain => gain > 0), name !== 'silence', name);
   }
-  let bytes = 3 * 48000 * 4;
+  let bytes = NOISE_SECONDS * NOISE_RATE * 4;
   for (const recipe of [...Object.values(RECIPES), ...Object.values(PARTS)]) {
     if (typeof recipe !== 'string') bytes += Math.ceil(recipe.seconds * recipe.rate) * 4;
   }
-  assert.ok(bytes <= 8 * 1024 * 1024, `${bytes} bytes of PCM exceed 8 MiB`);
+  assert.ok(bytes <= PCM_LIMIT, `${bytes} bytes of PCM exceed 8 MiB`);
 });

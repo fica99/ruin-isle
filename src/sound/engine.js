@@ -1,29 +1,40 @@
-import { noiseBuffer, randomFrom } from './synth.js';
+import { db } from './synth.js';
 
 export const PCM_LIMIT = 8 * 1024 * 1024;
+export const NOISE_RATE = 24000;
+export const NOISE_SECONDS = 3;
+export const AMBIENCE_NOISE = 'ambienceNoise';
 const VOICES = 24;
 const buses = ['world', 'menu', 'music', 'ambience'];
 const layers = ['wind', 'rain', 'sea'];
 const empty = Object.freeze({});
-const PARKED = 0x10000000;
-const db = value => 20 * Math.log10(value);
 const clampVolume = value => Math.min(1, Math.max(0, value)) ** 2;
 
 function stop(source, at) {
   try { source?.stop(at); } catch { /* Already finished. */ }
 }
-function ended() { this.disconnect(); }
+function ended() {
+  this.voice?.shots.delete(this);
+  this.disconnect();
+}
+function set(param, value, at) {
+  if (Number.isFinite(value) && Number.isFinite(at)) param.setValueAtTime(value, at);
+}
+function ramp(param, value, at) {
+  if (Number.isFinite(value) && Number.isFinite(at)) param.linearRampToValueAtTime(value, at);
+}
 function target(param, value, at, ease) {
-  param.setTargetAtTime(value, at, ease);
+  if (Number.isFinite(value) && Number.isFinite(at) && Number.isFinite(ease)) param.setTargetAtTime(value, at, ease);
 }
 function fade(param, value, at, length) {
+  if (!Number.isFinite(at)) return;
   if (param.cancelAndHoldAtTime) param.cancelAndHoldAtTime(at);
   else {
     const held = param.value;
     param.cancelScheduledValues(at);
-    param.setValueAtTime(held, at);
+    set(param, held, at);
   }
-  param.linearRampToValueAtTime(value, at + length);
+  ramp(param, value, at + length);
 }
 
 export function createEngine(makeContext) {
@@ -35,15 +46,15 @@ export function createEngine(makeContext) {
   function build() {
     const gain = (to, value = 1) => {
       const node = context.createGain();
-      node.gain.value = value;
+      if (Number.isFinite(value)) node.gain.value = value;
       if (to) node.connect(to);
       return node;
     };
     const filter = (type, hz, to, q = .707) => {
       const node = context.createBiquadFilter();
       node.type = type;
-      node.frequency.value = hz;
-      node.Q.value = q;
+      if (Number.isFinite(hz)) node.frequency.value = hz;
+      if (Number.isFinite(q)) node.Q.value = q;
       if (to) node.connect(to);
       return node;
     };
@@ -59,13 +70,11 @@ export function createEngine(makeContext) {
     const effectsVolume = gain(master, effects), musicVolume = gain(master, music);
     const worldFade = gain(effectsVolume, isPaused ? 0 : 1), musicFade = gain(musicVolume, isPaused ? .35 : 1);
     const bus = { world: gain(worldFade), menu: gain(effectsVolume), music: gain(musicFade), ambience: gain(worldFade) };
-    const noise = noiseBuffer(context, randomFrom(0x1d592ceb));
-    bytes = noise.length * 4;
     for (let i = 0; i < VOICES; i++) {
       const amp = gain(), pan = context.createStereoPanner();
       amp.connect(pan);
       const routes = {};
-      const voice = { amp, gain: amp.gain, pan: pan.pan, routes, source: null, end: -Infinity,
+      const voice = { amp, gain: amp.gain, pan: pan.pan, routes, shots: new Set(), source: null, end: -Infinity,
         start: 0, priority: 0, kind: '', loop: false, name: '', from: 0, to: 0, rampAt: 0, rampEnd: 0,
         leadFrom: 0, leadAt: 0, leadEnd: 0 };
       voices.push(voice);
@@ -81,7 +90,6 @@ export function createEngine(makeContext) {
           pan.connect(filter('highpass', 3000, gain(swell, .12)));
           pan.connect(filter('bandpass', 7000, gain(swell, .09), .7));
         } else pan.connect(filter('lowpass', 300, gain(swell, .45)));
-        start(voice, noise, name, 'ambience', 1, 0, 1, 0, 1, true, 0);
       } else {
         // Pre-wire every bus so a shot adds just its buffer source.
         for (const kind of buses) {
@@ -98,14 +106,18 @@ export function createEngine(makeContext) {
     if (offline || context.state === 'running') state = 'running';
     else state = isHidden && context.state === 'suspended' ? 'suspended' : 'interrupted';
   }
-  function resume() {
-    if (offline || isHidden || resuming || context.state === 'running') return;
+  function resume(trusted = false) {
+    if (offline || isHidden || (resuming ? !trusted : context.state === 'running')) return;
     try {
-      resuming = context.resume().then(updateState, () => { state = 'interrupted'; }).finally(() => { resuming = null; });
+      const attempt = context.resume().then(updateState, updateState).finally(() => {
+        if (resuming === attempt) resuming = null;
+      });
+      resuming = attempt;
     } catch { state = 'interrupted'; }
   }
-  function unlock() {
+  function unlock(trusted = false) {
     if (!graph) {
+      if (!trusted || state === 'none') return;
       try {
         context = makeContext();
         offline = typeof context.startRendering === 'function';
@@ -113,7 +125,8 @@ export function createEngine(makeContext) {
         context.onstatechange = updateState;
         updateState();
       } catch {
-        state = 'interrupted';
+        // A browser without Web Audio (Playwright's WebKit on Windows) stays quiet for good; any other failure may retry.
+        state = context ? 'interrupted' : 'none';
         try { context?.close?.()?.catch(() => {}); } catch { /* Audio is unavailable. */ }
         voices.length = 0;
         bytes = 0;
@@ -121,30 +134,45 @@ export function createEngine(makeContext) {
         return;
       }
     }
-    resume();
+    resume(trusted);
   }
 
   function start(voice, buffer, name, kind, gain, pan, rate, at, priority, loop, offset) {
-    const time = now();
-    if (voice.end > time) stop(voice.source, time);
     const source = context.createBufferSource();
     source.buffer = buffer;
     source.loop = loop;
-    source.playbackRate.setValueAtTime(rate, at);
-    if (voice.kind !== kind && voice.routes[kind]) {
-      if (voice.kind) voice.routes[voice.kind].value = 0;
-      voice.routes[kind].value = 1;
+    set(source.playbackRate, rate, at);
+    for (const old of voice.shots) {
+      if (old.end > at) {
+        stop(old, at);
+        old.end = at;
+      }
     }
-    voice.gain.cancelScheduledValues(time);
-    voice.gain.setValueAtTime(gain, at);
-    voice.pan.cancelScheduledValues(time);
-    voice.pan.setValueAtTime(pan, at);
+    for (const bus of buses) {
+      const route = voice.routes[bus];
+      if (!route) continue;
+      route.cancelScheduledValues(at);
+      set(route, Number(bus === kind), at);
+    }
+    // A loop already set to end by this cue's start can finish its fade.
+    if (!voice.loop || voice.end <= now()) voice.gain.cancelScheduledValues(at);
+    set(voice.gain, gain, at);
+    voice.pan.cancelScheduledValues(at);
+    set(voice.pan, pan, at);
     source.onended = ended;
     source.connect(voice.amp);
     source.start(at, offset);
     voice.source = source;
     voice.start = at;
     voice.end = loop ? Infinity : at + (buffer.duration - offset) / rate;
+    if (!loop) {
+      source.voice = voice;
+      source.startAt = at;
+      source.end = voice.end;
+      source.kind = kind;
+      source.priority = priority;
+      voice.shots.add(source);
+    }
     voice.kind = kind;
     voice.priority = priority;
     voice.loop = loop;
@@ -156,24 +184,35 @@ export function createEngine(makeContext) {
     const buffer = buffers.get(name);
     if (!buffer || !graph || isHidden || !offline && state !== 'running' && bus !== 'music') return;
     const time = now();
+    at = Math.max(at, time);
+    if (!Number.isFinite(at) || !Number.isFinite(rate) || rate <= 0) return;
     let pick;
     for (let i = layers.length; i < voices.length; i++) {
       const voice = voices[i];
-      if (voice.end <= time) { pick = voice; break; }
+      if (voice.end <= (loop ? time : at)) { pick = voice; break; }
       if (voice.loop || voice.priority > priority) continue;
+      let protectedShot = false;
+      for (const shot of voice.shots) {
+        if (shot.end > at && shot.priority > priority) { protectedShot = true; break; }
+      }
+      if (protectedShot) continue;
       if (!pick || voice.priority < pick.priority || voice.priority === pick.priority && voice.start < pick.start) pick = voice;
     }
     if (!pick) return;
-    try { return start(pick, buffer, name, bus, gain, pan, rate, Math.max(at, time), priority, loop, offset); }
+    try { return start(pick, buffer, name, bus, gain, pan, rate, at, priority, loop, offset); }
     catch { /* A closed or interrupted device can drop a cue. */ }
   }
 
   function musicPart(name, value, at, length, origin) {
     const time = now(), buffer = buffers.get(name);
+    if (!Number.isFinite(at) || !Number.isFinite(value) || !Number.isFinite(length)) return;
+    at = Math.max(at, time);
     let voice;
     for (let i = layers.length; i < voices.length; i++) {
       const candidate = voices[i];
-      if (candidate.loop && candidate.name === name && candidate.end > time) { voice = candidate; break; }
+      if (!candidate.loop || candidate.name !== name || candidate.end <= time) continue;
+      if (candidate.end === Infinity) { voice = candidate; break; }
+      if (!value) voice = candidate;
     }
     if (!voice) {
       if (!value || !buffer) return;
@@ -186,7 +225,7 @@ export function createEngine(makeContext) {
     } else if (voice.to === value && (voice.rampAt <= time || voice.rampAt === at) &&
       (value || voice.rampEnd <= at + length)) return;
 
-    if (voice.start > time && (voice.start > at || !value)) {
+    if (voice.end === Infinity && voice.start > time && (voice.start > at || !value)) {
       stop(voice.source, time);
       voice.end = time;
       if (value) musicPart(name, value, at, length, origin);
@@ -197,15 +236,18 @@ export function createEngine(makeContext) {
     const activeEnd = voice.rampAt <= time ? voice.rampEnd : voice.leadEnd;
     const leadEnd = Math.min(at, Math.max(time, activeEnd));
     const anchor = rampValue(voice, leadEnd);
-    gain.cancelScheduledValues(time);
-    gain.setValueAtTime(from, time);
-    if (at > time) {
-      if (leadEnd > time) gain.linearRampToValueAtTime(anchor, leadEnd);
-      gain.setValueAtTime(anchor, at);
+    const fromAt = Math.min(voice.start > time ? voice.start : time, at);
+    gain.cancelScheduledValues(fromAt);
+    set(gain, from, fromAt);
+    if (at > fromAt) {
+      if (leadEnd > fromAt) ramp(gain, anchor, leadEnd);
+      set(gain, anchor, at);
     }
-    gain.linearRampToValueAtTime(value, at + length);
-    if (!value || voice.end !== Infinity) stop(voice.source, value ? PARKED : at + length);
-    voice.end = value ? Infinity : at + length;
+    ramp(gain, value, at + length);
+    if (!value && voice.end === Infinity) {
+      voice.end = at + length;
+      stop(voice.source, voice.end);
+    }
     voice.from = anchor;
     voice.to = value;
     voice.leadFrom = from;
@@ -217,25 +259,31 @@ export function createEngine(makeContext) {
   }
 
   function rampValue(voice, at) {
+    if (at < voice.start) return 0;
     if (at >= voice.rampEnd) return voice.to;
+    if (at <= voice.leadAt) return voice.leadFrom;
     if (at < voice.leadEnd) return voice.leadFrom + (voice.from - voice.leadFrom) * (at - voice.leadAt) / (voice.leadEnd - voice.leadAt);
     if (at <= voice.rampAt) return voice.from;
     return voice.from + (voice.to - voice.from) * (at - voice.rampAt) / (voice.rampEnd - voice.rampAt);
   }
 
-  function drop() {
+  function drop(all = false) {
     const time = now();
     for (let i = layers.length; i < voices.length; i++) {
       const voice = voices[i];
-      if (voice.end <= time) continue;
-      if (!voice.loop && voice.start > time) {
-        stop(voice.source, time);
-        voice.end = time;
-      } else if (voice.kind === 'world' && voice.start <= time) {
-        fade(voice.gain, 0, time, .06);
-        voice.end = Math.min(voice.end, time + .06);
-        stop(voice.source, voice.end);
+      let last = time;
+      for (const source of voice.shots) {
+        if (source.end <= time) continue;
+        const pending = source.startAt > time;
+        if (all || pending || source.kind === 'world') {
+          const end = all || pending ? time : Math.min(source.end, time + .06);
+          if (!all && !pending) fade(voice.gain, 0, time, .06);
+          stop(source, end);
+          source.end = end;
+        }
+        last = Math.max(last, source.end);
       }
+      if (!voice.loop) voice.end = last;
     }
   }
   function paused(on) {
@@ -248,12 +296,13 @@ export function createEngine(makeContext) {
     isHidden = on;
     clearTimeout(timer);
     if (!graph || offline) return;
-    fade(graph.master.gain, on ? 0 : 1, now(), on ? .08 : .15);
     if (!on) {
+      drop(true);
+      fade(graph.master.gain, 1, now(), .15);
       resume();
-      drop();
       return;
     }
+    fade(graph.master.gain, 0, now(), .08);
     timer = setTimeout(async () => {
       try {
         await context.suspend();
@@ -262,11 +311,11 @@ export function createEngine(makeContext) {
     }, 120);
   }
   function volume(v) {
-    if (v.music !== undefined) music = clampVolume(v.music);
-    if (v.effects !== undefined) effects = clampVolume(v.effects);
+    if (Number.isFinite(v.music)) music = clampVolume(v.music);
+    if (Number.isFinite(v.effects)) effects = clampVolume(v.effects);
     if (!graph) return;
-    graph.musicVolume.gain.setValueAtTime(music, now());
-    graph.effectsVolume.gain.setValueAtTime(effects, now());
+    target(graph.musicVolume.gain, music, now(), .03);
+    target(graph.effectsVolume.gain, effects, now(), .03);
   }
   function air(name, gain, ease) {
     if (graph) target(ambience[name], gain, now(), ease);
@@ -294,7 +343,8 @@ export function createEngine(makeContext) {
   }
   function keep(name, buffer) {
     const size = buffer.length * 4;
-    if (buffers.has(name) || bytes + size > PCM_LIMIT) return false;
+    if (buffers.has(name)) return;
+    if (bytes + size > PCM_LIMIT) throw new Error(`PCM budget exceeded by ${name}`);
     if (buffer.numberOfChannels > 1) {
       const mono = context.createBuffer(1, buffer.length, buffer.sampleRate);
       const data = mono.getChannelData(0);
@@ -306,11 +356,14 @@ export function createEngine(makeContext) {
     }
     buffers.set(name, buffer);
     bytes += size;
-    return true;
+    if (name === AMBIENCE_NOISE) {
+      const at = now();
+      for (let i = 0; i < layers.length; i++) start(voices[i], buffer, layers[i], 'ambience', 1, 0, 1, at, 1, true, 0);
+    }
   }
 
   return { unlock, play, musicPart, drop, paused, hidden, volume, air, swell, under, meter, keep, now,
-    get state() { return state; }, get open() { return !!graph; },
+    get state() { return state; }, get open() { return !!graph; }, get quiet() { return isPaused || isHidden; },
     decode: data => context.decodeAudioData(data), memory: () => bytes, ready: name => buffers.has(name),
     buffer: name => buffers.get(name) };
 }

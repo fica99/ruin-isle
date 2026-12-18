@@ -31,9 +31,9 @@ let visited = false, soundOff = false;
 try { visited = localStorage.getItem(visitKey) === 'yes'; } catch { /* private mode */ }
 try { soundOff = localStorage.getItem(soundKey) === 'off'; } catch { /* private mode */ }
 const sound = createSound(soundOff ? { music: 0, effects: 0 } : {}), rig = createCamera();
-const ear = { x: 0, z: 0, rx: -1, rz: 0 }, air = { dt: 0, moving: 0, ground: false, surface: 'grass', time: 0 };
+const ear = { x: 0, z: 0, rx: 1, rz: 0 }, air = { moving: 0, ground: false, surface: 'grass', time: 0 };
 const soundWhere = {}, hover = { type: 'hover' }, confirm = { type: 'confirm' };
-let soundScene = null, soundFires = 0;
+let soundScene = null, soundFires = 0, soundLevel;
 
 let state = 'loading', run, view, opened = 0, focus = 0;
 let pile = 0, device = '', hearts = '', hintKey = '', taught = { move: 0, strike: 0, dash: 0, jump: 0, mirror: 0 };
@@ -240,8 +240,8 @@ function begin(first, part) {
   sound.unlock();
   lockWanted = !part;
   setState('playing');
-  syncSoundScene(true);
   sound.reset();
+  syncSoundScene(true);
   sound.event({ type: 'start' });
   if (step === 'grass') { titleShot(); if (first && keep && !motion.matches) play('opening'); else rig.shot.on = 0; } else rig.shot.on = 0;
 }
@@ -282,7 +282,9 @@ function happen(events) {
 
 function tick(order) {
   lab?.stepping?.(run);
+  const { x, z } = run.hero;
   const events = step(run, order);
+  listenToSteps(Math.hypot(run.hero.x - x, run.hero.z - z));
   lab?.stepped(run, order, events);
   return events;
 }
@@ -307,7 +309,7 @@ ui.choices.addEventListener('pointerover', e => { const c = e.target.closest('.c
 ui.choices.addEventListener('click', e => { const c = e.target.closest('.card'); if (c) pick(Number(c.dataset.index)); });
 ui.world.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse' && state === 'playing' && !input.locked) input.lock(); });
 for (const name of ['keydown', 'pointerup', 'touchend', 'pointerdown']) window.addEventListener(name, e => {
-  if (e.isTrusted && (name !== 'pointerdown' || e.pointerType === 'mouse')) sound.unlock();
+  if (e.isTrusted && (name !== 'pointerdown' || e.pointerType === 'mouse')) sound.unlock(true);
 }, { capture: true, passive: true });
 
 const menuOf = () => state === 'paused' ? [ui.resume, ui.restart, ui.sound] : state === 'result' ? [ui.again] : state === 'ready' ? [ui.play] : [];
@@ -351,7 +353,7 @@ document.addEventListener('visibilitychange', () => { sound.hidden(document.hidd
 document.addEventListener('pointerlockchange', () => { if (!input.locked && state === 'playing') pause(); });
 
 // ---------------------------------------------------------------- the loop
-Object.defineProperty(window, '__sound', { get: () => ({ state: sound.state, level: sound.meter(), memory: sound.memory() }) });
+Object.defineProperty(window, '__sound', { get: () => ({ state: sound.state, memory: sound.memory(), slowest: sound.slowest(), level: sound.meter }) });
 Object.defineProperty(window, '__game', {
   get() {
     if (!run) return { state };
@@ -372,17 +374,26 @@ function syncSoundScene(now = false) {
   soundWhere.step = run?.stepName;
   soundWhere.story = run?.story;
   const name = sceneOf(soundWhere), fires = firesOf(run?.story);
-  if (now || name !== soundScene || fires !== soundFires) {
+  if (now || name !== soundScene || fires !== soundFires || soundLevel !== soundWhere.level) {
     soundScene = name;
     soundFires = fires;
+    soundLevel = soundWhere.level;
     sound.scene(name, { fires, now, level: soundWhere.level });
   }
 }
 function listenFromCamera() {
   ear.x = rig.camera.position.x;
   ear.z = rig.camera.position.z;
-  ear.rx = -Math.cos(rig.yaw);
-  ear.rz = Math.sin(rig.yaw);
+  const right = rig.camera.matrixWorld.elements, length = Math.hypot(right[0], right[2]) || 1;
+  ear.rx = right[0] / length;
+  ear.rz = right[2] / length;
+}
+function listenToSteps(moving) {
+  const hero = run.hero;
+  air.ground = hero.air === 0 && run.status !== 'down' && hero.state !== 'fallen' && hero.state !== 'held';
+  air.moving = air.ground ? moving : 0;
+  air.surface = run.level === 'meadow' && hero.z > 3 ? 'grass' : 'stone';
+  sound.air(air);
 }
 
 export function advance(ms, draw = true) {
@@ -395,7 +406,7 @@ export function advance(ms, draw = true) {
   const turn = input.turn();
   if (playing && !scene?.bars) rig.turn(turn.x, turn.y);
   listenFromCamera();
-  air.moving = 0;
+  air.time = now / 1000;
   let dt = playing || state === 'ready' || state === 'result' ? real : 0;
   if (playing && run.status !== 'won') {
     pile += real * run.pace;
@@ -409,7 +420,6 @@ export function advance(ms, draw = true) {
       happen(tick(order));
       const walked = Math.hypot(run.hero.x - run.hero.px, run.hero.z - run.hero.pz);
       taught.move += walked;
-      air.moving += walked;
     }
     if (run.freeze) dt = 0;
   }
@@ -426,12 +436,7 @@ export function advance(ms, draw = true) {
   if (wantsPicture()) view.follow(run, mix, real, calm);
   listenFromCamera();
   syncSoundScene();
-  const hero = run.hero;
-  air.dt = real;
-  air.ground = hero.air === 0 && run.status !== 'down' && hero.state !== 'fallen' && hero.state !== 'held';
-  air.surface = run.level === 'meadow' && hero.z > 3 ? 'grass' : 'stone';
-  air.time = now / 1000;
-  sound.air(air);
+  listenToSteps(0);
   if (state === 'playing') hud(real);
   if (draw || wantsPicture()) { pictureDt += dt; pictureReal += real; }
   if (!draw) return;
@@ -499,7 +504,7 @@ async function openLab() {
   visited = false;
   lab = createLab({
     rig, pace, input, advance, pick, canPick, motion, now: clock.now,
-    start: part => begin(false, part), stop: () => setState('paused'), unlock: () => sound.unlock(),
+    start: part => begin(false, part), stop: () => setState('paused'), unlock: () => sound.unlock(), settled: () => sound.settled(),
     get run() { return run; }, get state() { return state; }, get view() { return view; }, get scene() { return scene; }, get focus() { return focus; },
     get opened() { return opened; }
   });
@@ -514,7 +519,6 @@ async function openLab() {
   await view.load(level, progress);
   if (lost) return;
   view.show(level, run);
-  sound.prepare();
   titleShot();
   ui.loading.hidden = true;
   ui.play.hidden = false;

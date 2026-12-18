@@ -78,15 +78,31 @@ def sound(page, url, _extra_context):
                if msg.type == 'error' or msg.type == 'warning' and 'audiocontext' in msg.text.lower() else None)
 
     def waiting(tab):
+        tab.add_init_script("""(() => {
+          window.audioContextsCreated = 0;
+          for (const name of ['AudioContext', 'webkitAudioContext']) {
+            const Audio = window[name];
+            if (!Audio) continue;
+            window[name] = new Proxy(Audio, {
+              construct(target, args, newTarget) {
+                window.audioContextsCreated++;
+                return Reflect.construct(target, args, newTarget);
+              }
+            });
+          }
+        })()""")
         load(tab, url)
-        assert tab.evaluate("() => __sound.state === 'waiting' && __sound.level < -90")
+        assert tab.evaluate("() => audioContextsCreated === 0 && __sound.state === 'waiting'")
 
-    running = "() => __sound.state === 'running'"
+    def audible(tab):
+        wait(tab, "() => __sound.state === 'running' && __sound.level() > -60", timeout=20000)
     watch(page)
     waiting(page)
     page.keyboard.press('KeyW')
-    wait(page, running)
-    wait(page, '() => __sound.level > -60')
+    if page.evaluate("() => __sound.state === 'none'"):
+        print(f'{page.context.browser.browser_type.name}-sound: no Web Audio in this browser, only silence was proven', flush=True)
+        return
+    audible(page)
 
     browser = page.context.browser
     with browser.new_context(reduced_motion='reduce') as mouse:
@@ -94,14 +110,14 @@ def sound(page, url, _extra_context):
         watch(tab)
         waiting(tab)
         start(tab)
-        wait(tab, running)
+        audible(tab)
     if browser.browser_type.name == 'chromium':
         with browser.new_context(has_touch=True, reduced_motion='reduce') as touch:
             tab = touch.new_page()
             watch(tab)
             waiting(tab)
             tab.get_by_role('button', name='Play', exact=True).tap()
-            wait(tab, running)
+            audible(tab)
     assert not notices, '\n'.join(notices)
 
 

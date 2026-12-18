@@ -1,6 +1,7 @@
 import { RECIPES } from './effects.js';
+import { AMBIENCE_NOISE, NOISE_RATE, NOISE_SECONDS } from './engine.js';
 import { PARTS, SCENES } from './score.js';
-import { render } from './synth.js';
+import { randomFrom, render, runSteps } from './synth.js';
 
 const early = ['move', 'confirm', 'swing0', 'swing1', 'swing2', 'hitBlob', 'hitRaider', 'hitStone',
   'hitWarden', 'hitSmall', 'hitBig', 'shadeHit', 'jump', 'land', 'landHard'];
@@ -10,22 +11,45 @@ const meadow = new Set(['swingCut', 'kill', 'hurt', 'down', 'heal', 'stone', 'cr
   'solved', 'gate', 'grind', 'chest', 'card', 'gust', 'waveClear', 'wake', 'tired', 'light', 'start']);
 
 function idle(callback) {
-  if (globalThis.requestIdleCallback) globalThis.requestIdleCallback(callback, { timeout: 200 });
-  else setTimeout(callback, 30);
+  if (globalThis.requestIdleCallback) {
+    const since = performance.now();
+    const wait = deadline => {
+      const elapsed = performance.now() - since;
+      if (deadline.timeRemaining() >= 4 || deadline.didTimeout && elapsed >= 1000) callback();
+      else globalThis.requestIdleCallback(wait, { timeout: Math.max(1, Math.ceil(1000 - elapsed)) });
+    };
+    globalThis.requestIdleCallback(wait, { timeout: 1000 });
+  } else globalThis.requestAnimationFrame(() => setTimeout(callback, 0));
 }
 const nextIdle = () => new Promise(idle);
 
-async function renderJob(engine, recipe, pace) {
-  if (typeof recipe !== 'string') return render(recipe, recipe.draw, pace);
+async function noise(pace, measure) {
+  const Offline = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
+  const length = NOISE_RATE * NOISE_SECONDS;
+  const buffer = new Offline(1, 1, NOISE_RATE).createBuffer(1, length, NOISE_RATE);
+  const random = randomFrom(0x1d592ceb), data = buffer.getChannelData(0);
+  function* fill() {
+    for (let i = 0; i < length; i += 8192) {
+      random.fill(data.subarray(i, i + 8192));
+      yield;
+    }
+  }
+  await runSteps(fill(), pace, measure);
+  return buffer;
+}
+
+async function renderJob(engine, recipe, pace, measure) {
+  if (typeof recipe !== 'string') return render(recipe, recipe.draw, pace, measure);
   const response = await fetch(`./sound/${recipe}`);
   if (!response.ok) throw new Error('Sound file is unavailable');
   return engine.decode(await response.arrayBuffer());
 }
 
 export function createQueue(engine, onReady) {
-  const jobs = new Map([...Object.entries(RECIPES), ...Object.entries(PARTS)]);
-  let running = false, wanted, surface = 'Grass', area = 'meadow';
+  const jobs = new Map([[AMBIENCE_NOISE, null], ...Object.entries(RECIPES), ...Object.entries(PARTS)]);
+  let running = false, wanted, surface = 'Grass', area = 'meadow', longest = 0, waiters = [];
   function rank(name) {
+    if (name === AMBIENCE_NOISE) return -1;
     if (core.has(name)) return core.get(name);
     if (name.startsWith(`step${surface}`)) return early.length;
     if (name === 'dash') return early.length + 1;
@@ -41,20 +65,27 @@ export function createQueue(engine, onReady) {
     }
     const recipe = jobs.get(name);
     jobs.delete(name);
+    const pace = announce ? nextIdle : undefined;
+    let slice = 0, buffer;
+    const measure = elapsed => { slice = Math.max(slice, elapsed); };
     try {
-      const buffer = await renderJob(engine, recipe, announce ? nextIdle : undefined);
-      if (engine.keep(name, buffer)) onReady?.(name);
-      else if (!announce) throw new Error(`PCM budget exceeded by ${name}`);
-    } catch (error) {
-      if (!announce) throw error;
+      buffer = await (name === AMBIENCE_NOISE ? noise(pace, measure) : renderJob(engine, recipe, pace, measure));
+    } finally {
+      longest = Math.max(longest, slice);
     }
+    engine.keep(name, buffer);
+    onReady?.(name);
   }
   async function idleWork() {
-    await work(true);
-    running = false;
-    start();
+    try { await work(true); }
+    catch (error) { console.error(error); }
+    finally {
+      running = false;
+      start();
+    }
   }
   function start() {
+    if (!running && (!engine.open || !jobs.size)) settle();
     if (running || !engine.open || !jobs.size) return;
     running = true;
     idle(idleWork);
@@ -75,5 +106,15 @@ export function createQueue(engine, onReady) {
   function terrain(ground) {
     if (ground) surface = ground;
   }
-  return { start, drain, prioritize, terrain };
+  // Nothing left to render, or nothing will render before a press: whoever waits may go on.
+  function settle() {
+    for (const resolve of waiters.splice(0)) resolve();
+  }
+  function settled() {
+    return new Promise(resolve => {
+      waiters.push(resolve);
+      start();
+    });
+  }
+  return { start, drain, prioritize, terrain, settled, slowest: () => longest };
 }

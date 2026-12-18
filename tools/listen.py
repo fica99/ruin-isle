@@ -1,5 +1,6 @@
 """Render the game audio to WAV and check the mix."""
 import base64
+import math
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -53,15 +54,20 @@ def main():
             errors.append(f'{name}: peak or clipping limit exceeded')
         if name in LOUD_SCENES | {'meadow'} and silence >= 1:
             errors.append(f'{name}: at least 1 s of silence')
-        if name == 'silence' and peak >= -60:
-            errors.append('silence: peak at or above -60 dBFS')
+        if name == 'silence':
+            if not peak < -60:
+                errors.append('silence: peak must be below -60 dBFS')
+        elif not peak > -40:
+            errors.append(f'{name}: peak must be above -40 dBFS')
         if row['kind'] == 'effect':
             if peak <= -30:
                 errors.append(f'{name}: peak at or below -30 dBFS')
             if not name.startswith('thunder') and lead >= .015:
                 errors.append(f'{name}: lead at or above 15 ms')
     loudness = [row['lufs'] for row in rows if row['name'] in LOUD_SCENES]
-    if max(loudness) - min(loudness) > 3:
+    if len(loudness) != len(LOUD_SCENES) or not all(map(math.isfinite, loudness)):
+        errors.append('storm/fight/shadow/shore: missing or non-finite loudness')
+    elif max(loudness) - min(loudness) > 3:
         errors.append('storm/fight/shadow/shore: loudness range exceeds 3 LU')
     if errors:
         print('\n'.join(errors))
