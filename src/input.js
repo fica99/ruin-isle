@@ -60,8 +60,9 @@ export function createInput({ surface, stick, strikeButton, dashButton, jumpButt
     if (e.repeat || held.has(e.code)) return;
     held.add(e.code);
     if (e.code === 'Enter') {
-      enterHold = holdEnabled;
-      if (enterHold) { startHold('enter'); return; }
+      // A key that cannot start a hold (another one runs) is not swallowed.
+      enterHold = holdEnabled && startHold('enter');
+      if (enterHold) return;
     }
     if (strikeKeys.has(e.code)) fresh('strike');
     if (dashKeys.has(e.code)) fresh('dash');
@@ -170,6 +171,7 @@ export function createInput({ surface, stick, strikeButton, dashButton, jumpButt
   function poll(dt) {
     if (held.has('KeyQ')) turnX -= dt * 2.3;
     if (held.has('KeyE')) turnX += dt * 2.3;
+    checkHold();                                    // a held key or finger finishes even without focus
     if (document.hidden || !document.hasFocus()) return;
     const pads = [...navigator.getGamepads?.() ?? []].filter(p => p?.connected);
     const busy = p => p.buttons.some(b => b.pressed) || p.axes.slice(0, 4).some(a => Math.abs(a) > .3);

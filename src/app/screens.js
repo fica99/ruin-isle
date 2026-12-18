@@ -22,6 +22,7 @@ export function createScreens(ui, { send, pick, guard, onHover, changeSettings, 
   const form = ui['settings-form'];
   let top = null, pendingFocus = null, marked = null, device = '', lesson = null, veil = false, leavingAt = null;
   let settings, holdPart = -1;
+  const openers = new Map();                     // the button each panel was opened from, to give focus back to
 
   function controls() {
     return [...top?.querySelectorAll(items) ?? []].filter(el => !el.hidden && !el.closest('[hidden], [inert]'));
@@ -35,7 +36,11 @@ export function createScreens(ui, { send, pick, guard, onHover, changeSettings, 
   function select(el, sound = false) {
     if (!el) return;
     if (sound && document.activeElement !== el) onHover();
-    if (document.activeElement !== el) el.focus({ preventScroll: true });
+    if (document.activeElement !== el) {
+      el.focus({ preventScroll: true });
+      // A short screen scrolls its panel: keep the chosen control in view.
+      if (top?.scrollHeight > top?.clientHeight) el.scrollIntoView({ block: 'nearest' });
+    }
     mark(el);
   }
   function focus(state) { pendingFocus = state; }
@@ -65,17 +70,24 @@ export function createScreens(ui, { send, pick, guard, onHover, changeSettings, 
     const skip = state === 'prologue' || state === 'shore' || ending && state === 'playing';
     hidden(ui.skip, !skip);
     inert(ui.skip, !skip);
-    const skipText = state === 'prologue' ? 'Skip intro' : 'Skip';
-    text(ui['skip-text'], skipText);
-    attr(ui.skip, 'aria-label', skipText);
+    text(ui['skip-text'], state === 'prologue' ? 'Skip intro' : 'Skip');
     if (state === 'prologue') attr(ui.skip, 'aria-describedby', 'skip-how');
     else if (ui.skip.hasAttribute('aria-describedby')) ui.skip.removeAttribute('aria-describedby');
     text(ui['menu-hint'], hasCheckpoint ? 'Continue from your last checkpoint.' : '');
     const next = panels.includes(state) ? ui[state] : failed && state === 'water' ? ui.water : failed && state === 'loading' ? ui['loading-screen'] : null;
-    if (top !== next) { mark(null); top = next; if (top) pendingFocus = state; }
+    let back = null;
+    if (top !== next) {
+      const was = top, active = document.activeElement;
+      back = was && openers.get(was);
+      if (next && was?.contains(active)) openers.set(next, active);
+      if (was) openers.delete(was);
+      mark(null);
+      top = next;
+      if (top) pendingFocus = state;
+    }
     if (pendingFocus === state) {
       pendingFocus = null;
-      select(controls()[0]);
+      select(back && top?.contains(back) && controls().includes(back) ? back : controls()[0]);
     }
   }
 
@@ -134,8 +146,7 @@ export function createScreens(ui, { send, pick, guard, onHover, changeSettings, 
     for (const name of ['music', 'effects', 'camera', 'shake']) value[name] = Number(value[name]);
     if (Object.keys(settings).some(key => settings[key] !== value[key])) fill(changeSettings(value));
   }
-  form.addEventListener('input', updateSettings);
-  form.addEventListener('change', updateSettings);
+  form.addEventListener('input', updateSettings);          // radios send input as well
   form.addEventListener('submit', e => e.preventDefault());
 
   function move(dir) {
@@ -176,7 +187,7 @@ export function createScreens(ui, { send, pick, guard, onHover, changeSettings, 
   document.addEventListener('focusin', e => { if (top?.contains(e.target)) mark(e.target); });
   for (const panel of panels.map(name => ui[name])) panel.addEventListener('pointerover', e => {
     const el = e.target.closest('button');
-    if (e.pointerType === 'mouse' && panel === top && el && controls().includes(el)) select(el, true);
+    if (e.pointerType === 'mouse' && panel === top && el && el !== marked && !el.closest('[hidden]')) select(el, true);
   });
   const click = (el, event) => el.addEventListener('click', () => { if (guard()) send(event); });
   for (const el of ui.menu.querySelectorAll('[data-choice]')) click(el, { type: 'menu', choice: el.dataset.choice });

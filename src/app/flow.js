@@ -6,7 +6,7 @@ const emptyWater = () => ({ ready: false, long: false, failed: false });
 export function createFlow({ seen, checkpoint, resume = null, at = null }) {
   const level = at?.level ?? (resume === 'meadow' && checkpoint ? 'meadow' : resume === 'temple' || !seen ? 'temple' : 'meadow');
   return {
-    state: 'loading', back: null, stack: [], level, seen: !!seen, checkpoint: !!checkpoint,
+    state: 'loading', back: null, stack: [], fresh: false, level, seen: !!seen, checkpoint: !!checkpoint,
     after: 'shore', water: emptyWater(), stage: level, resume, at
   };
 }
@@ -18,8 +18,10 @@ export const screenOf = flow => playable(flow) || flow.state === 'shore' ? null 
 const unchanged = flow => ({ flow, effects: [] });
 
 function enter(flow, state, effects = [], fields = {}) {
+  // `fresh`: the hero in the cove has not been played yet, so Continue may simply hand the hero over.
+  const fresh = state === 'playing' ? false : flow.fresh;
   return {
-    flow: { ...flow, back: null, stack: [], ...fields, state },
+    flow: { ...flow, back: null, stack: [], fresh, ...fields, state },
     effects: buttons.includes(state) ? [...effects, { type: 'focus', state }] : effects
   };
 }
@@ -45,7 +47,7 @@ function loaded(flow) {
   if (resume === 'meadow' && checkpoint) return enter(flow, 'playing', [
     { type: 'start', level: 'meadow', checkpoint: true }, { type: 'resume', level: 'meadow' }
   ], fields);
-  return enter(flow, 'menu', [{ type: 'start', level: 'meadow', from: 'shore' }], fields);
+  return enter(flow, 'menu', [{ type: 'start', level: 'meadow', from: 'shore' }], { ...fields, fresh: true });
 }
 
 function crossWater(flow, after) {
@@ -62,7 +64,7 @@ function waterReady(flow, field) {
   if (!water.ready || !water.long) return { flow, effects: [] };
   const effects = [{ type: 'veil', on: false }, { type: 'start', level: 'meadow', from: 'shore' }];
   if (flow.after === 'shore') effects.push({ type: 'scene', name: 'shore' });
-  return enter(flow, flow.after, effects);
+  return enter(flow, flow.after, effects, { fresh: true });
 }
 
 function newRun(flow) {
@@ -80,8 +82,9 @@ function skip(flow) {
 function menuChoice(flow, choice) {
   switch (choice) {
     case 'continue': {
+      // A run left through the pause menu is not continued as it stood: only its checkpoint counts.
       const start = flow.checkpoint ? { type: 'start', level: 'meadow', checkpoint: true }
-        : { type: 'start', level: 'meadow', from: 'shore', keep: true };
+        : flow.fresh ? { type: 'start', level: 'meadow', from: 'shore', keep: true } : { type: 'start', level: 'meadow', from: 'shore' };
       return enter(flow, 'playing', [start, { type: 'resume', level: 'meadow' }], { level: 'meadow' });
     }
     case 'new': return flow.checkpoint || flow.seen ? open(flow, 'confirm') : newRun(flow);
@@ -129,7 +132,7 @@ export function next(flow, event) {
       if (state === 'menu') return menuChoice(flow, event.choice);
       if (state === 'result' && event.choice === 'main') return enter(flow, 'menu', [
         { type: 'start', level: 'meadow', from: 'shore' }
-      ]);
+      ], { fresh: true });
       break;
     case 'confirm-yes':
       if (state === 'confirm') return newRun(flow);
@@ -164,7 +167,8 @@ export function next(flow, event) {
         if (event.choice === 'resume') return returnTo(flow);
         if (event.choice === 'settings') return open(flow, 'settings');
         if (event.choice === 'skip' && inTemple(flow)) return skip(flow);
-        if (event.choice === 'main' && !inTemple(flow)) return enter(flow, 'menu');
+        // The menu is not play: a reload from it must open the menu again.
+        if (event.choice === 'main' && !inTemple(flow)) return enter(flow, 'menu', [{ type: 'resume', level: null }], { fresh: false });
       }
       break;
     case 'back':

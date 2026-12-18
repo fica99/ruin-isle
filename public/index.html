@@ -44,14 +44,14 @@
     <p id="sound-hint" class="hint" role="status" hidden>Press a key or tap for sound</p>
     <button id="skip" class="pill" type="button" hidden aria-describedby="skip-how">
       <svg class="ring" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15"/><circle id="skip-fill" cx="18" cy="18" r="15" pathLength="1"/></svg>
-      <span id="skip-text">Skip intro</span><span id="skip-how" class="away">Hold for one second</span>
+      <span id="skip-text">Skip intro</span><span id="skip-how" class="away">Hold for one second, or press once with a keyboard</span>
     </button>
 
     <section id="loading-screen" aria-labelledby="loading-title">
       <img id="poster" src="./poster.webp" alt="" decoding="async" fetchpriority="high">
       <h1 id="loading-title" class="away" translate="no">Ruin Isle</h1>
       <p id="loading" class="progress" role="status">The night is coming…</p>
-      <button id="loading-retry" class="main" type="button" style="position: relative; z-index: 1" hidden>Retry</button>
+      <button id="loading-retry" class="main" type="button" hidden>Retry</button>
     </section>
 
     <section id="water" aria-hidden="true" hidden>
@@ -74,8 +74,8 @@
       <h2 id="confirm-title">Start a new game?</h2>
       <p id="confirm-text">The night of the temple plays again, and the island forgets what you found.</p>
       <div class="list">
-        <button id="confirm-yes" type="button">Start a new game</button>
         <button id="confirm-no" type="button">Keep my game</button>
+        <button id="confirm-yes" type="button">Start a new game</button>
       </div>
     </section>
 

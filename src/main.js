@@ -36,12 +36,14 @@ const soundWhere = {}, hover = { type: 'hover' }, confirm = { type: 'confirm' };
 let soundScene = null, soundFires = 0, soundLevel;
 const storage = name => { try { return window[name]; } catch { return null; } };
 const local = storage('localStorage'), session = storage('sessionStorage');
+// Any ?lab page, with or without its tools, plays on a blank slate and never writes the player's storage.
+const testing = params.has('lab');
 let save, settings, flow, run, view, loadedStage = null, loadedRun = null, loading = false, loadId = 0;
 let opened = 0, waterAt = null, pile = 0, device = '', lessons = false;
 let taught = { move: 0, strike: 0, dash: 0, jump: 0, mirror: 0 };
 let scene = null, bossSeen = 1, lockWanted = false, padInput = false;
 // The first press starts the audio, which costs one long frame: until then the opening is a still picture.
-let still = false;
+let still = false, meadowWon = false;
 let pictureDt = 0, pictureReal = 0, changed = true, resized = false, lost = false;
 let hearts = '', bossFill, bossChip, labelPosition;
 let lab = null;                                            // src/lab/ drives and watches the game for tests; null for a player
@@ -52,7 +54,7 @@ const screens = createScreens(ui, { send, pick, guard, onHover: () => sound.even
   changeSettings(value) {
     const updated = clean(value);
     apply(updated);
-    if (!lab) writeSettings(local, updated);
+    if (!testing) writeSettings(local, updated);
     return updated;
   }, now: clock.now
 });
@@ -69,19 +71,21 @@ function apply(value) {
 }
 function show() {
   screens.show(flow, { hasCheckpoint: flow.checkpoint, ending: scene?.kind === 'ending' });
+  if (lab?.speed && !ui.menu.hidden) ui.menu.hidden = true;     // the speed page's panel stands where the menu would
 }
 function send(event) {
   if (!flow || lost) return;
   const before = flow.state, result = next(flow, event);
   flow = result.flow;
   if (flow.state !== before && chosen.has(event.type)) sound.event(confirm);
+  if (event.type === 'won' && event.level === 'meadow') meadowWon = true;
   if (before === 'menu' && flow.state === 'playing' && !lab) lockWanted = input.device === 'keys';
   if (flow.state !== before) {
     opened = clock.now();
     changed = true;
     const playing = playable(flow);
     input.arm(playing);
-    input.holdable(flow.state === 'prologue' || flow.state === 'shore');
+    input.holdable(flow.state === 'prologue');            // the shore ends at any press, no hold needed
     if (!playing) input.unlock();
     if (playing) {
       document.activeElement?.blur?.();
@@ -103,7 +107,7 @@ function send(event) {
     if (flow.state === 'menu' && scene) { scene = null; document.body.classList.remove('scene'); }
     if (flow.state === 'menu' && before !== 'shore' && !rig.shot.on && run?.level === 'meadow') titleShot();
     if (flow.state === 'result') resultScreen();
-    still = before === 'loading' && flow.state === 'prologue' && !lab;
+    if (before === 'loading' && flow.state === 'prologue' && !lab) still = true;
     // The world fades under a pause and its settings; menu sounds stay.
     sound.paused(['paused', 'settings'].includes(flow.state) && ['playing', 'prologue', 'choosing'].includes(flow.stack[0]));
   }
@@ -114,9 +118,9 @@ function send(event) {
       case 'save':
         if (effect.seen !== undefined) save.seen = effect.seen;
         if (effect.checkpoint !== undefined) save.checkpoint = effect.checkpoint;
-        if (!lab) writeSave(local, effect);
+        if (!testing) writeSave(local, effect);
         break;
-      case 'resume': if (!lab) writeResume(session, effect.level); break;
+      case 'resume': if (!testing) writeResume(session, effect.level); break;
       case 'scene': startShore(); break;
       case 'veil':
         waterAt = effect.on ? clock.now() : null;
@@ -130,6 +134,7 @@ function send(event) {
   // A skip, a new run or a new place sets its music at once; the rest waits for the beat.
   syncSoundScene(flow.state !== before && (event.type === 'skip' || event.type === 'shore-done' || result.effects.some(e => e.type === 'start')));
 }
+const OVER = new Set(['paused', 'settings', 'credits', 'confirm']);
 const chosen = new Set(['menu', 'pause-menu', 'confirm-yes', 'confirm-no', 'again', 'back', 'resume', 'retry']);
 function help() {
   device = input.device;
@@ -293,7 +298,7 @@ function optionsFor(effect) {
   return effect.checkpoint ? { checkpoint: save.checkpoint }
     // A first walk up from the cove, with nothing saved yet, gets the gentle first puzzle.
     : { seed: effect.seed ?? fixedSeed ?? newSeed(), level: effect.level, step: effect.step, from: effect.from,
-      firstVisit: effect.from === 'shore' && !flow.checkpoint };
+      firstVisit: effect.from === 'shore' && !flow.checkpoint && !meadowWon };
 }
 function loadStart(stage) {
   if (flow.at) return { ...flow.at };
@@ -331,7 +336,8 @@ async function loadStage(stage) {
       await view.setPicture(picture);
     }
     await view.load(stage, progress);
-    if (lost || id !== loadId || flow.stage !== stage) return;
+    if (lost || id !== loadId) return;
+    if (flow.stage !== stage) { loading = false; return; }
     loadedStage = stage;
     loadedRun = createRun(optionsFor(loadStart(stage)));
     run = loadedRun;
@@ -344,6 +350,7 @@ async function loadStage(stage) {
     loading = false;
     console.error(error);
     send({ type: 'load-failed' });
+    lab?.failed?.('The 3D picture could not start.');
   }
 }
 function owned() {
@@ -426,6 +433,8 @@ function pause() {
   } else if (playable(flow) || ['shore', 'choosing'].includes(flow.state) || guard()) send({ type: 'pause' });
 }
 function hidden() {
+  // The ending is a scene, not play: losing the window lets it finish rather than pause the win away.
+  if (scene?.kind === 'ending') return;
   pace.restart();
   pile = 0;
   input.clear();
@@ -433,12 +442,11 @@ function hidden() {
 }
 ui.pause.addEventListener('click', pause);
 ui.skip.addEventListener('click', () => {
-  if (flow.state === 'shore') send({ type: 'shore-done' });
+  if (flow?.state === 'shore') send({ type: 'shore-done' });
   else if (scene?.kind === 'ending' && scene.t > .4) skipScene();
 });
 input.onHold(action => {
-  if (action !== 'done') return;
-  send({ type: flow.state === 'shore' ? 'shore-done' : 'skip' });
+  if (action === 'done') send({ type: 'skip' });
 });
 ui.world.addEventListener('pointerdown', e => {
   if (e.pointerType === 'mouse' && playable(flow)) { lockWanted = true; input.lock(); }
@@ -452,6 +460,7 @@ for (const name of ['keydown', 'pointerup', 'touchend', 'pointerdown']) window.a
   if (name === 'pointerup' && flow?.state === 'shore') send({ type: 'shore-done' });
 }, { capture: true, passive: true });
 input.onMenu((action, e) => {
+  if (!flow) return;
   still = false;
   if (input.device === 'pad') padInput = true;
   if (action === 'pause') { pause(); return; }
@@ -467,12 +476,7 @@ input.onMenu((action, e) => {
 });
 // Input owns the game keys; native controls must get their own arrows and activation.
 window.addEventListener('keydown', e => {
-  if (flow.state === 'shore' && e.code === 'Enter') {
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    if (e.isTrusted) sound.unlock(true);
-    send({ type: 'shore-done' });
-  } else if (e.target.matches?.('input[type="range"], input[type="radio"]') &&
+  if (e.target.matches?.('input[type="range"], input[type="radio"]') &&
       (e.code.startsWith('Arrow') || e.code === 'Space')) {
     e.stopImmediatePropagation();
   }
@@ -508,7 +512,8 @@ Object.defineProperty(window, '__game', {
 Object.defineProperty(window, '__sound', { get: () => ({ state: sound.state, memory: sound.memory(), slowest: sound.slowest(), call: sound.slowestCall(), play: sound.slowestPlay(), level: sound.meter }) });
 function syncSoundScene(now = false) {
   if (!flow) return;
-  soundWhere.state = flow.state === 'paused' || flow.state === 'settings' ? flow.stack[0] ?? flow.state : flow.state;
+  // A screen over the play or over the menu keeps the music of what lies under it.
+  soundWhere.state = OVER.has(flow.state) ? flow.stack[0] ?? flow.state : flow.state;
   soundWhere.level = run?.level;
   soundWhere.step = run?.stepName;
   soundWhere.story = run?.story;
@@ -537,7 +542,8 @@ function listenToSteps(moving) {
   sound.air(air);
 }
 
-const wantsPicture = () => still && flow.state === 'prologue' ? changed || resized : changed || resized || !['paused', 'choosing', 'settings', 'credits', 'confirm'].includes(flow.state) || clock.now() - opened < 500;
+const QUIET = new Set(['paused', 'choosing', 'settings', 'credits', 'confirm']), MOVING = new Set(['menu', 'shore', 'result']);
+const wantsPicture = () => still && flow.state === 'prologue' ? changed || resized : changed || resized || !QUIET.has(flow.state) || clock.now() - opened < 500;
 
 export function advance(ms, draw = true) {
   if (lost || !flow) return;
@@ -559,7 +565,7 @@ export function advance(ms, draw = true) {
   }
   const playing = playable(flow) && !(still && flow.state === 'prologue');
   if (playing && !scene?.bars) rig.turn(turn.x * settings.camera, turn.y * settings.camera);
-  let dt = playing || ['menu', 'shore', 'result'].includes(flow.state) ? real : 0;
+  let dt = playing || MOVING.has(flow.state) ? real : 0;
   const walking = flow.state === 'shore' && scene?.kind === 'shore';            // the scene walks the hero itself
   if ((playing || walking) && run.status !== 'won') {
     pile += real * run.pace;
@@ -669,7 +675,6 @@ async function openLab() {
 }
 (async () => {
   if (params.has('lab')) await openLab();
-  const testing = params.has('lab');
   save = testing ? { seen: params.get('ftue') !== '1', checkpoint: null } : readSave(local);
   settings = testing ? { ...DEFAULTS } : readSettings(local);
   apply(settings);

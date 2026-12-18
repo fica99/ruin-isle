@@ -78,7 +78,8 @@ test('second launch opens the menu and continue restores the checkpoint', () => 
     { type: 'start', level: 'meadow', checkpoint: true }, { type: 'resume', level: 'meadow' }
   ]);
   game.send('pause');
-  assert.deepEqual(game.send('pause-menu', { choice: 'main' }), [{ type: 'focus', state: 'menu' }]);
+  // Leaving play clears the reload mark, so a reload opens the menu again.
+  assert.deepEqual(game.send('pause-menu', { choice: 'main' }), [{ type: 'resume', level: null }, { type: 'focus', state: 'menu' }]);
   assert.deepEqual(game.send('menu', { choice: 'new' }), [{ type: 'focus', state: 'confirm' }]);
   assert.equal(game.flow.back, 'menu');
   assert.deepEqual(game.send('confirm-no'), [{ type: 'focus', state: 'menu' }]);
@@ -94,6 +95,16 @@ test('second launch opens the menu and continue restores the checkpoint', () => 
   assert.equal(game.flow.water.failed, false);
   game.send('loaded');
   assert.equal(game.flow.state, 'prologue');
+  // Continue hands over only a hero that was never played.
+  const fresh = boot({ seen: true });
+  assert.deepEqual(fresh.send('menu', { choice: 'continue' }), [
+    { type: 'start', level: 'meadow', from: 'shore', keep: true }, { type: 'resume', level: 'meadow' }
+  ]);
+  fresh.send('pause');
+  fresh.send('pause-menu', { choice: 'main' });
+  assert.deepEqual(fresh.send('menu', { choice: 'continue' }), [
+    { type: 'start', level: 'meadow', from: 'shore' }, { type: 'resume', level: 'meadow' }
+  ]);
 });
 
 test('skip works from every step of the prologue and from its pause and settings', () => {

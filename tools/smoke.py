@@ -58,7 +58,7 @@ def boot(page, url, _extra_context):
 
 
 def ftue(page, url, _extra_context):
-    load(page, url, second=False, timeout=30000)
+    load(page, url, second=False, timeout=90000)   # the shore is 9 s of game time; a software card is slow
     assert page.evaluate('() => __game.state') == 'menu'
     assert page.evaluate("() => JSON.parse(localStorage.getItem('ruin-isle.save')).ftue") == 'seen'
 

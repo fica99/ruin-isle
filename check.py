@@ -524,7 +524,8 @@ def check_second(browser, url, out):
     assert states == ['loading', 'menu'], states
     page.get_by_role('button', name='New Game', exact=True).click()
     wait_state(page, 'confirm', timeout=3000)
-    assert page.locator('#confirm-yes').evaluate('el => el === document.activeElement')
+    # The safe answer has the focus: Enter must not wipe a save by accident.
+    assert page.locator('#confirm-no').evaluate('el => el === document.activeElement')
     page.wait_for_timeout(500)
     page.keyboard.press('Escape')
     wait_state(page, 'menu', timeout=3000)
@@ -540,6 +541,8 @@ def check_second(browser, url, out):
     page.wait_for_timeout(500)
     page.locator('#settings .back').click()
     wait_state(page, 'menu', timeout=3000)
+    # Back gives the focus to the button that opened the panel.
+    assert page.locator('#menu [data-choice="settings"]').evaluate('el => el === document.activeElement')
     page.reload()
     wait_state(page, 'menu')
     page.wait_for_timeout(1000)
