@@ -36,4 +36,5 @@ Cost (counted, not measured)
 24. FIXED: grass vertices on bare ground, MSAA depth resolve, discard in every material, floor casting shadows, cloud texture 44 MB on phones, full render while paused. Still there: unused animation clips (about 50 KB).
 25. measured: no real iPhone was measured. Speed is known on a PC and on a Mac M1 (Chrome and Playwright WebKit, which is not Safari).
 26. read: two tabs write the save in two steps (counter, then save); localStorage has no transaction, so two tabs writing in the same instant may both pass the check. The later write wins; the window is a few microseconds. (Final Review 2, N13)
+27. read: Частота экрана, которая падает (240 → 120 или 60, 60 → 48), при дрожи отметок времени от 2 мс иногда не распознаётся. Тогда картинка падает до 55 % и до 30 кадров в секунду, пока не начнётся новое место. Причина: при такой дрожи проба частоты обманывается. Нужна новая проба, это больше 30 строк. (Final Review 2, N16)
 Fixed in this round: start hitch, quality drop for good, blank frame on a quality step, phone limit 34 ms, off-centre stick blocking the keyboard.
