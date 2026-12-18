@@ -482,7 +482,7 @@ class Session:
         self.lab('advance', 0)
         self.serial += 1
         path = OUT / f'look-{self.serial:03}.png'
-        self.page.screenshot(path=str(path), scale='css', timeout=15000)
+        self.page.screenshot(path=str(path), scale='css', timeout=60000)  # a software card is slow
         for old in self.pictures()[:-200]:
             old.unlink()
         return str(path)

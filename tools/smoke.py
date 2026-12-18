@@ -119,7 +119,8 @@ def chest(page, url):
 
 
 def speed(page, url):
-    page.goto(url + '?lab=bench&short', wait_until='commit')
+    # The fixed lowest tier skips measuring the card, which takes minutes on a software one; speed is not judged here.
+    page.goto(url + '?lab=bench&short&quality=0', wait_until='commit')
     wait(page, '() => ["ready", "done"].includes(window.__speed?.state)', timeout=60000)
     if page.evaluate('() => __speed.state') == 'ready':
         page.get_by_role('button', name='Measure speed', exact=True).press('Enter')
