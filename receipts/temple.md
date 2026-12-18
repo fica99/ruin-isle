@@ -117,3 +117,37 @@ Bounds that had to move with these values:
 - `ebc5fc0..580a054` was read only by fix-delta reads.
 - The fixes of the last read, `580a054..c0124bf`, were read by nobody.
 
+## Lane temple: speed on the Mac after the art pass (updates the receipt above)
+
+- **Head:** `c0124bf`. Mac M1, `tools/bench.py` run on the Mac itself, temple route (stairs, court, Shadow).
+- **Meadow route** on the same build, for comparison.
+- **Lamps:** 8, on every tier. No tier row was needed (see the verdict).
+
+### Temple route
+
+| Device | Size | Tier and picture | Missed | p95 | Longest frame in each part |
+|---|---|---|---|---|---|
+| Chrome | 1440x900@2 | 2, 1788x1118, full | 0.00% | 16.8 ms | 16.8 ms |
+| Chrome | 430x932@3 | 1, 679x1472, full | 0.00% | 16.8 ms | 16.8 ms |
+| WebKit | 1440x900@2 | 2, 1788x1118, full | 0.15-0.30% | 19 ms | 24-39 ms |
+| WebKit | 430x932@3 | 1, 679x1472, full | 0.00-0.15% | 18 ms | 20-29 ms |
+
+### Meadow route, same build, for comparison
+
+| Device | Size | Tier and picture | Missed | p95 | Longest frame in each part |
+|---|---|---|---|---|---|
+| Chrome | 1440x900@2 | 2, 1788x1118 | 0% | 16.7 ms | 16.8 ms |
+| WebKit | 1440x900@2 | 2, 1788x1118 | 0-0.33% | 18-19 ms | 24-44 ms |
+| WebKit | 430x932@3 | 1, 679x1472 | 0-0.55% | 18 ms | 23-40 ms |
+
+### Verdict
+- The temple gets the same tier and the same full picture size as the meadow on every device.
+- Missed frames are under 0.5% in every temple part.
+- No frame is over 50 ms after the first second of a part.
+- The one long frame is in the first second of the route's first part: 150 ms in Chrome desktop, 117 ms in Chrome phone. The meadow route shows the same 150 ms at its start, so it is the route's start and not the temple.
+
+### Not measured
+- A real iPhone, by the person's rule.
+- Playwright WebKit is not Safari.
+- The phone sizes are emulated.
+
