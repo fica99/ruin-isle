@@ -19,7 +19,12 @@ export function createSound({ music = .8, effects = .8 } = {}) {
   const placed = {}, flash = { variant: 0 }, flashes = new Set();
   const random = randomFrom(0x4d9c3117);
   let total = 0, foot = 0, stepUntil = -Infinity, lastHit = -Infinity, far = 1, surface, level;
-  let slowestCall = 0;
+  // The longest single call, and the longest once every buffer is ready (what play costs).
+  let slowestCall = 0, slowestPlay = 0;
+  function took(ms) {
+    slowestCall = Math.max(slowestCall, ms);
+    if (queue.done()) slowestPlay = Math.max(slowestPlay, ms);
+  }
   engine.volume({ music, effects });
 
   function unlock(trusted = false) {
@@ -39,7 +44,7 @@ export function createSound({ music = .8, effects = .8 } = {}) {
   function event(e, ear) {
     const since = performance.now();
     try { playEvent(e, ear); }
-    finally { slowestCall = Math.max(slowestCall, performance.now() - since); }
+    finally { took(performance.now() - since); }
   }
   function playEvent(e, ear) {
     if (e.type === 'broken') scene('silence', immediate);
@@ -78,7 +83,7 @@ export function createSound({ music = .8, effects = .8 } = {}) {
   function air(state) {
     const since = performance.now();
     try { playAir(state); }
-    finally { slowestCall = Math.max(slowestCall, performance.now() - since); }
+    finally { took(performance.now() - since); }
   }
   function playAir({ moving, ground, surface: groundType, time }) {
     if (surface !== groundType) {
@@ -115,6 +120,6 @@ export function createSound({ music = .8, effects = .8 } = {}) {
   }
   return { unlock, scene, event, air, hidden, reset,
     get state() { return engine.state; },
-    slowestCall: () => slowestCall,
+    slowestCall: () => slowestCall, slowestPlay: () => slowestPlay,
     volume: engine.volume, paused: engine.paused, meter: engine.meter, memory: engine.memory, slowest: queue.slowest, settled: queue.settled };
 }

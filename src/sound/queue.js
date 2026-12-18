@@ -118,5 +118,5 @@ export function createQueue(engine, onReady) {
       start();
     });
   }
-  return { start, drain, prioritize, terrain, settled, slowest: () => longest };
+  return { start, drain, prioritize, terrain, settled, done: () => !jobs.size && !running, slowest: () => longest };
 }
