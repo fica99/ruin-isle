@@ -1,7 +1,6 @@
 // Light and motion that belongs to no body: warnings, sparks, leaves, dust and drifting seeds.
 import * as THREE from 'three';
 import { NOISE, WORLD, defaultWorld, shared, stone, world } from './light.js';
-import { SEA, ground as templeGround } from '../levels/temple/land.js';
 
 export const heroCues = new WeakMap(), fireCuts = new WeakMap(), bladePoses = new WeakMap();
 
@@ -378,7 +377,7 @@ export function makeEffects() {
         case 'crash': dust(e.x, y, e.z, 16, 3.4, .8); this.stones(e.x, y, e.z, 10); break;
         case 'spawn': if (e.enemyType !== 'shade') dust(e.x, y, e.z, 9, 1.8, .5); break;
         case 'crumble': {
-          const north = e.z - .65, height = ground(e.x, north) ?? templeGround.height(e.x, north);
+          const north = e.z - .65, height = ground(e.x, north) ?? stage.floor(e.x, north);   // the stairs there may be gone already
           dust(e.x, height, e.z, 10, 3.6, .55, SLATE);
           for (let i = 0; i < 6; i++) bits.add('crumb', e.x + rand(-3.3, 3.3), height, e.z, {
             vx: rand(-.9, .9), vy: rand(-.6, .9), vz: rand(.3, 2), size: rand(.14, .37), life: rand(.65, 1.1), color: SLATE, fall: 12, spin: rand(-9, 9)
@@ -406,9 +405,9 @@ export function makeEffects() {
         }
         case 'sea':
           sea.group.visible = true;
-          sea.group.position.set(e.x, SEA + .08, e.z);
+          sea.group.position.set(e.x, stage.sea + .08, e.z);
           sea.age.value = 0;
-          burst(20, a => bits.add('dust', e.x, SEA + .18, e.z, {
+          burst(20, a => bits.add('dust', e.x, stage.sea + .18, e.z, {
             vx: Math.cos(a) * rand(1, 3), vy: rand(2.7, 7), vz: Math.sin(a) * rand(1, 3), size: rand(.13, .32), grow: .65, life: rand(.4, .85), color: FOAM, fall: 12
           }));
           break;

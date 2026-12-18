@@ -1,22 +1,20 @@
 // The night temple of the prologue: stairs that crumble behind you, a court, a terrace over the sea, the door and the Shadow.
 import * as THREE from 'three';
 import { createRun, step } from '../../../sim.js';
-import { ground as land, SEA, SPOTS, STAIRS } from '../../../levels/temple/land.js';
+import { ground as land, SEA, STAIRS } from '../../../levels/temple/land.js';
 import { makeSky } from '../../sky.js';
 import { makeShaft } from '../../effects.js';
 import { air } from '../../mood.js';
 import { makeFires } from './fire.js';
 import { makeStorm } from './storm.js';
 import { makeShots } from './shots.js';
-import { GATES, layout } from './layout.js';
+import { GATES, ISLAND, layout } from './layout.js';
 import { byPiece, instances, kitGeometry } from './place.js';
 import { camera } from './camera.js';
 import { mood } from './mood.js';
 
 export const files = ['temple', 'raider'];
 export const foes = { shade: 2, shadow: 1 };
-// The island far to the south-east, seen from the terrace: where its four fires burn. [x, z, height of the fire's foot]
-const ISLAND = [[150, 70, 14], [235, 10, 22], [300, 115, 18], [190, 175, 9]];
 // The temple's four lights, in the order they die: the left tower, the right tower, the dome, the door.
 const LIGHTS = [[38, 63.6, -158, 7, 120], [66, 63.6, -158, 7, 120], [52, 61.6, -168, 10, 160], [52, 33.6, -152.4, 6, 12]];
 // Rain, sea and the sky's reflection on stone that faces up: wet, it catches the cold light and every flash.
@@ -24,7 +22,7 @@ const WET = /* glsl */`
 float wet = smoothstep(.55, .95, n.y) * (.55 + .45 * vnoise(vAt.xz * .8));
 vec3 sky = skyColor(normalize(reflect(-v, n) + vec3(0., .05, 0.)));
 outgoingLight += sky * wet * (.10 + .55 * pow(1. - max(dot(n, v), 0.), 4.)) * ao;`;
-export const PIECES = ['court', 'doorcourt', 'front', 'tower_left', 'tower_right', 'dome', 'lip'];
+export const PIECES = ['court', 'doorcourt', 'front', 'tower_left', 'tower_right', 'dome', 'lip_south', 'lip_north'];
 const METRES = STAIRS.south - STAIRS.lip;
 const NIGHT = 0x9aa3b8;                                 // the stone's own colour under a cold night
 
@@ -66,7 +64,8 @@ export async function build(kit, { temple: file }, breathe) {
   }
   const placed = layout();
   for (const list of [placed.steps, placed.flags, placed.walls, placed.copes, placed.rocks, placed.braziers, placed.posts]) {
-    for (const [piece, stones] of Object.entries(byPiece(list))) group.add(instances(shape(piece), list === placed.rocks ? cliff : rock, stones, piece !== 'k_rock0' && list !== placed.flags));
+    for (const [piece, stones] of Object.entries(byPiece(list))) // Floors and the mountain's rocks take shadows but cast none: the shadow pass stays small on a phone.
+    group.add(instances(shape(piece), list === placed.rocks ? cliff : rock, stones, list !== placed.rocks && list !== placed.flags));
     await breathe();
   }
   for (const [piece, stones] of Object.entries(byPiece(placed.crumbling))) {
@@ -113,7 +112,6 @@ export async function build(kit, { temple: file }, breathe) {
   const { court } = GATES, slab = new THREE.Mesh(shape('k_flag1'), rock);
   slab.scale.set(court.hx * 2, court.tall / .3, court.hz * 2);
   slab.castShadow = slab.receiveShadow = true;
-  group.add(slab);
   let sunk = 1, smoke = 0;
   group.add(fires.mesh);
   const beams = LIGHTS.map(([x, y, z, width, tall]) => {
@@ -133,7 +131,7 @@ export async function build(kit, { temple: file }, breathe) {
   group.updateMatrixWorld(true);
   group.traverse(o => { o.matrixAutoUpdate = o.matrixWorldAutoUpdate = false; });
   const storm = makeStorm(kit.cue);
-  group.add(storm.group);
+  group.add(storm.group, slab);                         // these two move, so they keep their own matrices
   // The mood as built, so that each dead fire can take one step colder from it.
   const base = Object.fromEntries(['sunlight', 'skylight', 'horizonSun', 'middleSun'].map(key => ['u' + key[0].toUpperCase() + key.slice(1), new THREE.Vector3(...mood[key])]));
   const colder = new THREE.Vector3();
@@ -156,7 +154,7 @@ export async function build(kit, { temple: file }, breathe) {
     picture('shadow', 120, [44, 37, -130], [52, 38, -146], 50)
   ];
   return {
-    name: 'temple', group, mood, camera, views, reach: 40, shot: makeShots(),
+    name: 'temple', group, mood, camera, views, reach: 40, shot: makeShots(), sea: SEA, floor: land.height,
     ground: (x, z) => shown && land.hole(x, z, shown) ? null : land.height(x, z),
     reset(run) {
       shown = null;
@@ -167,33 +165,35 @@ export async function build(kit, { temple: file }, breathe) {
       for (let i = 0; i < lights.length; i++) lights[i] = run.story?.lights?.[i] ?? 1;
       coldShown = -1;
     },
-    dispose() { sky.dispose(); fires.dispose(); storm.dispose(); for (const geometry of Object.values(shapes)) geometry.dispose(); for (const mesh of group.children) if (mesh.isInstancedMesh && mesh.material === falling) mesh.geometry.dispose(); },
+    dispose() { sky.dispose(); },                     // view.js frees every geometry and material under group
     event() {},
     update(run, frame) {
       readLost(run);
       sunk = run.gates.court === 'open' ? Math.min(1, sunk + frame.real / 1.6) : 0;
       slab.position.set(court.x, land.height(court.x, court.z) + court.tall * (1 - sunk * sunk) - .02, court.z);
-      slab.updateMatrix();
-      slab.updateMatrixWorld();
       slab.visible = sunk < 1;
       smoke = run.gates.smoke === 'shut' ? Math.min(1, smoke + frame.real / 1.2) : Math.max(0, smoke - frame.real);
       for (let i = 0; i < 4; i++) fires.values[smokeAt + i] = smoke;
       uniforms.uTick.value = run.tick + (frame.mix ?? 1);
+      parts.lip_south.visible = !(lost[METRES - 1] < uniforms.uTick.value - 40);   // the near lip goes with the last metre
       const { story } = run, dt = frame.real, life = fires.values;
       // A dying fire sinks in a second and a half and leaves smoke for a few more.
+      let moved = false;
       for (let i = 0; i < island; i++) {
+        moved ||= life[first + i] !== burn[i] || burn[i] > 0 && burn[i] < 1;
         const want = story.fires?.[i] ?? 1;
         burn[i] = want ? 1 : Math.max(0, burn[i] - dt / 1.5);
         life[first + i] = burn[i];
-        life[first + island + i] = burn[i] * (.7 + .3 * Math.sin(frame.time * 9 + i));
+        life[first + island + i] = burn[i];
         life[first + island * 2 + i] = want ? 0 : Math.min(1, burn[i] * 3) * .4 + Math.max(0, 1 - Math.abs(1 - burn[i] - .3) * 1.3) * .8;
       }
-      fires.changed();
+      if (moved) fires.changed();
       for (let i = 0; i < lights.length; i++) {
         lights[i] = story.lights?.[i] ? 1 : Math.max(0, lights[i] - dt / .6);
         beams[i].uniforms.uPower.value = 2 * lights[i] * lights[i];
       }
-      cold = (story.fires ?? []).filter(f => !f).length;
+      cold = 0;
+      for (const fire of story.fires) if (!fire) cold++;
       if (cold !== coldShown) {
         coldShown = cold;
         const k = 1 - cold * .07;

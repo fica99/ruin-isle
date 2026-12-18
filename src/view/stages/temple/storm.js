@@ -52,7 +52,7 @@ function makeBolt() {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
   geometry.setIndex(index);
-  const material = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 2.4, 3), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+  const material = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 2.4, 3), side: THREE.DoubleSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.visible = false;
   mesh.frustumCulled = false;

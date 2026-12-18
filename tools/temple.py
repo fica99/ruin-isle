@@ -37,10 +37,10 @@ for i in range(3):
     s.done()
 for i in range(3):
     s = Stone(f'k_wall{i}')
-    s.block(0, 0, 0, 1.1, .62, .9, bevel=.08 + .02 * i, rough=.05, cuts=1)
+    s.block(0, 0, 0, 1.1, .62, .9, bevel=.08 + .02 * i, rough=.05)
     s.done()
 s = Stone('k_cope')
-s.block(0, 0, 0, 1.3, .32, 1.1, bevel=.1, rough=.03, cuts=1, tint=.8)
+s.block(0, 0, 0, 1.3, .32, 1.1, bevel=.1, rough=.03, tint=.8)
 s.done()
 for i in range(3):
     s = Stone(f'k_rock{i}')
@@ -152,8 +152,8 @@ s.block(dx, y0 + 27.4, FRONT - 15, 2.4, 1.6, 2.4, bevel=0, rough=0, tint=0, glow
 s.done()
 
 # ---------------------------------------------------------------- the broken edge of the hole at the second landing
-s = Stone('lip')
 for edge_z, facing in ((-97, -1), (-99.2, 1)):
+    s = Stone('lip_south' if facing < 0 else 'lip_north')
     for k in range(9):
         x = -4.2 + (k + .5) * 8.4 / 9
         bite = R.uniform(.05, .45)
@@ -164,7 +164,7 @@ for edge_z, facing in ((-97, -1), (-99.2, 1)):
     for side in (-1, 1):       # rubble heaped at both ends of each lip, where nobody walks
         for i in range(3):
             s.rock(side * R.uniform(3.6, 4.4), 26 + .1, edge_z + facing * R.uniform(.2, .8), R.uniform(.25, .45), R.uniform(.2, .35), R.uniform(.25, .4), detail=1, rough=.3)
-s.done()
+    s.done()
 
 material = bpy.data.materials.new('stone')
 for thing in made:

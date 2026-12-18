@@ -6,8 +6,13 @@ export const RISE = .18;
 // [z from, z to, y from, y to, half width]
 export const FLIGHTS = [[-10, -46, 0, 13, 3.6], [-56, -92, 13, 26, 3.6], [-108, -124, 26, 32, 3.6]];
 // [x from, x to, z from, z to]: the parts paved with flagstones; their floor is the level's height
+// The landing before the hole crumbles with the second flight; the terrace runs on into the door court.
 export const FLOORS = [[-5.5, 5.5, -10, 10], [-4.6, 4.6, -56, -46], [-4.2, 4.2, -97, -92], [-4.2, 4.2, -108, -99.2],
-  [-3.6, 3.6, -128, -124], [9, 41, -138.2, -131.8]];
+  [-3.6, 3.6, -128, -124], [9, 45, -138.2, -131.8]];
+// The metre of crumbling a point of the stairs belongs to (story.lost is indexed by it), or -1.
+export const metreOf = z => z < STAIRS.south && z > STAIRS.lip ? Math.min(Math.floor(STAIRS.south - z), STAIRS.south - STAIRS.lip - 1) : -1;
+// The island far to the south-east, seen from the terrace: where its four fires burn. [x, z, height of the fire's foot]
+export const ISLAND = [[150, 70, 14], [235, 10, 22], [300, 115, 18], [190, 175, 9]];
 const STONE = 1.2;
 // The gates as the level has them (colliders of land.js), and how tall the court's slab stands when shut.
 export const GATES = { court: { x: 9.6, z: -135, hx: .4, hz: 3.6, tall: 2.6 }, smoke: { x: 39.6, z: -135, hx: .4, hz: 3.6 } };                                   // width of a step stone
@@ -47,15 +52,16 @@ export function layout() {
       const a = cuts[k], b = cuts[k + 1];
       const s = stone(`k_step${pick(3)}`, (a + b) / 2 + (r() - .5) * .03, t.y - r() * .015, t.z + (r() - .5) * .02,
         (b - a) / STONE * (1 + r() * .01), 1, t.depth / .5 * 1.01, (r() - .5) * .02);
-      if (t.crumbles) crumbling.push({ ...s, metre: Math.min(Math.floor(STAIRS.south - t.z), STAIRS.south - STAIRS.lip - 1) });
+      if (t.crumbles) crumbling.push({ ...s, metre: metreOf(t.z) });
       else steps.push(s);
     }
   });
   for (const [x0, x1, z0, z1] of FLOORS) {
     const nx = Math.round(x1 - x0), nz = Math.round(z1 - z0), w = (x1 - x0) / nx, d = (z1 - z0) / nz;
     for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) {
-      const x = x0 + w * (i + .5), z = z0 + d * (k + .5);
-      flags.push(stone(`k_flag${pick(3)}`, x, ground.height(x, z) - r() * .02, z, w * 1.005, 1, d * 1.005, (r() - .5) * .02));
+      const x = x0 + w * (i + .5), z = z0 + d * (k + .5), s = stone(`k_flag${pick(3)}`, x, ground.height(x, z) - r() * .02, z, w * 1.005, 1, d * 1.005, (r() - .5) * .02);
+      if (metreOf(z) >= 0) crumbling.push({ ...s, metre: metreOf(z) });
+      else flags.push(s);
     }
   }
   // Cheeks along both sides of each flight and landing: two courses that follow the slope, a coping on top.
@@ -99,7 +105,7 @@ export function layout() {
     cliff(SPOTS.doorCourt.x + Math.sin(a) * 12.5, SPOTS.doorCourt.z + Math.cos(a) * 12.5, 33.5, [Math.sin(a), Math.cos(a)]);
   }
   for (let x = 12; x < 41; x += 5) cliff(x, -131, ground.height(x, -135), [0, 1]);
-  for (let x = 12; x < 41; x += 5) rocks.push(stone(`k_rock${pick(3)}`, x, 34 + r() * 2, -142.5 - r() * 2, 5, 5 + r() * 3, 4.5, r() * 6.3));
+  for (let x = 12; x < 38; x += 5) rocks.push(stone(`k_rock${pick(3)}`, x, 34 + r() * 2, -144.5 - r() * 2, 3.2, 4.5 + r() * 2.5, 3.2, r() * 6.3));
   // Braziers on the landings and round the courts.
   // They stand on the cheeks and rims, never where the level lets you walk.
   const rim = (c, radius, a) => [c.x + Math.sin(a) * radius, c.z + Math.cos(a) * radius];

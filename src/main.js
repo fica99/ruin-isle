@@ -217,7 +217,7 @@ function begin(first, part) {
   const step = part?.step ?? startStep;
   run = createRun({ seed: part?.seed ?? (first ? run.seed : fixedSeed ?? newSeed()), level: part?.level ?? level, step, firstVisit: !part && !visited });
   visited = true;
-  if (!lab) try { localStorage.setItem(visitKey, 'yes'); } catch { /* private mode */ }
+  if (!lab && run.level === 'meadow') try { localStorage.setItem(visitKey, 'yes'); } catch { /* private mode */ }   // the meadow's first visit is its own
   started = true;
   pile = 0;
   hearts = '';
@@ -261,7 +261,7 @@ function happen(events) {
       case 'offer': openCards(); break;
       case 'wave': announce(e.index === 1 ? 'The court closes.' : 'More come.'); break;
       case 'wake': play('warden'); announce('The Warden wakes.'); break;
-      case 'tired': announce('The Warden is tired.'); break;
+      case 'tired': announce(run.level === 'meadow' ? 'The Warden is tired.' : 'The Shadow opens.'); break;
       case 'retry': view.reset(run, false); hearts = ''; bossSeen = 1; break;
       case 'won': if (run.level === 'meadow') play('ending'); else result(); break;   // the shell takes the temple's end to the shore
     }

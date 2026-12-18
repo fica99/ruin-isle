@@ -2,18 +2,25 @@
 // They lean the camera; until the last blow the player's own hand still steers the hero.
 import * as THREE from 'three';
 import { clamp, smoothstep } from '../../../geometry.js';
-import { SEA, SPOTS } from '../../../levels/temple/land.js';
+import { SEA } from '../../../levels/temple/land.js';
+import { ISLAND } from './layout.js';
 
 const TEMPLE = new THREE.Vector3(30, 44, -140);          // between the near towers and the dome, seen from the stairs
-const ISLAND = [[150, 70], [235, 10], [300, 115], [190, 175]];
 const swell = (t, a, b, c, d) => smoothstep(a, b, t) * (1 - smoothstep(c, d, t));
 const ease = (value, goal, rate, dt) => value + (goal - value) * (1 - Math.exp(-rate * dt));
+// The hand wins: a shot that looks far off the way the player steers gives way, so forward stays forward on screen.
+const agrees = (eye, at, to) => {
+  const dx = to.x - at.x, dz = to.z - at.z, d = Math.hypot(dx, dz) || 1;
+  return smoothstep(.35, .8, (dx * Math.sin(eye.yaw) + dz * Math.cos(eye.yaw)) / d);
+};
 
 export function makeShots() {
   const at = new THREE.Vector3(), to = new THREE.Vector3();
   let on = 0;
-  /** Sets rig.shot from the run. `hero` is the drawn position of the hero. */
-  return function shot(run, rig, hero, real, calm) {
+  let last = null;
+  /** Sets eye.shot from the run. `hero` is the drawn position of the hero. */
+  return function shot(run, eye, hero, real, calm) {
+    const rig = eye.shot;
     const { stepName: step, stepTick: t, story } = run, h = run.hero;
     let want = 0, lens = 48;
     if (step === 'climb' && run.tick < 200) {
@@ -42,10 +49,10 @@ export function makeShots() {
         to.set(shadow.x, hero.y + 2 + 4.5 * smoothstep(.1, .8, k), shadow.z);
         lens = 42;
       } else if (shadow && shadow.move === 'last' && (shadow.state === 'tell' || shadow.state === 'strike')) {
-        // The last blow, slowly: from the side, both of them in the picture.
+        // The last blow, slowly: low behind the hero's shoulder, both of them in the picture.
         want = .85;
         const sx = shadow.x - hero.x, sz = shadow.z - hero.z, d = Math.hypot(sx, sz) || 1;
-        at.set(hero.x - sz / d * 5 - sx / d * 2.5, hero.y + 1.6, hero.z + sx / d * 5 - sz / d * 2.5);
+        at.set(hero.x - sz / d * 2.6 - sx / d * 5, hero.y + 1.6, hero.z + sx / d * 2.6 - sz / d * 5);
         to.set((hero.x + shadow.x) / 2, hero.y + 2.6, (hero.z + shadow.z) / 2);
         lens = 38;
       }
@@ -57,6 +64,9 @@ export function makeShots() {
       to.set(hero.x + (52 - hero.x) * .35 * (1 - near), hero.y + (52 - hero.y) * .4 * (1 - near), hero.z + (-160 - hero.z) * .35 * (1 - near));
       lens = 34 + near * 8;
     }
+    if (step !== 'fall') want *= agrees(eye, at, to);
+    // A run shown afresh (load, retry, restore) starts where its beat is, not where the last one left the eye.
+    if (run !== last) { last = run; on = want; }
     on = calm ? (want > .3 ? Math.min(want, .85) : 0) : ease(on, want, 3.2, real);
     rig.on = on;
     if (on < .001) return;

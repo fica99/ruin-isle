@@ -575,7 +575,7 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
     follow(run, mix, real, calm) {
       if (!show) return;
       place(run, mix);
-      stage.shot?.(run, rig.shot, at, real, calm);         // a stage's own short shots, from the run's beats
+      stage.shot?.(run, rig, at, real, calm);              // a stage's own short shots, from the run's beats
       rig.update(run, at.x, at.y, at.z, real, calm);
     },
     render(run, mix, dt, real, calm) {
