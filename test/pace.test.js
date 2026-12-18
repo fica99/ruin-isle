@@ -61,6 +61,7 @@ test('rounded and jittery stamps give the screen rate and draw cadence', () => {
       const steady180 = createPace();
       let pictures = 0;
       for (let i = 0; i < 180 * 12; i++) if (steady180.tick(Math.round(i * 1000 / 180 + (i % 4 === 0 ? -2 : 2))).draw && i >= 360) pictures++;
+      assert.equal(steady180.rate, 180);
       assert.equal(steady180.every, 2);
       assert.equal(pictures, 900);
     }

@@ -108,7 +108,7 @@ export function createPace({ sharp = false } = {}) {
     const longer = estimate > period + drift && steady(10, period);
     // A browser that catches up after a lag gives a few short steps too: believe a run of clearly short ones, or a long sample.
     const quick = steady(10, 0, period * .8), long = sampled(32);
-    const shorter = (known(quick) && quick) || (long < period * .9 && known(long) && long);
+    const shorter = (known(quick) && quick) || (long < period * .97 && known(long) && Math.abs(refreshPeriod(long) - period) > period * .03 && long);
     if (shorter || (!drawing && longer && known(longer))) {
       setPeriod(shorter || longer);
     } else if (drawing && clock >= nextProbe &&
@@ -122,7 +122,7 @@ export function createPace({ sharp = false } = {}) {
       // A longer sample rejects the endpoint jitter of short estimates at high rates.
       const measured = steady(32);
       if (measured && Math.abs(measured - period) <= drift) {
-        period += .2 * (refreshPeriod(measured, .008) - period);
+        period += .2 * (refreshPeriod(measured, .02) - period);
         if (every !== drawEvery()) cadence();
       }
     }
@@ -232,19 +232,20 @@ export function createPace({ sharp = false } = {}) {
       distances[sampleCount++ % distances.length] = gap;
       // Refreshes this picture came late, by the screen's phase. An early callback since pays one back: browsers
       // that hand out callbacks late and then catch up lose no picture. One late refresh stays pending, more are lost.
-      // One late refresh stays open while the time of the stamps can still pay it back (a browser that catches up
-      // loses nothing); it is lost when a second one comes or after 30 pictures. A long gap is lost whole.
+      // Late time stays open while the stamps can still pay it back (a browser that catches up loses nothing); what
+      // is still owed 30 pictures later was lost. A gap of two late refreshes or more is lost whole at once.
       const late = Math.max(0, slots - every), owed = late - early;
-      lag = Math.max(-period, lag + gap - every * period);
-      if (waited && lag <= period / 2) waited = 0;
-      if (late >= 2) { missed += late; lag = waited = 0; }
-      else if (late) { if (waited) { missed++; lag -= period; } waited = 1; }
-      else if (waited && ++waited > 30) { missed++; lag -= period; waited = 0; }
+      lag = Math.max(-period, (Math.abs(lag) < period * .8 ? lag * .99 : lag) + gap - every * period);     // a rate a hair off must not add up
+      if (late >= 2) { missed += late; lag -= late * period; }
+      if (lag <= period / 2) waited = 0;
+      else if (++waited > 30) { const lost = Math.round(lag / period); missed += lost; lag -= lost * period; waited = 0; }
       longest = Math.max(longest, late);
       adjust(owed);
     }
     lastDraw = now;
     // A refresh too many, owed to jitter, is kept for the next picture.
+    // What a picture's carry leaves out, an early callback must not pay back later.
+    if (every > 1) spare = Math.max(0, spare - Math.max(0, slots - every - carry(slots)));
     slots = fresh ? 0 : carry(slots);
     early = 0;
     return frame;
