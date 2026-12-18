@@ -833,7 +833,7 @@ def start(options):
         while time.monotonic() < until and child.poll() is None:
             current = session_info()
             if current and current.get('launch') == options['launch']:
-                return ask(current, 'look', {}, timeout=20)
+                return ask(current, 'look', {}, timeout=90)  # the first picture is slow on a software card
             time.sleep(.15)
         if child.poll() is None:
             child.terminate()

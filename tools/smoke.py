@@ -144,7 +144,7 @@ def lab():
         assert not result.returncode, result.stdout + result.stderr
         return result.stdout
 
-    def play(*args, timeout=30):
+    def play(*args, timeout=90):
         reply = json.loads(run([sys.executable, 'tools/play.py', *args, '--json'], timeout))
         assert not reply.get('new_errors'), reply
         return reply
@@ -161,7 +161,7 @@ def lab():
         look = play('look')
         assert look['look'].startswith('meadow / grass') and Path(look['picture']).stat().st_size > 0, look
         before = play('state', 'hero.y')['state']
-        moved = play('do', 'forward 0.5, jump, strike', timeout=60)
+        moved = play('do', 'forward 0.5, jump, strike', timeout=120)
         assert moved['message'] == 'Advanced 42 frames (0.70 s).' and 'Jumped' in moved['happened'], moved
         after = play('state', 'hero.y')['state']
         assert math.isfinite(after) and after > before, (before, after)
