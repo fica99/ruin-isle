@@ -9,7 +9,6 @@ import { DT, choose, createRun, checkpoint, dropPresses, step } from './sim.js';
 import { CARDS } from './cards.js';
 import { LEVELS } from './levels/index.js';
 import { FLOOR, PLACES, height } from './levels/meadow/land.js';
-import { STAGES } from './view/stages/index.js';
 import { createFlow, next, playable } from './app/flow.js';
 import { readSave, writeSave, readResume, writeResume } from './app/save.js';
 import { DEFAULTS, clean, readSettings, writeSettings } from './app/settings.js';
@@ -307,18 +306,7 @@ function loadStart(stage) {
   if (flow.resume === 'meadow' && flow.checkpoint) return { level: stage, checkpoint: true };
   return { level: stage, from: 'shore' };
 }
-// Remove this bridge when the temple stage is restacked.
-function noTemple(stage) {
-  if (stage !== 'temple' || STAGES.temple) return false;
-  queueMicrotask(() => {
-    if (lost || flow.stage !== stage) return;
-    send({ type: 'loaded' });
-    send({ type: 'won', level: 'temple' });
-  });
-  return true;
-}
 async function loadStage(stage) {
-  if (noTemple(stage)) return;
   const id = ++loadId;
   loading = true;
   done = -1;
@@ -407,7 +395,7 @@ function happen(events) {
       case 'offer': openCards(); break;
       case 'wave': announce(e.index === 1 ? 'The court closes.' : 'More come.'); break;
       case 'wake': play('warden'); announce('The Warden wakes.'); break;
-      case 'tired': announce('The Warden is tired.'); break;
+      case 'tired': announce(run.level === 'meadow' ? 'The Warden is tired.' : 'The Shadow opens.'); break;
       case 'retry': view.reset(run, false); sound.reset(); syncSoundScene(true); hearts = ''; bossSeen = 1; break;
       case 'checkpoint': send({ type: 'checkpoint', value: checkpoint(run) }); break;
       case 'won': if (run.level === 'temple') send({ type: 'won', level: 'temple' }); else play('ending'); break;
@@ -501,16 +489,16 @@ Object.defineProperty(window, '__game', {
     const state = flow?.state ?? 'loading', focus = screens.focusIndex;
     if (!run) return { state };
     const { stepName, status, hero, enemies, marks, gates, cards, offer, stats, tick, seed, lastHit } = run;
-    const { mirrors, beam, chests, solved, wave } = run.story;
+    const { mirrors, beam, chests, solved, wave, crumble } = run.story;
     return structuredClone({
-      state, step: stepName, status, tick, seed, hero, hearts: hero.hearts, marks, mirrors, beam, gates, chests, cards, offer, stats, solved, wave, lastHit, focus, canPick: canPick(), device: input.device, scene: scene?.kind ?? null, locked: input.locked,
+      state, step: stepName, status, tick, seed, hero, hearts: hero.hearts, marks, mirrors, beam, gates, chests, cards, offer, stats, solved, wave, crumble, lastHit, focus, canPick: canPick(), device: input.device, scene: scene?.kind ?? null, locked: input.locked,
       enemies: enemies.map(({ id, type, x, z, hp, state: s, stateTick, stateTicks, move, radius, fx, fz }) => ({ id, type, x, z, hp, state: s, stateTick, stateTicks, move, radius, fx, fz })),
       camera: { yaw: rig.yaw, pitch: rig.pitch, x: rig.camera.position.x, y: rig.camera.position.y, z: rig.camera.position.z }, frame: view?.frame
     });
   }
 });
 
-Object.defineProperty(window, '__sound', { get: () => ({ state: sound.state, memory: sound.memory(), slowest: sound.slowest(), call: sound.slowestCall(), play: sound.slowestPlay(), level: sound.meter }) });
+Object.defineProperty(window, '__sound', { get: () => ({ state: sound.state, memory: sound.memory(), slowest: sound.slowest(), call: sound.slowestCall(), play: sound.slowestPlay(), heard: sound.heard(), scene: soundScene, fires: soundFires, level: sound.meter }) });
 function syncSoundScene(now = false) {
   if (!flow) return;
   // A screen over the play or over the menu keeps the music of what lies under it.

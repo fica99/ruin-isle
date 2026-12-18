@@ -31,9 +31,9 @@ uv run tools/play.py look                     # picture path and the same in wor
 uv run tools/play.py do "forward 1.2, jump, left+strike 0.3, turn right 45, wait 0.5"
 uv run tools/play.py press Escape | tap "Resume" | menu down | menu confirm
 uv run tools/play.py run walker --until step=court --for 40
-uv run tools/play.py state hero | events 30 | errors
 uv run tools/play.py save-recording NAME
 node tools/replay.mjs .local/play/recordings/NAME.json
+uv run tools/play.py state hero | events 30 | sound | errors   # sound: music scene and every cue heard
 uv run tools/play.py stop
 ```
 

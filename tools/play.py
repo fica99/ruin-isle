@@ -11,7 +11,7 @@
   uv run tools/play.py do "forward 1.2, jump, left+strike 0.3" [--picture] [--live]
   uv run tools/play.py press KEY [times] | tap X,Y | tap "Button name"
   uv run tools/play.py hold KEY seconds | menu up|down|left|right|confirm|pause
-  uv run tools/play.py state [path] | events [n] | errors
+  uv run tools/play.py state [path] | events [n] | sound | errors
   uv run tools/play.py run BOT [--until step=fight] [--for 20]
   uv run tools/play.py save-recording NAME [--force]
   node tools/replay.mjs FILE
@@ -531,12 +531,23 @@ class Session:
                 status = self.lab('state', 'status')
                 idle = not (order['hold'] or order['tap'] or order['turn'])
                 playing = state in ('playing', 'prologue')
-                # A wait may also watch a scene that plays by itself, such as the shore.
-                waiting = status if playing and status in ('down', 'won') and idle else state if state == 'shore' and idle else None
+                # A wait may also watch what plays by itself: the dark water and the shore.
+                waiting = status if playing and status in ('down', 'won') and idle else state if state in ('shore', 'water') and idle else None
                 if (not playing or status != 'play') and not waiting:
                     return f'Stopped at segment {i}: {status if playing else state}.'
-                self.hands.segment(order)
                 ticks = order['ticks']
+                if waiting == 'water':
+                    # The next place is built in the page's own time: give it real time between small steps.
+                    done = 0
+                    while done < ticks:
+                        result = self.lab('advance', min(15, ticks - done), {'stop': True, 'waiting': waiting})
+                        done += result['frames']
+                        spent += result['frames']
+                        if result['reason'] and result['reason'] != waiting:
+                            return f"Stopped at segment {i}: {result['reason']}."
+                        time.sleep(.05)
+                    continue
+                self.hands.segment(order)
                 for j in range(ticks if live else min(2, ticks)):
                     count = 1 if live or j == 0 else ticks - 1
                     if live:
@@ -587,6 +598,10 @@ class Session:
             reply['events'] = self.lab('events', bounded(args.get('n', 50), 0, 500, 'event count'))
         elif command == 'save-recording':
             reply = self.save_recording(args.get('name'), args.get('force', False))
+        elif command == 'sound':
+            # What an agent without ears can know: the audio state, the music's scene and every cue played so far.
+            reply['sound'] = self.page.evaluate(
+                "() => { const s = window.__sound; return s && { state: s.state, scene: s.scene, fires: s.fires, heard: s.heard }; }")
         elif command == 'errors':
             reply['errors'] = self.errors[:]
             self.errors.clear()
@@ -924,7 +939,7 @@ def parser():
     p.add_argument('bot')
     p.add_argument('--until')
     p.add_argument('--for', dest='seconds', type=float, default=20)
-    for name in ('look', 'errors', 'stop'):
+    for name in ('look', 'sound', 'errors', 'stop'):
         commands.add_parser(name)
     cli.add_argument('--json', action='store_true', help='print structured JSON (before or after the command)')
     return cli
@@ -949,6 +964,13 @@ def show(reply, as_json):
             print(f"tick {event['tick']}: {words}  {json.dumps(event, ensure_ascii=False)}")
         if not reply['events']:
             print('No events.')
+    if 'sound' in reply:
+        s = reply['sound']
+        if not s:
+            print('No sound in this page.')
+        else:
+            heard = ', '.join(f'{name} x{n}' for name, n in sorted(s['heard'].items())) or 'nothing yet'
+            print(f"Sound {s['state']}, music scene {s['scene'] or 'none'}, fires lit {s['fires']}.\nHeard: {heard}")
     if 'errors' in reply:
         print('\n'.join(reply['errors']) or 'No browser errors.')
     if reply.get('new_errors'):
