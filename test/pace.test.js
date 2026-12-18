@@ -256,13 +256,19 @@ test('a fight that ends gives back the full rhythm, the pixels and the detail', 
   assert.equal(pace.slow, false);
   assert.equal(pace.scale, 1);
   assert.equal(pace.detail, 1);
-  // One burst at the floor counts in one window only: no half rhythm from it.
-  const burst = createPace();
-  let t = 0;
-  for (let i = 0; i < 60 * 30; i++) {
-    t += 1000 / 60;
-    if (i > 600 && i < 620 && i % 4 === 0) t += 1000 / 60;      // five late pictures in one window, nothing else
-    burst.tick(Math.round(t));
+  // While the load lasts, the full rhythm is tried from the cheapest rung, fails within a second, and waits longer each time.
+  const held = createPace();
+  now = skip = drawn = 0;
+  let tries = 0, unsteady = 0, wasSlow = false;
+  const end = 300000;
+  while (now < end) {
+    now += 1000 / 60 * (1 + skip);
+    skip = 0;
+    if (held.tick(Math.round(now)).draw) skip = Math.floor((++drawn % 8 === 0 ? 22 : 10) / (1000 / 60));
+    if (wasSlow && !held.slow) tries++;
+    if (now > 20000 && !held.slow) unsteady += 1000 / 60;
+    wasSlow = held.slow;
   }
-  assert.equal(burst.slow, false);
+  assert.ok(tries >= 2 && tries <= 5, String(tries));
+  assert.ok(unsteady < 6000, `${Math.round(unsteady)} ms at full rhythm under the load`);
 });

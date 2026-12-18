@@ -213,7 +213,10 @@ export function createPace({ sharp = false } = {}) {
   const backoff = count => clock + 30000 * 2 ** Math.min(3, count - 1);
 
   function lower() {
-    if (clock - raisedAt <= 4000) blockedUntil[rung] = backoff(++failures[rung]);   // the rung just tried did not hold
+    if (clock - raisedAt <= 4000) {                         // the rung just tried did not hold
+      failures[rung] = Math.min(255, failures[rung] + 1);
+      blockedUntil[rung] = backoff(failures[rung]);
+    }
     rung = Math.min(LAST, rung + 1);
     raisedAt = -Infinity;
     clearWindows();
@@ -236,7 +239,7 @@ export function createPace({ sharp = false } = {}) {
       windowDrawn = windowLost = 0;
       if (recent >= 5 && rung < LAST && !sharp) return lower();
       if (floorWindows === 2 && !slow && !sharp) {
-        if (clock - fastTriedAt <= 4000) fastBlockedUntil = backoff(++fastFailures);
+        if (clock - fastTriedAt <= 6000) fastBlockedUntil = backoff(fastFailures = Math.min(255, fastFailures + 1));
         slow = true;
         slowSince = clock;
         every = drawEvery();
@@ -246,9 +249,11 @@ export function createPace({ sharp = false } = {}) {
     }
     if (sharp || clock - calmSince < 4000) return;
     if (rung === 0) {
-      // All the pixels and detail are back in the half rhythm: try the full one again after 8 calm seconds.
+      // All the pixels and detail are back in the half rhythm: try the full one again after 8 calm seconds, from the
+      // cheapest rung, so a load that is still there shows in a second and the half rhythm comes back at once.
       if (!slow || clock - Math.max(calmSince, slowSince) < 8000 || clock < fastBlockedUntil) return;
       slow = false;
+      rung = LAST;
       every = drawEvery();
       fastTriedAt = clock;
       clearWindows();
