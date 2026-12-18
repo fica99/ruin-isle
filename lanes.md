@@ -27,3 +27,4 @@ Departure: from 17 Dec ~23:00 three lanes run (stage finishing, lab in review, t
 
 ## Closing read 3: FINDINGS: round-3 items fixed; new: pace 180 Hz alt jitter scale 55%, 143 Hz false misses, New Game with refusing storage resurrects. Person: «Ещё один раунд». Round 4: matrix tests first (pace matrix: rates x jitter x misses; save matrix: storage x actions x tabs), then code. Then restack chain and a last read.
 - round 4: stage 5cbd1da (pace matrix 419 cells green; red before: 240/402 on 29e5ad8), shell 7621c30 (save matrix, known issues 33, 34). Chain: lab -> temple -> sound -> shell.
+- closing read 4: earlier findings fixed; new: session recovery broken (blocking), two two-tab blockers, two pace stats. Person: simplify the save (Amendment 3). Fix round 5: shell only. Then a last codex read of round 5.

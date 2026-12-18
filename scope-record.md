@@ -18,3 +18,6 @@
 ## Amendment 2, 17 Dec 2026, from the person during the run (a name, no new scope)
 - words: «я бы наверное это даже не прологом назвал, а ftue»
 - so: the first launch as a whole (loading, temple night, shore, menu, first steps in the meadow) is called FTUE (first-time user experience) in docs and code. "Prologue" stays only as the word for its story part, the night of the temple. Players never see the word FTUE.
+
+## Amendment 3, 18 Dec 2026, the person's decision after closing read 4
+- question: the two-tab save protection was fixed three times and caused new defects; what to do. Answer: «Упростить (Recommended)»: last write wins, two tabs at once becomes a known issue; session recovery after a reload is fixed and covered by browser checks; two pace statistics findings become known issues.
