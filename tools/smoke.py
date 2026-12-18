@@ -58,8 +58,13 @@ def boot(page, url, _extra_context):
 
 
 def ftue(page, url, _extra_context):
-    load(page, url, second=False, timeout=90000)   # the shore is 9 s of game time; a software card is slow
-    assert page.evaluate('() => __game.state') == 'menu'
+    """A fresh first launch opens the prologue; holding Enter one second skips it to the menu."""
+    page.goto(url + '?' + urlencode(dict(quality=0, seed=7)), wait_until='commit')
+    state(page, 'prologue', 90000)
+    page.keyboard.down('Enter')
+    wait(page, '() => __game.state !== "prologue"', timeout=30000)   # the hold runs on game time; a software card is slow
+    page.keyboard.up('Enter')
+    state(page, 'menu', 90000)
     assert page.evaluate("() => JSON.parse(localStorage.getItem('ruin-isle.save')).ftue") == 'seen'
 
 
