@@ -23,7 +23,7 @@ npm run serve
 | Где | Что внутри |
 |---|---|
 | [docs/plan.md](docs/plan.md) | План большой игры |
-| [docs/prologue.md](docs/prologue.md) | Пролог: первые минуты игры |
+| [docs/ftue.md](docs/ftue.md) | FTUE: первый запуск, пролог в храме и меню |
 | [docs/wishes.md](docs/wishes.md) | Что хочет улучшить автор |
 | [docs/decisions.md](docs/decisions.md) | Что уже решено |
 | [docs/architecture.md](docs/architecture.md) | Как устроен код |
