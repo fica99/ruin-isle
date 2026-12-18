@@ -25,7 +25,7 @@ export function createPace({ sharp = false } = {}) {
   let clock = 0, calmSince = 0, raisedAt = -Infinity;
   let stepCount = 0, nextStep = 0, probe = 0, nextProbe = 0, probeWait = 10000;
   let windowDrawn = 0, windowLag = 0, calmLag = 0, smallWindows = 0, floorWindows = 0;
-  let lag = 0, drawn = 0, sampleCount = 0, missed = 0, missRun = 0, longest = 0;
+  let lag = 0, drawn = 0, sampleCount = 0, missed = 0, longest = 0;
 
   function clearWindows() {
     windowDrawn = windowLag = calmLag = smallWindows = floorWindows = 0;
@@ -34,20 +34,20 @@ export function createPace({ sharp = false } = {}) {
   // Slow mode halves a 60 Hz screen. At 48 or 50 Hz there is no even rhythm left above 30, so every refresh stays.
   function drawEvery() {
     const rate = Math.round(1000 / period);
-    return Math.max(1, slow ? Math.floor(rate / 30) : Math.round(rate / 72));
+    return Math.max(1, slow ? Math.floor(rate / 30) : Math.round(rate / 72 - .05));     // 180 Hz sits on the edge: keep it on one side
   }
 
   function cadence() {
     every = drawEvery();
     lastDraw = null;
-    slots = missRun = 0;
+    slots = 0;
     calmSince = clock;
     clearWindows();
   }
 
   function restart() {
     previous = null;
-    debt = beat = stepCount = nextStep = probe = 0;
+    debt = beat = lag = stepCount = nextStep = probe = 0;
     cadence();
   }
 
@@ -100,7 +100,7 @@ export function createPace({ sharp = false } = {}) {
       const clear = steady(3);
       if (clear > period * 1.07 && known(clear)) setPeriod(clear);
       lastDraw = null;
-      slots = missRun = early = stepCount = 0;
+      slots = early = stepCount = 0;
       return false;
     }
     const estimate = steady(10);
@@ -184,7 +184,7 @@ export function createPace({ sharp = false } = {}) {
     // An early callback, after one that came late, stands for no refresh of its own.
     const n = late > period / 2 + 1 ? 1 + Math.round(late / period) : late < -period / 2 - 1 ? 0 : 1;
     beat -= n * period;
-    beat *= .9;
+    beat *= .7;                                            // quick enough that a shift of the stamps settles in a few refreshes
     return n;
   }
 
@@ -218,29 +218,30 @@ export function createPace({ sharp = false } = {}) {
     frame.draw = drawing && !skip && (lastDraw === null || slots >= every || every === 1);     // at every refresh, every callback draws
     if (!drawing) {
       lastDraw = null;
-      slots = missRun = early = 0;
+      slots = early = 0;
       calmSince = clock;
       clearWindows();
     }
     if (!frame.draw) return frame;
 
     drawn++;
-    if (lastDraw !== null) {
+    const fresh = lastDraw === null;
+    if (!fresh) {
       distances[sampleCount++ % distances.length] = now - lastDraw;
       // Refreshes this picture came late, by the screen's phase. An early callback since pays one back: browsers
       // that hand out callbacks late and then catch up lose no picture. One late refresh stays pending, more are lost.
-      const owed = Math.max(0, slots - every) - early;
-      lag = Math.max(-1, lag + owed);
-      const lost = lag > 1 ? Math.floor(lag - 1) : 0;
+      // The pending one fades, so that a lone late picture now and then never counts.
+      const late = Math.max(0, slots - every), owed = late - early;
+      lag = late >= 2 ? 0 : Math.max(0, lag * .9 + owed);     // a long gap is lost whole; one late refresh waits for pay
+      const lost = late >= 2 ? late : lag >= 2 ? Math.floor(lag) - 1 : 0;
       missed += lost;
       lag -= lost;
-      missRun = lost ? missRun + lost : 0;
-      longest = Math.max(longest, missRun);
+      longest = Math.max(longest, late);
       adjust(owed);
     }
     lastDraw = now;
-    // A refresh too many, owed to jitter, is kept for the next picture, unless that would draw on the very next refresh.
-    slots = lastDraw === null ? 0 : carry(slots);
+    // A refresh too many, owed to jitter, is kept for the next picture.
+    slots = fresh ? 0 : carry(slots);
     early = 0;
     return frame;
   }
