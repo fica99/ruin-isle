@@ -37,4 +37,9 @@ Cost (counted, not measured)
 25. measured: no real iPhone was measured. Speed is known on a PC and on a Mac M1 (Chrome and Playwright WebKit, which is not Safari).
 26. read: two tabs write the save in two steps (counter, then save); localStorage has no transaction, so two tabs writing in the same instant may both pass the check. The later write wins; the window is a few microseconds. (Final Review 2, N13)
 27. read: Частота экрана, которая падает (240 → 120 или 60, 60 → 48), при дрожи отметок времени от 2 мс иногда не распознаётся. Тогда картинка падает до 55 % и до 30 кадров в секунду, пока не начнётся новое место. Причина: при такой дрожи проба частоты обманывается. Нужна новая проба, это больше 30 строк. (Final Review 2, N16)
+28. read: повтор записи называет окно в 60 шагов, а не точный шаг, где игра пошла иначе. (Final Review 2, N7)
+29. read: если сессия play.py не ответила вовремя, smoke считает её живой и пропускает свою проверку лаборатории. (N8)
+30. read: страница скорости принимает часть боя на арене, обрезанную на 30 секундах, как измеренную, даже если бой не кончился. (N15)
+31. read: если вкладка внутри проверки звука в smoke падает только на последней проверке, её снимок экрана пустой: вкладка уже ушла на другую страницу. (N18)
+32. read: при переходе на другой подключённый геймпад его первое короткое нажатие крестовины (один кадр) теряется. (N17)
 Fixed in this round: start hitch, quality drop for good, blank frame on a quality step, phone limit 34 ms, off-centre stick blocking the keyboard.
