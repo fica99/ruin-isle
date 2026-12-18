@@ -8,10 +8,11 @@ const menuKeys = {
 const strikeKeys = new Set(['KeyJ']), dashKeys = new Set(['ShiftLeft', 'ShiftRight']), turnKeys = new Set(['KeyQ', 'KeyE']);
 const MOUSE = .0023, DRAG = .0052;
 
-export function createInput({ surface, stick, strikeButton, dashButton, jumpButton }) {
+export function createInput({ surface, stick, strikeButton, dashButton, jumpButton, skipButton }) {
   const held = new Set(), knob = stick.firstElementChild;
   let device = matchMedia('(pointer: coarse)').matches ? 'touch' : 'keys';
   let menu = () => {}, lost = () => {};
+  let holdEnabled = false, holdSource = null, holdStarted = 0, holdDone = false, enterHold = false, onHold = () => {};
   let strike = false, dash = false, jump = false, turnX = 0, turnY = 0, armed = false;       // armed: presses count for the game
   let moveId = null, baseX = 0, baseY = 0, tx = 0, tz = 0;
   let lookId = null, lookX = 0, lookY = 0, dragged = 0, press = null;
@@ -24,6 +25,32 @@ export function createInput({ surface, stick, strikeButton, dashButton, jumpButt
     else jump = true;
   };
 
+  function startHold(source) {
+    if (!holdEnabled || holdSource !== null) return false;
+    holdSource = source;
+    holdStarted = clock.now();
+    holdDone = false;
+    onHold('start');
+    return true;
+  }
+
+  function finishHold() {
+    if (holdSource === null || holdDone) return;
+    // Keep the source until release so the same press cannot finish again.
+    holdDone = true;
+    onHold('done');
+  }
+
+  function endHold(source = holdSource) {
+    if (holdSource === null || holdSource !== source) return;
+    holdSource = null;
+    if (!holdDone) onHold('cancel');
+  }
+
+  function checkHold() {
+    if (holdSource !== null && clock.now() - holdStarted >= 1000) finishHold();
+  }
+
   window.addEventListener('keydown', e => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     const known = menuKeys[e.code] || strikeKeys.has(e.code) || dashKeys.has(e.code) || turnKeys.has(e.code);
@@ -32,12 +59,23 @@ export function createInput({ surface, stick, strikeButton, dashButton, jumpButt
     device = 'keys';
     if (e.repeat || held.has(e.code)) return;
     held.add(e.code);
+    if (e.code === 'Enter') {
+      enterHold = holdEnabled;
+      if (enterHold) { startHold('enter'); return; }
+    }
     if (strikeKeys.has(e.code)) fresh('strike');
     if (dashKeys.has(e.code)) fresh('dash');
     if (e.code === 'Space') fresh('jump');
     if (menuKeys[e.code]) menu(menuKeys[e.code], e);
   });
-  window.addEventListener('keyup', e => held.delete(e.code));
+  window.addEventListener('keyup', e => {
+    held.delete(e.code);
+    if (e.code === 'Enter' && enterHold) {
+      e.preventDefault();
+      enterHold = false;
+      endHold('enter');
+    }
+  });
   window.addEventListener('pointerdown', e => { device = e.pointerType === 'mouse' ? 'keys' : 'touch'; }, true);
 
   // ---- mouse: locked it turns freely and a press strikes at once; unlocked a drag turns and only a still click strikes
@@ -105,6 +143,16 @@ export function createInput({ surface, stick, strikeButton, dashButton, jumpButt
     button.addEventListener('click', e => { if (e.detail === 0) fresh(name); });     // keyboard and switch control
   }
 
+  skipButton?.addEventListener('pointerdown', e => {
+    if (!holdEnabled || e.button !== 0) return;
+    e.preventDefault();
+    startHold(e.pointerId);
+  });
+  for (const end of ['pointerup', 'pointercancel', 'pointerleave']) skipButton?.addEventListener(end, e => endHold(e.pointerId));
+  skipButton?.addEventListener('click', e => {
+    if (e.detail === 0 && startHold('click')) { finishHold(); endHold('click'); }
+  });
+
   function clear() {
     held.clear();
     strike = dash = jump = false;
@@ -113,6 +161,7 @@ export function createInput({ surface, stick, strikeButton, dashButton, jumpButt
     lookId = null;
     dropMove();
     pad = { x: 0, z: 0, cx: 0, cy: 0 };
+    endHold();
   }
   const padLost = e => { if (e.gamepad.index === padIndex) { padIndex = padWas = null; clear(); lost(); } };
   window.addEventListener('gamepaddisconnected', padLost);
@@ -125,13 +174,13 @@ export function createInput({ surface, stick, strikeButton, dashButton, jumpButt
     const pads = [...navigator.getGamepads?.() ?? []].filter(p => p?.connected);
     const busy = p => p.buttons.some(b => b.pressed) || p.axes.slice(0, 4).some(a => Math.abs(a) > .3);
     const now = pads.find(busy) ?? pads.find(p => p.index === padIndex) ?? pads[0];
-    if (!now) return;
-    if (now.index !== padIndex) { padIndex = now.index; padWas = null; padAxes = []; }
+    if (!now) { endHold('pad'); checkHold(); return; }
+    if (now.index !== padIndex) { endHold('pad'); padIndex = now.index; padWas = null; padAxes = []; }
     const axis = (a, b) => {
       const x = now.axes[a] || 0, y = now.axes[b] || 0, l = Math.hypot(x, y), gain = l > .18 ? Math.min(1, (l - .18) / .78) / l : 0;
       return [x * gain, y * gain];
     };
-    const is = i => !!now.buttons[i]?.pressed, b = { a: is(0), b: is(1), x: is(2), start: is(9), up: is(12), down: is(13), left: is(14), right: is(15) };
+    const is = i => !!now.buttons[i]?.pressed, b = { a: is(0), b: is(1), x: is(2), y: is(3), start: is(9), up: is(12), down: is(13), left: is(14), right: is(15) };
     const was = padWas ?? b, hit = k => b[k] && !was[k];
     [pad.x, pad.z] = axis(0, 1);
     [pad.cx, pad.cy] = axis(2, 3);
@@ -139,7 +188,9 @@ export function createInput({ surface, stick, strikeButton, dashButton, jumpButt
     const axes = now.axes.slice(0, 4);
     if (now.buttons.some(b => b.pressed) || busy(now) && axes.some((a, i) => Math.abs(a - (padAxes[i] ?? a)) > .02)) device = 'pad';
     padAxes = axes;
-    if (device !== 'pad') return void (padWas = b);
+    if (b.y && !padWas?.y) startHold('pad');
+    if (!b.y) endHold('pad');
+    if (device !== 'pad') { padWas = b; checkHold(); return; }
     // Squared turn: small corrections stay small.
     turnX += pad.cx * Math.abs(pad.cx) * dt * 3.3;
     turnY += pad.cy * Math.abs(pad.cy) * dt * 2.1;
@@ -157,6 +208,7 @@ export function createInput({ surface, stick, strikeButton, dashButton, jumpButt
     }
     padDirection = direction;
     padWas = b;
+    checkHold();
   }
 
   return {
@@ -165,6 +217,12 @@ export function createInput({ surface, stick, strikeButton, dashButton, jumpButt
     poll, clear,
     onMenu(callback) { menu = callback; },
     onLost(callback) { lost = callback; },
+    holdable(on) { holdEnabled = on; if (!on) endHold(); },
+    hold() {
+      if (holdSource === null) return { on: false, part: 0 };
+      return { on: true, part: holdDone ? 1 : Math.min(1, (clock.now() - holdStarted) / 1000) };
+    },
+    onHold(callback) { onHold = callback; },
     /** Off in menus. Turning it on forgets old presses, and a key that is still down must be let go first. */
     arm(on) { armed = on; press = null; strike = dash = jump = false; turnX = turnY = 0; if (!on) dropMove(); },
     lock() {

@@ -1,0 +1,184 @@
+export const STATES = ['loading', 'prologue', 'water', 'shore', 'menu', 'confirm', 'credits', 'playing', 'choosing', 'paused', 'settings', 'result'];
+
+const buttons = ['menu', 'confirm', 'credits', 'choosing', 'paused', 'settings', 'result'];
+const emptyWater = () => ({ ready: false, long: false, failed: false });
+
+export function createFlow({ seen, checkpoint, resume = null, at = null }) {
+  const level = at?.level ?? (resume === 'meadow' && checkpoint ? 'meadow' : resume === 'temple' || !seen ? 'temple' : 'meadow');
+  return {
+    state: 'loading', back: null, stack: [], level, seen: !!seen, checkpoint: !!checkpoint,
+    after: 'shore', water: emptyWater(), stage: level, resume, at
+  };
+}
+
+export const playable = flow => flow.state === 'playing' || flow.state === 'prologue';
+export const inTemple = flow => flow.level === 'temple';
+export const screenOf = flow => playable(flow) || flow.state === 'shore' ? null : flow.state;
+
+const unchanged = flow => ({ flow, effects: [] });
+
+function enter(flow, state, effects = [], fields = {}) {
+  return {
+    flow: { ...flow, back: null, stack: [], ...fields, state },
+    effects: buttons.includes(state) ? [...effects, { type: 'focus', state }] : effects
+  };
+}
+
+function open(flow, state) {
+  return enter(flow, state, [], { back: flow.state, stack: [...flow.stack, flow.state] });
+}
+
+function returnTo(flow) {
+  const stack = flow.stack.slice(0, -1);
+  return enter(flow, flow.back, [], { stack, back: stack.at(-1) ?? null });
+}
+
+function loaded(flow) {
+  const { at, resume, stage, checkpoint } = flow;
+  const fields = { at: null, resume: null, water: emptyWater() };
+  if (at) return enter(flow, at.level === 'temple' ? 'prologue' : 'playing', [
+    { type: 'start', level: at.level, step: at.step }
+  ], fields);
+  if (stage === 'temple') return enter(flow, 'prologue', [
+    { type: 'start', level: 'temple' }, { type: 'resume', level: 'temple' }
+  ], fields);
+  if (resume === 'meadow' && checkpoint) return enter(flow, 'playing', [
+    { type: 'start', level: 'meadow', checkpoint: true }, { type: 'resume', level: 'meadow' }
+  ], fields);
+  return enter(flow, 'menu', [{ type: 'start', level: 'meadow', from: 'shore' }], fields);
+}
+
+function crossWater(flow, after) {
+  return enter(flow, 'water', [
+    { type: 'save', seen: true }, { type: 'resume', level: null }, { type: 'veil', on: true }, { type: 'load', stage: 'meadow' }
+  ], { seen: true, after, stage: 'meadow', level: 'meadow', water: emptyWater() });
+}
+
+function waterReady(flow, field) {
+  if (flow.water[field]) return unchanged(flow);
+  const water = { ...flow.water, [field]: true };
+  flow = { ...flow, water };
+  // The stage and the scene must both finish before the veil comes off.
+  if (!water.ready || !water.long) return { flow, effects: [] };
+  const effects = [{ type: 'veil', on: false }, { type: 'start', level: 'meadow', from: 'shore' }];
+  if (flow.after === 'shore') effects.push({ type: 'scene', name: 'shore' });
+  return enter(flow, flow.after, effects);
+}
+
+function newRun(flow) {
+  return enter(flow, 'loading', [{ type: 'save', checkpoint: null }, { type: 'load', stage: 'temple' }],
+    { level: 'temple', stage: 'temple', checkpoint: false, at: null, resume: null, water: emptyWater() });
+}
+
+function skip(flow) {
+  if (flow.state === 'prologue' || ['paused', 'settings'].includes(flow.state) && flow.stack[0] === 'prologue') {
+    return crossWater(flow, 'menu');
+  }
+  return unchanged(flow);
+}
+
+function menuChoice(flow, choice) {
+  switch (choice) {
+    case 'continue': {
+      const start = flow.checkpoint ? { type: 'start', level: 'meadow', checkpoint: true }
+        : { type: 'start', level: 'meadow', from: 'shore', keep: true };
+      return enter(flow, 'playing', [start, { type: 'resume', level: 'meadow' }], { level: 'meadow' });
+    }
+    case 'new': return flow.checkpoint || flow.seen ? open(flow, 'confirm') : newRun(flow);
+    case 'settings': return open(flow, 'settings');
+    case 'credits': return open(flow, 'credits');
+    default: return unchanged(flow);
+  }
+}
+
+export function next(flow, event) {
+  const { state } = flow;
+  const pausable = playable(flow) || state === 'choosing';
+  switch (event?.type) {
+    case 'boot':
+      if (state === 'loading') return { flow, effects: [{ type: 'load', stage: flow.stage }] };
+      break;
+    case 'loaded':
+      if (state === 'loading') return loaded(flow);
+      if (state === 'water') return waterReady(flow, 'ready');
+      break;
+    case 'water-long':
+      if (state === 'water') return waterReady(flow, 'long');
+      break;
+    case 'load-failed':
+      if ((state === 'loading' || state === 'water') && !flow.water.failed) return {
+        flow: { ...flow, water: { ...flow.water, failed: true } }, effects: []
+      };
+      break;
+    case 'retry':
+      if ((state === 'loading' || state === 'water') && flow.water.failed) return {
+        flow: { ...flow, water: { ...flow.water, failed: false } }, effects: [{ type: 'load', stage: flow.stage }]
+      };
+      break;
+    case 'skip': return skip(flow);
+    case 'won':
+      if (state === 'prologue' && event.level === 'temple') return crossWater(flow, 'shore');
+      if (state === 'playing' && flow.level === 'meadow' && event.level === 'meadow') return enter(flow, 'result', [
+        { type: 'save', checkpoint: null }, { type: 'resume', level: null }
+      ], { checkpoint: false });
+      break;
+    case 'shore-done':
+      if (state === 'shore') return enter(flow, 'menu');
+      break;
+    case 'menu':
+      if (state === 'menu') return menuChoice(flow, event.choice);
+      if (state === 'result' && event.choice === 'main') return enter(flow, 'menu');
+      break;
+    case 'confirm-yes':
+      if (state === 'confirm') return newRun(flow);
+      break;
+    case 'confirm-no':
+      if (state === 'confirm') return returnTo(flow);
+      break;
+    case 'checkpoint':
+      if (flow.level === 'meadow' && ['playing', 'choosing'].includes(state)) return {
+        flow: { ...flow, checkpoint: true }, effects: [{ type: 'save', checkpoint: event.value }]
+      };
+      break;
+    case 'offer':
+      if (state === 'playing') return enter(flow, 'choosing');
+      break;
+    case 'chosen':
+      if (state === 'choosing') return enter(flow, 'playing');
+      break;
+    case 'pause':
+      if (pausable) return open(flow, 'paused');
+      if (state === 'shore') return enter(flow, 'menu');
+      if (['paused', 'settings', 'credits', 'confirm'].includes(state)) return returnTo(flow);
+      break;
+    case 'hidden':
+      if (pausable) return open(flow, 'paused');
+      break;
+    case 'resume':
+      if (state === 'paused') return returnTo(flow);
+      break;
+    case 'pause-menu':
+      if (state === 'paused') {
+        if (event.choice === 'resume') return returnTo(flow);
+        if (event.choice === 'settings') return open(flow, 'settings');
+        if (event.choice === 'skip' && inTemple(flow)) return skip(flow);
+        if (event.choice === 'main' && !inTemple(flow)) return enter(flow, 'menu');
+      }
+      break;
+    case 'back':
+      if (['settings', 'credits', 'confirm'].includes(state)) return returnTo(flow);
+      break;
+    case 'again':
+      if (state === 'result') return enter(flow, 'playing', [
+        { type: 'start', level: 'meadow', from: 'shore' }, { type: 'resume', level: 'meadow' }
+      ]);
+      break;
+    case 'lost': {
+      // Settings opened from a pause still stand on a run: what lies at the bottom of the stack decides.
+      const under = flow.stack[0] ?? state;
+      const level = ['playing', 'prologue', 'choosing'].includes(under) ? flow.level : null;
+      return enter(flow, 'loading', [{ type: 'resume', level }, { type: 'reload' }]);
+    }
+  }
+  return unchanged(flow);
+}
