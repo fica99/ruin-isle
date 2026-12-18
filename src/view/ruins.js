@@ -1,6 +1,7 @@
 // The stones that Blender built: where they stand, how doors, mirrors and chests move, and the light that runs through them.
 import * as THREE from 'three';
-import { FLOOR, PLACES, COLLIDERS, height, clamp, smoothstep } from '../world.js';
+import { clamp, smoothstep } from '../geometry.js';
+import { FLOOR, PLACES, COLLIDERS, height } from '../levels/meadow/land.js';
 import { stone, toon } from './light.js';
 
 const ease = (value, goal, rate, dt) => value + (goal - value) * (1 - Math.exp(-rate * dt));
@@ -104,13 +105,13 @@ outgoingLight = skyColor(normalize(bounce + vec3(0., .25, 0.))) * .85 + vec3(.10
     group, crystal, mirrors, chests, hill, lamps, glow, pillars, doors,
     lampAt(i, out) { return lamps[i].lamp.getWorldPosition(out); },
     update(run, time, dt, still) {
-      const fed = run.beam.fed;
+      const fed = run.story.beam.fed;
       glow.A.value = ease(glow.A.value, fed.A ? 1 : 0, 10, dt);
       glow.B.value = ease(glow.B.value, fed.B ? 1 : 0, 10, dt);
-      glow.front.value = ease(glow.front.value, run.solved ? 1 : .03, run.solved ? 3 : 8, dt);
-      glow.sign.value = ease(glow.sign.value, run.solved ? .55 : .02, 1.4, dt);
+      glow.front.value = ease(glow.front.value, run.story.solved ? 1 : .03, run.story.solved ? 3 : 8, dt);
+      glow.sign.value = ease(glow.sign.value, run.story.solved ? .55 : .02, 1.4, dt);
       glow.gate.value = ease(glow.gate.value, run.stepName === 'court' || run.stepName === 'warden' ? .8 : 0, 3, dt);
-      glow.court.value = ease(glow.court.value, run.stepName === 'end' ? .55 : run.chests.big !== 'hidden' ? .30 : run.stepName === 'court' ? .14 : .03, 1.6, dt);
+      glow.court.value = ease(glow.court.value, run.stepName === 'end' ? .55 : run.story.chests.big !== 'hidden' ? .30 : run.stepName === 'court' ? .14 : .03, 1.6, dt);
       glow.far.value = ease(glow.far.value, run.stepName === 'end' ? 1.2 : .04, 2, dt);
       for (const name of ['front', 'court', 'far']) {
         const state = run.gates[name], t = run.gateTick[name] / 60;
@@ -128,7 +129,7 @@ outgoingLight = skyColor(normalize(bounce + vec3(0., .25, 0.))) * .85 + vec3(.10
       crystal.rotation.y = time * .5;
       crystal.position.y = BEAM_Y + Math.sin(time * 1.3) * .04;
       for (const name of ['A', 'B']) {
-        const mirror = mirrors[name], goal = run.mirrors[name] * Math.PI / 4;
+        const mirror = mirrors[name], goal = run.story.mirrors[name] * Math.PI / 4;
         if (mirror.angle === null) mirror.angle = goal;
         let d = (goal - mirror.angle) % (Math.PI * 2);
         if (d < -Math.PI) d += Math.PI * 2;
@@ -141,9 +142,9 @@ outgoingLight = skyColor(normalize(bounce + vec3(0., .25, 0.))) * .85 + vec3(.10
         mirror.head.children[1].rotation.y = 0;
       }
       const { small, big } = chests;
-      small.open = ease(small.open, run.chests.small === 'open' ? 1 : 0, 6, dt);
-      big.open = ease(big.open, run.chests.big === 'open' || run.chests.big === 'gone' ? 1 : 0, 6, dt);
-      big.rise = ease(big.rise, run.chests.big === 'hidden' || run.chests.big === 'gone' ? 0 : 1, 4, dt);
+      small.open = ease(small.open, run.story.chests.small === 'open' ? 1 : 0, 6, dt);
+      big.open = ease(big.open, run.story.chests.big === 'open' || run.story.chests.big === 'gone' ? 1 : 0, 6, dt);
+      big.rise = ease(big.rise, run.story.chests.big === 'hidden' || run.story.chests.big === 'gone' ? 0 : 1, 4, dt);
       for (const c of [small, big]) c.hinge.rotation.x = -c.open * 1.95;
       big.base.position.y = FLOOR - (1 - big.rise) * 1.7;
       big.base.visible = big.rise > .01;

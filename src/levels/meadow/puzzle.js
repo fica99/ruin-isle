@@ -1,5 +1,5 @@
-import { seeded } from './cards.js';
-import { PLACES, raycast } from './world.js';
+import { seeded } from '../../cards.js';
+import { PLACES, raycast } from './land.js';
 
 const sockets = [
   { name: 'A', ...PLACES.mirrorA, r: .3 },

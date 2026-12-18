@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CARDS, deal } from '../src/cards.js';
 import { addEnemy, distance, facingToward, touches } from '../src/enemies.js';
-import { trace } from '../src/puzzle.js';
+import { trace } from '../src/levels/meadow/puzzle.js';
 import { choose, createRun, step } from '../src/sim.js';
-import { PLACES, settle, walk } from '../src/world.js';
+import { PLACES, settle, walk } from '../src/levels/meadow/land.js';
 
 function deepFreeze(value) {
   if (value && typeof value === 'object') {
@@ -22,6 +22,8 @@ const RULES = deepFreeze({
     reach: 2.2, advance: .3, aimRange: 2.8, aimAngle: 50
   },
   dash: { distance: 3.6, time: 12, cooldown: 54 },
+  jump: { apex: 1.25, air: 40, grace: 6, keep: 8, low: .35, hard: 9 },
+  fall: { depth: .35, ticks: 36, margin: .8, immune: 30 },
   blob: { hp: 20, radius: .35, speed: 2.7, range: 2.1, tell: 52, reach: .9, recover: 38 },
   raider: { hp: 40, radius: .45, speed: 3.5, range: 2.1, tell: 57, reach: 2, arc: 100, recover: 48 },
   tusker: { hp: 50, radius: .6, speed: 3, range: 3.7, tell: 54, reach: 8, width: .65, charge: 11, crash: 72, recover: 48 },
@@ -103,6 +105,16 @@ test('walking stays on land, outside colliders and at the same diagonal speed', 
     step(run, { x: Math.sin(i / 78), z: Math.cos(i / 91), dash: i % 64 === 0 });
     assertLegal(run);
     for (const e of run.enemies) if (e.state !== 'dead') assertLegal(run, e, e.radius);
+  }
+  // Up the ledge from the cove to the old start, pushing against both of its edges on the way.
+  for (const side of [0, -1, 1]) {
+    const shore = runAt('grass', { from: 'shore' });
+    for (const [x, z] of [[-18.6, 104.2], [-20.4, 101.6], [-18, 99.9], [-6.5, 99.9], [-3.6, 98.4], [-4.4, 94.6], [-12, 86]]) {
+      walkTo(shore, x, z, .9);
+      called(shore, 12, () => ({ x: side, z: side }));
+      assertLegal(shore);
+    }
+    walkTo(shore, -12, 86);
   }
   const court = runAt('court');
   place(court.hero, -7, -14);
@@ -213,16 +225,16 @@ test('a hit costs one heart, immunity holds, and retries preserve progress', () 
   for (const name of ['grass', 'puzzle', 'court', 'warden']) {
     const attempt = threat('blob', { stepName: name });
     attempt.hero.hearts = 1;
-    const mirrors = { ...attempt.mirrors }, cards = [...attempt.cards], chests = { ...attempt.chests };
+    const mirrors = { ...attempt.story.mirrors }, cards = [...attempt.cards], chests = { ...attempt.story.chests };
     until(attempt, () => attempt.status === 'down');
     assert.equal(attempt.stats.deaths, 1);
     assert.deepEqual(attempt.lastHit, { type: 'blob', move: 'blob' });
     called(attempt, 89);
     assert.equal(attempt.status, 'down');
     assert.deepEqual(step(attempt).find(e => e.type === 'retry'), { type: 'retry', step: name });
-    assert.deepEqual(attempt.mirrors, mirrors);
+    assert.deepEqual(attempt.story.mirrors, mirrors);
     assert.deepEqual(attempt.cards, cards);
-    assert.deepEqual(attempt.chests, chests);
+    assert.deepEqual(attempt.story.chests, chests);
     assert.equal(attempt.hero.hearts, attempt.hero.maxHearts);
     assert.equal(attempt.hero.dashCooldown, 0);
     assert.equal(attempt.projectiles.length + attempt.marks.length, 0);
@@ -230,11 +242,11 @@ test('a hit costs one heart, immunity holds, and retries preserve progress', () 
   }
   const rewarded = threat('blob');
   rewarded.cards = ['edge', 'heart'];
-  rewarded.chests.big = 'gone';
+  rewarded.story.chests.big = 'gone';
   rewarded.hero.hearts = 1;
   until(rewarded, () => rewarded.status === 'down');
   called(rewarded, 90);
-  assert.equal(rewarded.chests.big, 'gone');
+  assert.equal(rewarded.story.chests.big, 'gone');
   assert.deepEqual(rewarded.cards, ['edge', 'heart']);
   assert.equal(rewarded.hero.hearts, 7);
   assert.deepEqual(rewarded.enemies.map(e => e.type), ['blob', 'blob', 'blob', 'raider']);
@@ -272,18 +284,18 @@ test('the mirror trace has one solution, seeded starts work, and both sockets ar
   const seeds = new Set();
   for (let seed = 0; seed < 256; seed++) {
     const run = runAt('puzzle', { seed });
-    const strikes = (7 - run.mirrors.A + 8) % 8 + (3 - run.mirrors.B + 8) % 8;
+    const strikes = (7 - run.story.mirrors.A + 8) % 8 + (3 - run.story.mirrors.B + 8) % 8;
     assert.ok(strikes >= 2 && strikes <= 5);
-    assert.equal(run.beam.fed.eye, false);
-    seeds.add(JSON.stringify(run.mirrors));
+    assert.equal(run.story.beam.fed.eye, false);
+    seeds.add(JSON.stringify(run.story.mirrors));
   }
   assert.equal(seeds.size, 18);
 
   const first = runAt('puzzle', { firstVisit: true });
-  assert.deepEqual(first.mirrors, { A: 6, B: 1 });
+  assert.deepEqual(first.story.mirrors, { A: 6, B: 1 });
   turn(first, 'A', 1);
   assert.equal(first.gates.front, 'shut');
-  assert.equal(first.beam.fed.B, true);
+  assert.equal(first.story.beam.fed.B, true);
   const events = turn(first, 'B', 2);
   assert.equal(first.gates.front, 'opening');
   assert.equal(events.filter(e => e.type === 'solved').length, 1);
@@ -291,7 +303,7 @@ test('the mirror trace has one solution, seeded starts work, and both sockets ar
   called(first, 99 - first.gateTick.front);
   assert.equal(first.gates.front, 'opening');
   assert.ok(step(first).some(e => e.type === 'gate' && e.name === 'front' && e.open));
-  assert.deepEqual(first.beam.fed, { A: true, B: true, eye: true });
+  assert.deepEqual(first.story.beam.fed, { A: true, B: true, eye: true });
 });
 
 function threat(type, { pillar = false, move = 'slam', stepName = 'court', far = false } = {}) {
@@ -542,11 +554,11 @@ test('start to win through public inputs and choices, then a clean new run', () 
   assert.equal(run.hero.hearts, run.hero.maxHearts);
   assert.deepEqual(run.enemies.map(e => e.type), ['blob', 'blob', 'blob', 'raider']);
   assert.ok(run.enemies.every(e => e.state === 'spawn' && distance(run.hero, e) >= 4));
-  events.push(...until(run, () => run.chests.big === 'shut' || run.status === 'choosing', i => combatInput(run, i), 7000));
+  events.push(...until(run, () => run.story.chests.big === 'shut' || run.status === 'choosing', i => combatInput(run, i), 7000));
   if (run.status !== 'choosing') events.push(...until(run, () => run.status === 'choosing', () => towards(run.hero, PLACES.bigChest)));
   assert.ok(!run.offer.includes(run.cards[0]));
   events.push(...choose(run, 0));
-  assert.equal(run.chests.big, 'gone');
+  assert.equal(run.story.chests.big, 'gone');
   events.push(...until(run, () => run.status === 'won', i => combatInput(run, i), 15000));
   assert.deepEqual(events.filter(e => e.type === 'step').map(e => e.name), ['puzzle', 'court', 'warden', 'end']);
   const waves = events.filter(e => e.type === 'wave');
@@ -560,7 +572,7 @@ test('start to win through public inputs and choices, then a clean new run', () 
   const clean = runAt('grass', { seed: 19, firstVisit: true });
   assert.deepEqual(clean.cards, []);
   assert.equal(clean.tick, 0);
-  assert.equal(clean.solved, false);
-  assert.deepEqual(clean.mirrors, { A: 6, B: 1 });
+  assert.equal(clean.story.solved, false);
+  assert.deepEqual(clean.story.mirrors, { A: 6, B: 1 });
   assert.deepEqual(clean.gates, { front: 'shut', court: 'shut', far: 'shut' });
 });

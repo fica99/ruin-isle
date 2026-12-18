@@ -1,6 +1,7 @@
 // Follows the hero from behind. Your hand wins over its own swing; walls and ground push it in, it eases back out.
 import * as THREE from 'three';
-import { COURT, clamp, height, raycast, smoothstep } from './world.js';
+import { clamp, smoothstep } from './geometry.js';
+import { COURT, height, raycast } from './levels/meadow/land.js';
 
 const ease = (value, goal, rate, dt) => value + (goal - value) * (1 - Math.exp(-rate * dt));
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
@@ -27,7 +28,7 @@ export function createCamera() {
       yaw = Math.atan2(hero.fx, hero.fz);
       pitch = 19 * RAD;
       hand = 0;
-      pivot.set(hero.x, height(hero.x, hero.z) + 1.35, hero.z);
+      pivot.set(hero.x, hero.y + 1.35, hero.z);
       court = foe = squeeze = 0;
       shot.on = 0;
     },

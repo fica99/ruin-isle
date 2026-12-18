@@ -1,6 +1,7 @@
 // One sun, one sky, one air. Every material on the island is lit by the same few lines of GLSL.
 import * as THREE from 'three';
-import { COURT, height, land, pathDistance, smoothstep, noise, COLLIDERS } from '../world.js';
+import { smoothstep, noise } from '../geometry.js';
+import { COURT, height, land, pathDistance, COLLIDERS } from '../levels/meadow/land.js';
 
 export const SUN = new THREE.Vector3(-.80, .40, -.50).normalize();
 

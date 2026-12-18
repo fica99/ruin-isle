@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { stone, toon, shared } from './light.js';
 import { bonesOf, shape, soften } from './hero.js';
-import { PLACES, FLOOR, height, smoothstep } from '../world.js';
+import { smoothstep } from '../geometry.js';
+import { PLACES, FLOOR, height } from '../levels/meadow/land.js';
 
 const ease = (value, goal, rate, dt) => value + (goal - value) * (1 - Math.exp(-rate * dt));
 const lerp = (a, b, t) => a + (b - a) * t;

@@ -1,115 +1,76 @@
-import { PLACES, clamp, raycast, slide } from './world.js';
+import { STRIDE } from './geometry.js';
+import { groundOf } from './levels/ground.js';
+import { LEVELS, levelOf } from './levels/index.js';
+import { CARDS } from './cards.js';
+import { dropPresses } from './script.js';
 import { TUNING } from './tuning.js';
-import { deal } from './cards.js';
-import { initialMirrors, trace } from './puzzle.js';
 import {
-  addEnemy, body, clearRay, damage, distance, enemyImpacts, facing, facingToward,
+  body, clearRay, damage, distance, enemyImpacts, facing, facingToward,
   flinch, hittable, moveEnemies, position, radians, rayDisc, separateBodies, touches
 } from './enemies.js';
 
+export { dropPresses };
 export const DT = 1 / 60;
-const steps = ['grass', 'puzzle', 'court', 'warden', 'end'];
-const reached = (name, target) => steps.indexOf(name) >= steps.indexOf(target);
-const rosters = [['blob', 'blob', 'blob', 'raider'], ['blob', 'raider', 'tusker']];
-const clock = keys => Object.fromEntries(keys.map(key => [key, 0]));
 
-function heroAt(run) {
-  const place = PLACES[run.stepName] ?? (run.stepName === 'grass' ? PLACES.start : PLACES.warden);
+function heroAt(run, from) {
+  const level = levelOf(run), place = level.start(run.stepName, from);
+  const y = level.height(place.x, place.z);
   const maxHearts = run.tuning.hero.hearts + (run.cards.includes('heart') ? run.tuning.cards.heart : 0);
   return {
     ...place, px: place.x, pz: place.z, vx: 0, vz: 0, hearts: maxHearts, maxHearts, immune: 0,
+    y, py: y, vy: 0, air: 0, leap: false, airDash: false, safe: position(place),
     state: 'move', stateTick: 0, strikeIndex: 0, strikePhase: 'windup', dashCooldown: 0, ramp: 0,
-    touched: [], mirrorTurned: false, windSent: false, dashSafe: position(place)
+    touched: [], windSent: false, dashSafe: position(place)
   };
 }
 
-function solids(run) {
-  run.solids = [];
-  if (!reached(run.stepName, 'warden') || run.enemies.some(e => e.state === 'wake')) {
-    run.solids.push({ ...PLACES.statue, r: 1, name: 'statue' });
-  }
-  if (['rising', 'shut'].includes(run.chests.big)) run.solids.push({ ...PLACES.bigChest, r: .9 });
-}
-
-function spawnWave(run, index, events) {
-  run.wave = index;
-  run.stageAt = null;
-  events.push({ type: 'wave', index });
-  const farEnough = PLACES.spawns.filter(p => distance(p, run.hero) >= 4);
-  rosters[index - 1].forEach((type, i) => addEnemy(run, type, farEnough[i], 'spawn', events));
-}
-
-function resetEncounter(run, events) {
-  run.hero = heroAt(run);
+function resetEncounter(run, events, from) {
+  run.hero = heroAt(run, from);
   run.enemies = [];
   run.marks = [];
   run.projectiles = [];
-  run.buttons = { strike: false, dash: false };
-  run.buffer = { strike: false, dash: false };
+  run.buttons = { strike: false, dash: false, jump: false };
+  dropPresses(run);
   run.lastImpact = -run.tuning.enemy.gap;
-  run.stageAt = null;
-  run.wave = 0;
   run.freeze = 0;
   run.offer = null;
-  if (run.stepName === 'grass') {
-    for (const blob of PLACES.blobs) addEnemy(run, 'blob', blob, 'sleep', events);
-  } else if (run.stepName === 'court') {
-    if (run.chests.big !== 'open' && run.chests.big !== 'gone') run.chests.big = 'hidden';
-    spawnWave(run, 1, events);
-  } else if (run.stepName === 'warden') {
-    addEnemy(run, 'warden', PLACES.statue, 'wake', events);
-    events.push({ type: 'wake' });
-  }
-  solids(run);
+  levelOf(run).setup(run, run.stepName, events);
+  run.solids = levelOf(run).solids?.(run) ?? [];
 }
 
-export function createRun({ seed = 1, step = 'grass', firstVisit = false, tuning = TUNING } = {}) {
-  const solved = reached(step, 'court');
-  const cards = solved ? [deal(seed, [])[0]] : [];
-  if (reached(step, 'warden')) cards.push(deal(seed, cards)[0]);
-  const mirrors = solved ? { A: 7, B: 3 } : initialMirrors(seed, firstVisit);
-  const gates = { front: solved ? 'open' : 'shut', court: 'shut', far: step === 'end' ? 'open' : 'shut' };
+export function checkpoint(run) {
+  const { level, seed, stepName, cards } = run;
+  return { v: 1, level, seed, step: stepName, cards: [...cards], ...levelOf(run).keep?.(run) };
+}
+
+export function readCheckpoint(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const { v, level, seed, step, cards } = value;
+  if (v !== 1 || typeof level !== 'string' || !Object.hasOwn(LEVELS, level) ||
+    !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff || !Array.isArray(cards)) return null;
+  const { steps, kept } = LEVELS[level];
+  if (!steps.includes(step) || new Set(cards).size !== cards.length ||
+    cards.some(id => !CARDS.some(card => card.id === id))) return null;
+  const own = kept(value);
+  return own && { v, level, seed, step, cards: [...cards], ...own };
+}
+
+export function createRun({ seed = 1, level = 'meadow', step, from, firstVisit = false, tuning = TUNING, checkpoint } = {}) {
+  const saved = readCheckpoint(checkpoint);
+  if (saved) {
+    ({ seed, level, step } = saved);
+    from = undefined;
+    firstVisit = false;
+  }
+  const levelSpec = LEVELS[level];
   const run = {
-    seed, tuning, tick: 0, status: 'play', stepName: step, stepTick: 0, nextId: 1, reducedMotion: false,
-    gates, gateTick: clock(['front', 'court', 'far']), mirrors, mirrorTick: clock(['A', 'B']),
-    beam: trace(mirrors, gates), solved,
-    chests: { small: solved ? 'open' : 'shut', big: reached(step, 'warden') ? 'gone' : 'hidden' },
-    chestTick: clock(['small', 'big']), cards, lastHit: null,
+    level, seed, tuning, tick: 0, status: 'play', stepName: step ?? levelSpec.steps[0], stepTick: 0,
+    nextId: 1, reducedMotion: false, pace: 1, gates: {}, gateTick: {}, cards: saved?.cards ?? [], lastHit: null,
     stats: { ticks: 0, hitsTaken: 0, deaths: 0, strikes: 0 }, downTick: 0
   };
-  resetEncounter(run, []);
+  run.story = levelSpec.story?.(run, { from, firstVisit, checkpoint: saved }) ?? {};
+  resetEncounter(run, [], from);
   return run;
-}
-
-function gate(run, name, value, events) {
-  if (run.gates[name] === value) return;
-  run.gates[name] = value;
-  run.gateTick[name] = 0;
-  run.beam = trace(run.mirrors, run.gates);
-  if (value !== 'opening') events.push({ type: 'gate', name, open: value === 'open' });
-}
-
-function changeStep(run, name, events) {
-  run.stepName = name;
-  run.stepTick = 0;
-  events.push({ type: 'step', name });
-}
-
-function heal(run, amount, events) {
-  const { hero } = run;
-  const restored = Math.min(amount, hero.maxHearts - hero.hearts);
-  hero.hearts += restored;
-  if (restored) events.push({ type: 'heal', amount: restored });
-}
-
-function openChest(run, which, point, events) {
-  run.chests[which] = 'open';
-  run.chestTick[which] = 0;
-  run.status = 'choosing';
-  run.offer = deal(run.seed, run.cards);
-  run.buffer = { strike: false, dash: false };
-  solids(run);
-  events.push({ type: 'chest', which, ...position(point) }, { type: 'offer' });
 }
 
 export function choose(run, index) {
@@ -118,86 +79,23 @@ export function choose(run, index) {
   run.cards.push(id);
   run.offer = null;
   run.status = 'play';
-  if (id === 'heart') {
-    run.hero.maxHearts += run.tuning.cards.heart;
-    heal(run, run.tuning.cards.heart, events);
-  }
-  if (run.cards.length === 1) gate(run, 'court', 'open', events);
-  else {
-    run.chests.big = 'gone';
-    run.chestTick.big = 0;
-    run.stageAt = run.tick + run.tuning.stage.wakePause;
-  }
-  solids(run);
+  const level = levelOf(run);
+  level.onChoose?.(run, id, events);
+  run.solids = level.solids?.(run) ?? [];
+  events.push({ type: 'checkpoint' });
   return events;
 }
 
-function progress(run, events) {
-  const { hero, tuning } = run, stage = tuning.stage;
-  if (run.stepName === 'grass' && hero.z < PLACES.puzzleLine) changeStep(run, 'puzzle', events);
-  if (run.gates.front === 'opening' && run.gateTick.front >= stage.gate) gate(run, 'front', 'open', events);
-  if (run.stepName === 'puzzle') {
-    if (run.gates.front === 'open' && run.chests.small === 'shut' && distance(hero, PLACES.chest) <= stage.chestReach) {
-      openChest(run, 'small', PLACES.chest, events);
-    } else if (run.cards.length && hero.z < PLACES.courtLine) {
-      changeStep(run, 'court', events);
-      gate(run, 'court', 'shut', events);
-      run.enemies = [];
-      run.marks = [];
-      run.projectiles = [];
-      run.lastImpact = -tuning.enemy.gap;
-      heal(run, hero.maxHearts, events);
-      spawnWave(run, 1, events);
-    }
-  } else if (run.stepName === 'court') {
-    if (run.wave > 0 && !run.enemies.some(body)) {
-      events.push({ type: 'waveClear', index: run.wave });
-      if (run.wave === 1) {
-        run.wave = 0;
-        heal(run, 1, events);
-        run.stageAt = run.tick + stage.wavePause;
-      } else {
-        run.wave = 0;
-        if (run.chests.big === 'gone') run.stageAt = run.tick + stage.wakePause;
-        else {
-          run.chests.big = 'rising';
-          run.chestTick.big = 0;
-          solids(run);
-          slide(hero, 0, 0, tuning.hero.radius, run.gates, run.solids);
-        }
-      }
-    }
-    if (run.stageAt === run.tick) {
-      if (run.chests.big === 'hidden') spawnWave(run, 2, events);
-      else {
-        changeStep(run, 'warden', events);
-        run.stageAt = null;
-        run.projectiles = [];
-        heal(run, hero.maxHearts, events);
-        addEnemy(run, 'warden', PLACES.statue, 'wake', events);
-        events.push({ type: 'wake' });
-      }
-    }
-    if (run.chests.big === 'rising' && run.chestTick.big >= stage.chestRise) run.chests.big = 'shut';
-    if (run.chests.big === 'shut' && distance(hero, PLACES.bigChest) <= stage.chestReach) {
-      openChest(run, 'big', PLACES.bigChest, events);
-    }
-  } else if (run.stepName === 'warden' && run.enemies.some(e => e.type === 'warden' && e.state === 'dead')) {
-    gate(run, 'far', 'open', events);
-    changeStep(run, 'end', events);
-  } else if (run.stepName === 'end' && run.stepTick >= stage.win) {
-    run.status = 'won';
-    events.push({ type: 'won' });
-  }
-  solids(run);
-}
-
 function readButtons(run, input) {
+  const accepting = run.hero.state !== 'held' && run.hero.state !== 'fallen';
   for (const name of ['strike', 'dash']) {
     const pressed = Boolean(input[name]);
-    if (pressed && !run.buttons[name]) run.buffer[name] = true;
+    if (accepting && pressed && !run.buttons[name]) run.buffer[name] = true;
     run.buttons[name] = pressed;
   }
+  const jump = Boolean(input.jump);
+  if (accepting && jump && !run.buttons.jump && levelOf(run).rules.jump) run.buffer.jump = run.tuning.jump.keep;
+  run.buttons.jump = jump;
 }
 
 function swordShape(run) {
@@ -210,17 +108,10 @@ function swordShape(run) {
   };
 }
 
-function nearestMirror(run, shape) {
-  const reach = { ...shape, r: shape.r + .35 };
-  return [['A', PLACES.mirrorA], ['B', PLACES.mirrorB]]
-    .filter(([name, point]) => touches(reach, point, .62) && clearRay(run, shape, point, ['mirror' + name]))
-    .sort((a, b) => distance(shape, a[1]) - distance(shape, b[1]))[0];
-}
-
 function startStrike(run, index, events) {
   const { hero, tuning } = run, spec = tuning.sword;
   Object.assign(hero, { state: 'strike', stateTick: 0, strikeIndex: index, strikePhase: 'windup',
-    ramp: 0, touched: [], mirrorTurned: false, windSent: false });
+    ramp: 0, touched: [], windSent: false });
   let best = spec.aimRange + 1e-9, target;
   const shape = swordShape(run);
   for (const e of run.enemies) {
@@ -233,20 +124,63 @@ function startStrike(run, index, events) {
   if (target) {
     const aim = facingToward(hero, target);
     const projected = direction => {
-      const point = slide(position(hero), direction.fx * spec.advance, direction.fz * spec.advance,
+      const point = groundOf(run).slide(position(hero), direction.fx * spec.advance, direction.fz * spec.advance,
         tuning.hero.radius, run.gates, run.solids);
       return { ...shape, ...position(point), ...direction };
     };
-    const intended = !run.solved && nearestMirror(run, projected(facing(hero)));
-    if (!intended || nearestMirror(run, projected(aim))?.[0] === intended[0]) Object.assign(hero, aim);
+    const { aim: levelAim } = levelOf(run);
+    const intended = levelAim?.(run, projected(facing(hero)));
+    if (!intended || levelAim(run, projected(aim)) === intended) Object.assign(hero, aim);
   }
-  slide(hero, hero.fx * spec.advance, hero.fz * spec.advance, tuning.hero.radius, run.gates, run.solids);
+  const start = position(hero);
+  groundOf(run).slide(hero, hero.fx * spec.advance, hero.fz * spec.advance, tuning.hero.radius, run.gates, run.solids);
+  if (levelOf(run).hole(hero.x, hero.z, run)) Object.assign(hero, start);
   run.buffer.strike = false;
   events.push({ type: 'windup', index });
 }
 
+function gravity(jump) {
+  return 8 * jump.apex / jump.air ** 2;
+}
+
+function startJump(run, events) {
+  const { hero, tuning, buffer } = run;
+  // Undo the drop during grace so the jump starts at the lip.
+  hero.y -= hero.vy * DT * (hero.air - 1) / 2;
+  Object.assign(hero, { vy: gravity(tuning.jump) * (tuning.jump.air - 1) / (2 * DT), air: 0, leap: true });
+  buffer.jump = 0;
+  events.push({ type: 'jump', ...position(hero) });
+}
+
+function dashStride(run) {
+  const { hero, tuning, gates, solids } = run, { slide } = groundOf(run);
+  const stride = tuning.dash.distance / tuning.dash.time;
+  const dx = hero.fx * stride, dz = hero.fz * stride, hole = levelOf(run).hole;
+  const intended = { x: hero.x + dx, z: hero.z + dz };
+  if (hero.airDash) {
+    slide(hero, dx, dz, tuning.hero.radius, gates, solids);
+    hero.dashBlocked = hero.hit && distance(hero, intended) > 1e-7;
+    return;
+  }
+  // Check the same small steps as slide, including any turn along a wall.
+  const count = Math.ceil(stride / STRIDE);
+  let hit = false;
+  for (let i = 0; i < count; i++) {
+    const point = slide(position(hero), dx / count, dz / count, tuning.hero.radius, gates, solids);
+    if (hole(point.x, point.z, run)) {
+      hero.dashBlocked = true;
+      break;
+    }
+    Object.assign(hero, position(point));
+    hit ||= point.hit;
+  }
+  hero.hit = hit;
+  hero.dashBlocked ||= hit && distance(hero, intended) > 1e-7;
+}
+
 function moveHero(run, input, events) {
   const { hero, tuning, buffer } = run;
+  if (hero.state === 'held' || hero.state === 'fallen') return false;
   const size = Math.hypot(input.x ?? 0, input.z ?? 0), scale = Math.max(1, size);
   const x = (input.x ?? 0) / scale, z = (input.z ?? 0) / scale;
   let firstActive = false, next = 0;
@@ -268,59 +202,96 @@ function moveHero(run, input, events) {
   }
   if (hero.state === 'move' && size) Object.assign(hero, { fx: x / Math.min(1, size), fz: z / Math.min(1, size) });
   const recovering = hero.state === 'strike' && hero.strikePhase === 'recovery';
-  if (buffer.dash && !hero.dashCooldown && (hero.state === 'move' || recovering)) {
+  const ready = hero.state === 'move' || recovering;
+  const grace = !hero.leap && hero.air <= tuning.jump.grace;
+  if (ready && buffer.jump && (!hero.air || grace)) {
+    if (recovering) Object.assign(hero, { state: 'move', stateTick: 0 });
+    startJump(run, events);
+  } else if (ready && buffer.dash && !hero.dashCooldown && (!hero.air || hero.leap && !hero.airDash)) {
     if (size) Object.assign(hero, { fx: x / Math.min(1, size), fz: z / Math.min(1, size) });
     Object.assign(hero, { state: 'dash', stateTick: 0, dashCooldown: tuning.dash.cooldown, ramp: 0,
       dashSafe: position(hero), dashBlocked: false });
-    buffer.dash = buffer.strike = false;
+    if (hero.air) Object.assign(hero, { airDash: true, vy: 0 });
+    else buffer.strike = false;
+    buffer.dash = false;
     events.push({ type: 'dash', ...position(hero), ...facing(hero) });
-  } else if (hero.state === 'move' && buffer.strike) startStrike(run, next, events);
+  } else if (hero.state === 'move' && !hero.air && buffer.strike) startStrike(run, next, events);
   if (hero.state === 'dash' && !hero.dashBlocked) {
-    const stride = tuning.dash.distance / tuning.dash.time;
-    const intended = { x: hero.x + hero.fx * stride, z: hero.z + hero.fz * stride };
-    slide(hero, hero.fx * stride, hero.fz * stride, tuning.hero.radius, run.gates, run.solids);
-    hero.dashBlocked = hero.hit && distance(hero, intended) > 1e-7;
+    dashStride(run);
   } else if (hero.state === 'move' || recovering && hero.state === 'strike') {
     const speed = tuning.hero.speed * DT * Math.min((hero.ramp + .5) / tuning.hero.ramp, 1);
     hero.ramp = size ? Math.min(hero.ramp + 1, tuning.hero.ramp) : 0;
-    slide(hero, x * speed, z * speed, tuning.hero.radius, run.gates, run.solids);
+    groundOf(run).slide(hero, x * speed, z * speed, tuning.hero.radius, run.gates, run.solids);
   }
   return firstActive;
 }
 
-function turnMirror(run, shape, events) {
-  if (run.solved || run.hero.mirrorTurned) return;
-  const mirror = nearestMirror(run, shape);
-  if (!mirror) return;
-  const [name, point] = mirror, old = run.beam.fed;
-  run.hero.mirrorTurned = true;
-  run.mirrors[name] = (run.mirrors[name] + 1) % 8;
-  run.mirrorTick[name] = 0;
-  run.beam = trace(run.mirrors, run.gates);
-  events.push({ type: 'mirror', name, ...position(point) });
-  for (const key of ['A', 'B', 'eye']) if (run.beam.fed[key] && !old[key]) events.push({ type: 'fed', name: key });
-  if (run.beam.fed.eye) {
-    run.solved = true;
-    gate(run, 'front', 'opening', events);
-    events.push({ type: 'solved' });
+function moveVertical(run, events) {
+  const { hero, tuning } = run;
+  if (hero.state === 'held') return false;
+  const level = levelOf(run), ground = level.height(hero.x, hero.z);
+  const hole = level.hole(hero.x, hero.z, run);
+  // This deep the side of the stairs is in the way, also where the ground is firm.
+  const lost = run.status === 'play' && hero.y < ground - tuning.fall.depth;
+  // A dash in the air keeps its height, until stairs rise to meet it or the edge is lost.
+  if (hero.state === 'dash' && hero.airDash && !lost && (hole || hero.y > ground)) return false;
+  if (!hero.air && !hole && !hero.vy) {
+    hero.y = ground;
+    return false;
   }
+  const speed = hero.vy;
+  hero.y += speed * DT;
+  hero.vy -= gravity(tuning.jump) / DT;
+  hero.air++;
+  if (hero.state === 'fallen') return false;
+  if (!hole && !lost && hero.y <= ground + 1e-9) {
+    Object.assign(hero, { y: ground, vy: 0, air: 0, leap: false, airDash: false });
+    events.push({ type: 'land', ...position(hero), hard: speed < -tuning.jump.hard });
+    return true;
+  }
+  if (lost) {
+    if (!hole) Object.assign(hero, { x: hero.px, z: hero.pz });
+    Object.assign(hero, { state: 'fallen', stateTick: 0 });
+    events.push({ type: 'fell', ...position(hero) });
+  }
+  return false;
+}
+
+function keepSafe(run) {
+  const { hero } = run, { hole } = levelOf(run), { margin } = run.tuning.fall;
+  if (hero.air || hero.state !== 'move' && hero.state !== 'strike') return;
+  const { x, z } = hero;
+  if (![[0, 0], [margin, 0], [-margin, 0], [0, margin], [0, -margin]].some(([dx, dz]) => hole(x + dx, z + dz, run))) {
+    hero.safe = position(hero);
+  }
+}
+
+function backFromFall(run, events) {
+  const { hero } = run, { x, z } = hero.safe, level = levelOf(run);
+  const y = level.height(x, z);
+  Object.assign(hero, { x, z, y, px: x, pz: z, py: y, vx: 0, vz: 0, vy: 0, air: 0, leap: false, airDash: false,
+    immune: Math.max(hero.immune, run.tuning.fall.immune), state: 'move', stateTick: 0, ramp: 0 });
+  dropPresses(run);
+  events.push({ type: 'back', x, z });
+  if (level.rules.hearts && !--hero.hearts) down(run, events);
 }
 
 function swordContact(run, firstActive, events) {
   const { hero, tuning } = run;
   if (hero.state !== 'strike' || hero.strikePhase !== 'active') return;
   const index = hero.strikeIndex, shape = swordShape(run);
+  const fire = levelOf(run).rules.fire ? { fire: true } : undefined;
   if (firstActive) {
-    events.push({ type: 'swing', index, ...position(hero), ...facing(hero), reach: shape.r, half: shape.half });
+    events.push({ type: 'swing', index, ...position(hero), ...facing(hero), reach: shape.r, half: shape.half, ...fire });
     run.stats.strikes++;
   }
-  turnMirror(run, shape, events);
+  levelOf(run).contact?.(run, shape, events);
   for (const e of run.enemies) {
     if (!hittable(e) || hero.touched.includes(e.id) || !touches(shape, e, e.radius) || !clearRay(run, shape, e)) continue;
     hero.touched.push(e.id);
-    const hit = { type: 'hit', id: e.id, enemyType: e.type, ...position(e), index, ...facing(hero) };
+    const hit = { type: 'hit', id: e.id, enemyType: e.type, ...position(e), index, ...facing(hero), ...fire };
     events.push(hit);
-    hit.damage = damage(run, e, tuning.sword.damage[index], events);
+    hit.damage = damage(run, e, tuning.sword.damage[index] * (fire ? tuning.fire.damage : 1), events, fire);
     hit.killed = !e.hp;
     run.freeze = Math.max(run.freeze, tuning.sword.freeze[index]);
     if (e.hp) {
@@ -365,7 +336,7 @@ function cardContacts(run, events) {
   }
   for (const p of run.projectiles) {
     const travel = Math.min(spec.windSpeed * DT, p.left);
-    let limit = raycast(p.x, p.z, p.fx, p.fz, travel, run.gates), target;
+    let limit = groundOf(run).raycast(p.x, p.z, p.fx, p.fz, travel, run.gates), target;
     for (const c of run.solids) limit = Math.min(limit, rayDisc(p.x, p.z, p.fx, p.fz, travel, c, c.r));
     const wall = limit;
     for (const e of run.enemies) {
@@ -397,23 +368,27 @@ function cardContacts(run, events) {
 
 function hurt(run, e, mark, events) {
   const { hero, tuning } = run;
-  if (hero.immune || hero.state === 'dash' || run.status !== 'play') return false;
+  if (!mark.forced && (hero.immune || ['dash', 'held', 'fallen'].includes(hero.state) || run.status !== 'play')) return false;
   const push = facingToward({ ...mark, ...facing(e) }, hero);
-  hero.hearts--;
+  const { rules } = levelOf(run);
+  if (rules.hearts) hero.hearts--;
   hero.immune = tuning.hero.immune;
   run.stats.hitsTaken++;
   run.lastHit = { type: e.type, move: e.move ?? e.type };
-  events.push({ type: 'hurt', ...position(hero), ...push, by: e.type });
-  slide(hero, push.fx * .45, push.fz * .45, tuning.hero.radius, run.gates, run.solids);
-  if (!hero.hearts) {
-    Object.assign(hero, { state: 'down', stateTick: 0 });
-    run.status = 'down';
-    run.downTick = 0;
-    run.freeze = 0;
-    run.stats.deaths++;
-    events.push({ type: 'down' });
-  }
+  events.push({ type: 'hurt', ...position(hero), ...push, by: e.type, cast: mark.cast });
+  // The scripted throw moves the hero from the point of impact.
+  if (!mark.forced) groundOf(run).slide(hero, push.fx * rules.push, push.fz * rules.push, tuning.hero.radius, run.gates, run.solids);
+  if (!hero.hearts) down(run, events);
   return true;
+}
+
+function down(run, events) {
+  Object.assign(run.hero, { state: 'down', stateTick: 0 });
+  run.status = 'down';
+  run.downTick = 0;
+  run.freeze = 0;
+  run.stats.deaths++;
+  events.push({ type: 'down' });
 }
 
 export function step(run, input = {}) {
@@ -426,8 +401,11 @@ export function step(run, input = {}) {
   }
   run.tick++;
   run.stats.ticks++;
+  const { hero } = run, level = levelOf(run);
   if (run.status === 'down') {
-    run.hero.stateTick++;
+    hero.stateTick++;
+    hero.py = hero.y;
+    if (hero.air) moveVertical(run, events);
     if (++run.downTick >= run.tuning.stage.retry) {
       run.status = 'play';
       run.stepTick = 0;
@@ -436,25 +414,32 @@ export function step(run, input = {}) {
     }
     return events;
   }
-  const { hero } = run;
   run.stepTick++;
-  for (const timers of [run.gateTick, run.mirrorTick, run.chestTick]) for (const key of Object.keys(timers)) timers[key]++;
+  for (const name of Object.keys(run.gateTick)) run.gateTick[name]++;
   if (hero.immune) hero.immune--;
   if (hero.dashCooldown) hero.dashCooldown--;
-  Object.assign(hero, { px: hero.x, pz: hero.z });
+  Object.assign(hero, { px: hero.x, pz: hero.z, py: hero.y });
+  if (hero.state === 'held') dropPresses(run);
   const firstActive = moveHero(run, input, events);
   moveEnemies(run, events);
-  solids(run);
+  run.solids = level.solids?.(run) ?? [];
   separateBodies(run);
+  const { x, z } = hero;
+  const landed = moveVertical(run, events);
+  // On landing a kept jump goes first, as on the ground; its press stays ready for the next tick.
+  if (landed && hero.state === 'move' && run.buffer.strike && !run.buffer.jump) startStrike(run, 0, events);
+  if (run.buffer.jump && !landed) run.buffer.jump--;
   swordContact(run, firstActive, events);
   cardContacts(run, events);
   enemyImpacts(run, (e, mark) => hurt(run, e, mark, events), events);
   separateBodies(run);
+  if (!hero.air && (x !== hero.x || z !== hero.z)) moveVertical(run, events);
   hero.vx = (hero.x - hero.px) / DT;
   hero.vz = (hero.z - hero.pz) / DT;
-  if (run.status === 'play') {
-    hero.stateTick++;
-    progress(run, events);
-  }
+  if (run.status === 'play') hero.stateTick++;
+  keepSafe(run);
+  if (hero.state === 'fallen' && hero.stateTick > run.tuning.fall.ticks) backFromFall(run, events);
+  level.update(run, events);
+  run.solids = level.solids?.(run) ?? [];
   return events;
 }

@@ -1,4 +1,5 @@
-import { PLACES, clamp, raycast, settle, slide } from './world.js';
+import { clamp } from './geometry.js';
+import { groundOf } from './levels/ground.js';
 
 export const radians = degrees => degrees * Math.PI / 180;
 export const distance = (a, b) => Math.hypot(b.x - a.x, b.z - a.z);
@@ -22,7 +23,7 @@ export function clearRay(run, a, b, skip, padding = 0) {
   const length = distance(a, b) - padding;
   if (length <= 1e-8) return true;
   const { fx, fz } = facingToward(a, b);
-  return raycast(a.x, a.z, fx, fz, length, run.gates, skip) === length &&
+  return groundOf(run).raycast(a.x, a.z, fx, fz, length, run.gates, skip) === length &&
     run.solids.every(c => rayDisc(a.x, a.z, fx, fz, length, c, c.r) >= length);
 }
 
@@ -48,14 +49,15 @@ function state(e, name, ticks = 0) {
   Object.assign(e, { state: name, stateTick: 0, stateTicks: ticks });
 }
 
-export function addEnemy(run, type, point, initial, events) {
-  const { hp, radius } = run.tuning[type];
+export function addEnemy(run, type, point, initial, events, { leashed = false, home = point } = {}) {
+  const { hp, radius, wake } = run.tuning[type];
   const e = {
     id: run.nextId++, type, ...position(point), px: point.x, pz: point.z, fx: 0, fz: 1,
-    radius, hp, maxHp: hp, home: position(point), burn: 0, burnAt: 0, stormAt: 0,
+    radius, hp, maxHp: hp, home: position(home), burn: 0, burnAt: 0, stormAt: 0,
     flash: 1000, flinchAt: 0, protectedTell: false, request: null, impact: null, avoidUntil: 0
   };
-  state(e, initial, initial === 'wake' ? run.tuning.warden.wake : initial === 'spawn' ? run.tuning.enemy.spawn : 0);
+  if (leashed) e.leashed = true;
+  state(e, initial, initial === 'wake' ? wake : initial === 'spawn' ? run.tuning.enemy.spawn : 0);
   if (type === 'warden') Object.assign(e, { move: 'slam', moveIndex: 0 });
   run.enemies.push(e);
   if (initial === 'spawn') events.push({ type: 'spawn', ...eventEnemy(e), ...position(e) });
@@ -64,24 +66,25 @@ export function addEnemy(run, type, point, initial, events) {
 
 function release(run, e) {
   e.impact = null;
+  delete e.cast;
   run.marks = run.marks.filter(mark => mark.enemyId !== e.id);
 }
 
-export function damage(run, e, amount, events) {
-  const damage = amount * (e.state === 'tired' ? run.tuning.warden.vulnerable : 1);
-  e.hp = Math.max(0, e.hp - damage);
+export function damage(run, e, amount, events, fire) {
+  const damage = amount * (e.state === 'tired' ? run.tuning[e.type].vulnerable : 1);
+  e.hp = Math.max(e.type === 'shadow' ? 1 : 0, e.hp - damage);
   e.flash = 0;
   if (!e.hp) {
     release(run, e);
     e.burn = 0;
     state(e, 'dead', run.tuning.enemy.corpse);
-    events.push({ type: 'kill', ...eventEnemy(e), ...position(e) });
+    events.push({ type: 'kill', ...eventEnemy(e), ...position(e), ...fire });
   }
   return damage;
 }
 
 export function flinch(run, e, fx, fz, events) {
-  if ((e.type !== 'blob' && e.type !== 'raider') || run.tick < e.flinchAt ||
+  if (!['blob', 'raider', 'shade'].includes(e.type) || run.tick < e.flinchAt ||
     e.state === 'tell' && e.protectedTell) return;
   const { flinch, flinchGap, push } = run.tuning.enemy;
   if (e.state === 'tell') e.protectedTell = true;
@@ -94,22 +97,22 @@ export function flinch(run, e, fx, fz, events) {
 }
 
 function moveEnemy(run, e, dx, dz) {
-  const leash = run.tuning.enemy.leash;
-  if (e.type === 'blob' && e.home.z > PLACES.puzzleLine) {
+  if (e.leashed) {
+    const leash = run.tuning[e.type].leash ?? run.tuning.enemy.leash;
     const x = e.x + dx - e.home.x, z = e.z + dz - e.home.z, gap = Math.hypot(x, z);
     if (gap > leash) {
       dx += x * (leash / gap - 1);
       dz += z * (leash / gap - 1);
     }
   }
-  slide(e, dx, dz, e.radius, run.gates, run.solids);
+  groundOf(run).slide(e, dx, dz, e.radius, run.gates, run.solids);
 }
 
 function chargeLength(run, e) {
   const { reach } = run.tuning.tusker;
   const point = position(e);
   for (let length = .1; length <= reach + 1e-8; length += .1) {
-    slide(point, e.fx * .1, e.fz * .1, e.radius, run.gates, run.solids);
+    groundOf(run).slide(point, e.fx * .1, e.fz * .1, e.radius, run.gates, run.solids);
     if (point.hit && distance(point, { x: e.x + length * e.fx, z: e.z + length * e.fz }) > 1e-6) {
       return clamp((point.x - e.x) * e.fx + (point.z - e.z) * e.fz, 0, length);
     }
@@ -138,18 +141,22 @@ function warning(run, e) {
     if (e.move === 'slam') return [{ kind: 'circle', ...start, r: move.reach, total: move.tell }];
     return [{ kind: 'sector', ...start, r: move.reach, half: radians(move.arc / 2), total: move.tell }];
   }
+  if (e.type === 'shadow') {
+    const move = spec[e.move], low = e.move === 'sweep', forced = e.move === 'last';
+    return [{ kind: 'circle', ...position(low ? e : hero), r: move.reach, total: move.tell, low, forced }];
+  }
   return [{ kind: 'sector', ...start, r: spec.reach, half: radians(spec.arc / 2), total: spec.tell }];
 }
 
-function hasEscape(run, marks) {
+function hasEscape(run, marks, reaction = 34) {
   const { hero, tuning } = run, radius = tuning.hero.radius;
   if (!marks.some(mark => touches(mark, hero, radius))) return true;
-  const ticks = marks[0].total - 34;
+  const ticks = marks[0].total - reaction;
   for (let i = 0; i < 16; i++) {
     const point = position(hero), angle = i * Math.PI / 8;
     for (let tick = 0; tick < ticks; tick++) {
       const speed = tuning.hero.speed / 60 * Math.min((tick + .5) / tuning.hero.ramp, 1);
-      slide(point, Math.sin(angle) * speed, Math.cos(angle) * speed, radius, run.gates, run.solids);
+      groundOf(run).slide(point, Math.sin(angle) * speed, Math.cos(angle) * speed, radius, run.gates, run.solids);
     }
     if (marks.every(mark => !touches(mark, point, radius))) return true;
   }
@@ -165,18 +172,20 @@ function reserve(run, requests, events) {
     if (e.type === 'tusker' && reserved.length) break;
     const marks = warning(run, e), impact = run.tick + marks[0].total;
     if (impact - run.lastImpact < gap || reserved.some(other => Math.abs(other.impact - impact) < gap)) continue;
-    if (!hasEscape(run, marks)) {
+    const reaction = run.tuning[e.type][e.move]?.reaction;
+    if (!marks[0].low && !marks[0].forced && !hasEscape(run, marks, reaction)) {
       e.avoidUntil = run.tick + 18;
       continue;
     }
     state(e, 'tell', marks[0].total);
-    Object.assign(e, { impact, request: null, castHit: false, chargeTravel: 0 });
+    const cast = run.nextId;
+    Object.assign(e, { impact, cast, request: null, castHit: false, chargeTravel: 0 });
     for (const mark of marks) run.marks.push({
       ...facing(e), r: 0, half: 0, length: 0, width: 0, ...mark,
-      enemyId: e.id, id: run.nextId++, t: 0, due: run.tick + mark.total
+      enemyId: e.id, id: run.nextId++, cast, t: 0, due: run.tick + mark.total
     });
     reserved.push(e);
-    events.push({ type: 'tell', ...eventEnemy(e), move: e.move ?? e.type });
+    events.push({ type: 'tell', ...eventEnemy(e), move: e.move ?? e.type, ...position(e), cast });
   }
 }
 
@@ -209,7 +218,7 @@ export function moveEnemies(run, events) {
       if (gap <= e.radius + run.tuning.hero.radius + .2) continue;
     } else e.request = null;
     const speed = spec.speed / 60;
-    const sidestep = gap <= range && (e.request !== null || run.tick < e.avoidUntil);
+    const sidestep = e.type !== 'shadow' && gap <= range && (e.request !== null || run.tick < e.avoidUntil);
     const dx = sidestep ? e.fz : e.fx, dz = sidestep ? -e.fx : e.fz;
     moveEnemy(run, e, dx * speed, dz * speed);
     if (e.hit) moveEnemy(run, e, -dz * speed, dx * speed);
@@ -220,6 +229,7 @@ export function moveEnemies(run, events) {
 }
 
 export function separateBodies(run) {
+  const { settle } = groundOf(run);
   const { hero, tuning } = run;
   const bodies = run.enemies.filter(body);
   const fixed = e => ['tell', 'strike', 'sleep', 'spawn'].includes(e.state);
@@ -233,7 +243,7 @@ export function separateBodies(run) {
       if (!fixed(b)) moveEnemy(run, b, fx * push, fz * push);
     }
   }
-  if (hero.state !== 'dash') {
+  if (!['dash', 'held', 'fallen'].includes(hero.state)) {
     const discs = bodies.map(e => ({ ...position(e), r: e.radius }));
     const radius = tuning.hero.radius;
     const extra = [...run.solids, ...discs];
@@ -262,6 +272,7 @@ export function separateBodies(run) {
 
 function finishAttack(run, e, mark, events, crashed = false) {
   e.impact = null;
+  delete e.cast;
   mark.done = true;
   e.protectedTell = false;
   if (e.type === 'warden') e.moveIndex = (e.moveIndex + 1) % 3;
@@ -271,7 +282,7 @@ function finishAttack(run, e, mark, events, crashed = false) {
   } else if (e.type === 'tusker') {
     const spec = run.tuning.tusker;
     state(e, crashed ? 'dizzy' : 'recover', crashed ? spec.crash : spec.recover);
-    if (crashed) events.push({ type: 'crash', id: e.id, ...position(e) });
+    if (crashed) events.push({ type: 'crash', id: e.id, ...position(e), cast: mark.cast });
   }
 }
 
@@ -306,14 +317,16 @@ export function enemyImpacts(run, hurt, events) {
     if (e.impact === null) continue;
     const marks = run.marks.filter(mark => mark.enemyId === e.id);
     for (const mark of marks) {
+      if (mark.forced) Object.assign(mark, position(hero));
+      const clearsLow = mark.low && hero.y - groundOf(run).height(hero.x, hero.z) > tuning.jump.low;
       mark.t = run.tick - mark.due + mark.total;
       if (run.tick === mark.due) {
         if (e.state === 'tell') {
           const ticks = mark.kind === 'line' ? Math.ceil(mark.travel / (tuning.tusker.charge / 60)) : marks.at(-1).due - mark.due + 1;
           state(e, 'strike', ticks);
         }
-        events.push({ type: 'strike', ...eventEnemy(e), move: e.move ?? e.type, ...position(mark), r: mark.r });
-        if (mark.index !== undefined) events.push({ type: 'stone', ...position(mark), index: mark.index });
+        events.push({ type: 'strike', ...eventEnemy(e), move: e.move ?? e.type, ...position(mark), r: mark.r, cast: mark.cast });
+        if (mark.index !== undefined) events.push({ type: 'stone', ...position(mark), index: mark.index, cast: mark.cast });
       }
       if (mark.kind === 'line' && e.state === 'strike') {
         const spec = tuning.tusker, length = Math.min(spec.charge / 60, mark.travel - e.chargeTravel);
@@ -331,7 +344,8 @@ export function enemyImpacts(run, hurt, events) {
       if (run.tick !== mark.due) continue;
       run.lastImpact = run.tick;
       const origin = e.type === 'blob' ? e : mark;
-      if (!e.castHit && touches(mark, hero, tuning.hero.radius) && clearRay(run, origin, hero)) e.castHit = hurt(e, mark);
+      if (mark.forced || !clearsLow && !e.castHit && touches(mark, hero, tuning.hero.radius) &&
+        clearRay(run, origin, hero)) e.castHit = hurt(e, mark);
       if (mark === marks.at(-1)) finishAttack(run, e, mark, events);
       else mark.done = true;
     }
