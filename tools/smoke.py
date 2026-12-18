@@ -69,7 +69,7 @@ def keys(page, url, _extra_context):
     wait(page, "() => __game.hero.state === 'strike'")
 
 
-def sound(page, url, _extra_context):
+def sound(page, url, extra_context):
     notices = []
 
     def watch(tab):
@@ -113,20 +113,19 @@ def sound(page, url, _extra_context):
     # One game at a time: a software card in CI cannot load the next tab while this one still renders and plays.
     page.goto('about:blank')
 
-    browser = page.context.browser
-    with browser.new_context(reduced_motion='reduce') as mouse:
-        tab = mouse.new_page()
+    tab = extra_context().new_page()
+    watch(tab)
+    waiting(tab)
+    start(tab)
+    audible(tab)
+    tab.goto('about:blank')
+    if page.context.browser.browser_type.name == 'chromium':
+        tab = extra_context(has_touch=True).new_page()
         watch(tab)
         waiting(tab)
-        start(tab)
+        tab.get_by_role('button', name='Play', exact=True).tap()
         audible(tab)
-    if browser.browser_type.name == 'chromium':
-        with browser.new_context(has_touch=True, reduced_motion='reduce') as touch:
-            tab = touch.new_page()
-            watch(tab)
-            waiting(tab)
-            tab.get_by_role('button', name='Play', exact=True).tap()
-            audible(tab)
+        tab.goto('about:blank')
     assert not notices, '\n'.join(notices)
 
 
