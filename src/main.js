@@ -1,7 +1,9 @@
 import { createInput } from './input.js';
 import { createCamera } from './camera.js';
 import { createSound } from './sound.js';
+import { clock } from './clock.js';
 import { createView } from './view/view.js';
+import { createPace } from './view/pace.js';
 import { DT, choose, createRun, dropPresses, step } from './sim.js';
 import { CARDS } from './cards.js';
 import { LEVELS } from './levels/index.js';
@@ -11,6 +13,8 @@ const $ = id => document.getElementById(id);
 const ui = Object.fromEntries(['world', 'stick', 'strike', 'dash', 'jump', 'hud', 'hearts', 'owned', 'boss', 'boss-fill', 'boss-chip', 'hint', 'label', 'ready', 'play', 'ready-hint', 'loading', 'choosing',
   'choices', 'paused', 'resume', 'restart', 'sound', 'result', 'again', 'facts', 'result-cards', 'bars', 'live', 'pause', 'skip'].map(id => [id, $(id)]));
 const params = new URLSearchParams(location.search), motion = matchMedia('(prefers-reduced-motion: reduce)');
+const quality = /^[0-3]$/.test(params.get('quality') ?? '') ? Number(params.get('quality')) : null;
+const pace = createPace({ sharp: quality !== null });
 const fixedSeed = /^\d+$/.test(params.get('seed') ?? '') ? Number(params.get('seed')) >>> 0 : null;
 const level = 'meadow';                                    // the only place the view can show so far
 const stepNames = LEVELS[level].steps;
@@ -18,7 +22,7 @@ const startStep = stepNames.includes(params.get('step')) ? params.get('step') : 
 const newSeed = () => crypto.getRandomValues(new Uint32Array(1))[0];
 const cardOf = new Map(CARDS.map(card => [card.id, card]));
 const art = id => `<svg class="sign" viewBox="0 0 64 64" aria-hidden="true"><use href="#sign-${id}"/></svg>`;
-const clock = seconds => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+const duration = seconds => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
 const input = createInput({ surface: ui.world, stick: ui.stick, strikeButton: ui.strike, dashButton: ui.dash, jumpButton: ui.jump });
 const sound = createSound(), rig = createCamera();
@@ -27,16 +31,21 @@ let visited = false;
 try { visited = localStorage.getItem(visitKey) === 'yes'; } catch { /* private mode */ }
 
 let state = 'loading', run, view, opened = 0, focus = 0, started = false;
-let previous = 0, pile = 0, device = '', hearts = '', hintKey = '', taught = { move: 0, strike: 0, dash: 0, jump: 0, mirror: 0 };
+let pile = 0, device = '', hearts = '', hintKey = '', taught = { move: 0, strike: 0, dash: 0, jump: 0, mirror: 0 };
 let scene = null, bossSeen = 1, lockWanted = false;
+let pictureDt = 0, pictureReal = 0, changed = true, resized = false, lost = false;
+let bossFill, bossChip, labelPosition;
 
 const announce = text => { ui.live.textContent = text; };
 
 // ---------------------------------------------------------------- screens
 function setState(next) {
+  if (state === next) return;
+  if (state === 'paused' && next === 'playing') pace.restart();
   state = next;
+  changed = true;
   document.body.dataset.state = next;
-  opened = performance.now();
+  opened = clock.now();
   const playing = next === 'playing';
   ui.ready.hidden = next !== 'ready' && next !== 'loading';
   ui.hud.hidden = next !== 'playing' && next !== 'paused' && next !== 'choosing';
@@ -81,7 +90,7 @@ function help() {
   }
 }
 const heart = full => `<svg viewBox="0 0 28 28" aria-hidden="true" class="${full ? '' : 'empty'}"><use href="#i-heart"/></svg>`;
-function hud() {
+function hud(real) {
   const h = run.hero, key = `${h.hearts}/${h.maxHearts}`;
   if (key !== hearts) {
     const was = parseInt(hearts) || 0;
@@ -95,14 +104,18 @@ function hud() {
   if (ui.boss.hidden === on) ui.boss.hidden = !on;
   if (on) {
     const part = Math.max(0, boss.hp / boss.maxHp);
-    bossSeen = part > bossSeen ? part : bossSeen + (part - bossSeen) * .05;
-    ui['boss-fill'].style.transform = `scaleX(${part})`;
-    ui['boss-chip'].style.transform = `scaleX(${bossSeen})`;
-    ui.boss.classList.toggle('open', boss.state === 'tired');
+    bossSeen = part > bossSeen ? part : bossSeen + (part - bossSeen) * (1 - .95 ** (real * 60));
+    const fill = `scaleX(${part})`, chip = `scaleX(${bossSeen.toFixed(3)})`, open = boss.state === 'tired';
+    if (bossFill !== fill) ui['boss-fill'].style.transform = bossFill = fill;
+    if (bossChip !== chip) ui['boss-chip'].style.transform = bossChip = chip;
+    if (ui.boss.classList.contains('open') !== open) ui.boss.classList.toggle('open', open);
   }
-  if (device === 'touch') ui.dash.style.setProperty('--wait', h.dashCooldown / run.tuning.dash.cooldown);
+  if (device === 'touch') {
+    const wait = String(h.dashCooldown / run.tuning.dash.cooldown);
+    if (ui.dash.style.getPropertyValue('--wait') !== wait) ui.dash.style.setProperty('--wait', wait);
+  }
 }
-const spot = { set: null };
+const labelAt = rig.camera.position.clone();
 function label() {
   let near = null;
   if (run.stepName === 'puzzle' && !run.story.solved && taught.mirror < 2 && !scene) {
@@ -111,11 +124,12 @@ function label() {
       if (d < 4.6 && (!near || d < near.d)) near = { ...place, d };
     }
   }
-  ui.label.hidden = !near;
-  if (!near) return;
-  const p = view.screen(near.x, FLOOR + 2.55, near.z, rig.camera.position.clone());
-  ui.label.hidden = !p.ahead;
-  ui.label.style.transform = `translate(-50%, -100%) translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
+  const p = near && view.screen(near.x, FLOOR + 2.55, near.z, labelAt);
+  const hidden = !p?.ahead;
+  if (ui.label.hidden !== hidden) ui.label.hidden = hidden;
+  if (hidden) return;
+  const at = `translate(-50%, -100%) translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
+  if (labelPosition !== at) ui.label.style.transform = labelPosition = at;
 }
 
 // ---------------------------------------------------------------- cards
@@ -136,7 +150,7 @@ function select(index, tick = true) {
   if (tick) sound.event({ type: 'hover' });
 }
 function pick(index) {
-  if (state !== 'choosing' || performance.now() - opened < 350) return;
+  if (state !== 'choosing' || clock.now() - opened < 350) return;
   const events = choose(run, index);
   if (!events.length) return;
   happen(events);
@@ -157,7 +171,7 @@ function play(kind) {
   }
   if (kind === 'ending') {
     let lit = false;
-    const top = view.ruins.lampAt(0, rig.camera.position.clone());
+    const top = view.stage.lampAt(0, rig.camera.position.clone());
     scene = {
       kind, t: 0, long: 5, bars: true,
       frame: t => {
@@ -190,6 +204,7 @@ function titleShot() {
   rig.shot.to.set(5, 12.2, -60);
   rig.shot.lens = innerWidth < innerHeight ? 58 : 44;
   rig.shot.on = 1;
+  rig.shot.free = true;
 }
 
 // ---------------------------------------------------------------- run
@@ -221,7 +236,7 @@ function pause() {
 }
 function result() {
   const s = run.stats;
-  ui.facts.innerHTML = [['Time', clock(s.ticks / 60)], ['Hits taken', s.hitsTaken], ['Falls', s.deaths]].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+  ui.facts.innerHTML = [['Time', duration(s.ticks / 60)], ['Hits taken', s.hitsTaken], ['Falls', s.deaths]].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   ui['result-cards'].innerHTML = run.cards.map(id => `<span>${art(id)}${cardOf.get(id).name}</span>`).join('');
   setState('result');
   announce('One light of three. The temple waits.');
@@ -229,7 +244,6 @@ function result() {
 
 function happen(events) {
   for (const e of events) {
-    if (e.type === 'swing') e.cut = e.z > 3 && view.grassAt(e.x + e.fx, e.z + e.fz) > .4;
     view.event(e, run, motion.matches);
     sound.event(e);
     switch (e.type) {
@@ -266,11 +280,11 @@ const menuOf = () => state === 'paused' ? [ui.resume, ui.restart, ui.sound] : st
 input.onMenu((action, e) => {
   if (action === 'pause') {
     if (scene?.kind === 'ending') { if (scene.t > .4) endScene(); } else if (state === 'playing') pause();
-    else if (state === 'paused' && performance.now() - opened > 200) ui.resume.click();
+    else if (state === 'paused' && clock.now() - opened > 200) ui.resume.click();
     return;
   }
   if (state === 'playing') { if (action === 'confirm' && scene && scene.t > .4 && scene.kind !== 'opening') endScene(); return; }
-  if (performance.now() - opened < 350) return;
+  if (clock.now() - opened < 350) return;
   if (state === 'choosing') {
     if (action === 'confirm') pick(focus);
     else if (action === 'left' || action === 'up') select(focus - 1);
@@ -291,9 +305,9 @@ window.addEventListener('keydown', e => {
   const at = menu.indexOf(document.activeElement), next = (at + (e.shiftKey ? -1 : 1) + menu.length) % menu.length;
   if (state === 'choosing') select(next); else menu[next].focus();
 });
-window.addEventListener('blur', pause);
+window.addEventListener('blur', () => { pace.restart(); pause(); });
 input.onLost(pause);
-document.addEventListener('visibilitychange', () => { previous = 0; if (document.hidden) pause(); });
+document.addEventListener('visibilitychange', () => { pace.restart(); changed = true; if (document.hidden) pause(); });
 document.addEventListener('pointerlockchange', () => { if (!input.locked && state === 'playing') pause(); });
 
 // ---------------------------------------------------------------- the loop
@@ -310,10 +324,12 @@ Object.defineProperty(window, '__game', {
   }
 });
 
-function frame(now) {
-  requestAnimationFrame(frame);
-  const passed = previous ? now - previous : 0, real = Math.min(.1, passed / 1000), calm = motion.matches;
-  previous = now;
+const wantsPicture = () => changed || resized || (state !== 'paused' && state !== 'choosing') || clock.now() - opened < 500;
+
+export function advance(ms, draw = true) {
+  if (lost || state === 'loading') return;
+  clock.advance(ms);
+  const now = clock.now(), real = ms / 1000, calm = motion.matches;
   input.poll(real);
   help();
   const playing = state === 'playing';
@@ -321,7 +337,7 @@ function frame(now) {
   if (playing && !scene?.bars) rig.turn(turn.x, turn.y);
   let dt = playing || state === 'ready' || state === 'result' ? real : 0;
   if (playing && run.status !== 'won') {
-    pile = Math.min(pile + real * run.pace, DT * 6);
+    pile += real * run.pace;
     while (pile >= DT && state === 'playing') {
       pile -= DT;
       const held = scene?.bars;
@@ -336,32 +352,80 @@ function frame(now) {
   }
   if (scene && (playing || scene.kind !== 'opening')) {
     if (playing) scene.t += real;
+    rig.shot.free = true;
     scene.frame(scene.t);
     if (scene.t >= scene.long) endScene();
   }
   const mix = run.freeze || !playing || run.status === 'won' ? 1 : pile / DT;
   if (state === 'ready') { titleShot(); rig.shot.at.x += Math.sin(now * .00011) * .7 * (calm ? 0 : 1); rig.shot.at.y += Math.sin(now * .00017) * .22 * (calm ? 0 : 1); }
-  view.post.grade.uHurt.value += ((run.hero.immune > 40 ? 1 : run.status === 'down' ? .8 : 0) - view.post.grade.uHurt.value) * Math.min(1, real * 9);
-  view.post.grade.uFadeOut.value += ((run.status === 'down' && run.downTick > 55 ? 1 : 0) - view.post.grade.uFadeOut.value) * Math.min(1, real * 7);
-  // Before the picture: a new size clears the canvas.
-  if (playing) view.measure(passed, run.enemies.length > 0);
-  view.render(run, mix, dt, real, false, calm);
-  if (playing) { hud(); label(); sound.air(now / 1000, run.hero.air || run.status === 'down' ? 0 : Math.hypot(run.hero.vx, run.hero.vz), run.hero.z > 3, false); }
+  // The eye rests with the picture: what it does while nothing is drawn, the hand would not see.
+  if (draw && resized) { view.resize(); resized = false; changed = true; }
+  if (wantsPicture()) view.follow(run, mix, real, calm);
+  if (state === 'playing') { hud(real); sound.air(now / 1000, run.hero.air || run.status === 'down' ? 0 : Math.hypot(run.hero.vx, run.hero.vz), run.hero.z > 3, false); }
+  if (draw || wantsPicture()) { pictureDt += dt; pictureReal += real; }
+  if (!draw) return;
+  view.render(run, mix, pictureDt, pictureReal, calm);
+  pictureDt = pictureReal = 0;
+  changed = resized = false;
+  if (state === 'playing') label();
 }
 
-window.addEventListener('resize', () => view?.resize());
+function frame(now) {
+  if (lost) return;
+  requestAnimationFrame(frame);
+  if (document.hidden) return;
+  const t = pace.tick(now, state !== 'loading' && wantsPicture());
+  advance(t.real * 1000, t.draw);
+}
+
+let done = -1;
+function progress(value) {
+  const percent = Math.floor(value * 100);
+  if (percent === done) return;
+  done = percent;
+  ui.loading.style.setProperty('--done', percent / 100);
+}
+function loadingError(error) {
+  if (error) console.error(error);
+  ui.loading.classList.remove('progress');
+  ui.loading.textContent = 'This browser could not start the 3D picture. Try Chrome or Edge, with graphics acceleration on.';
+}
+function contextLost() {
+  if (lost) return;
+  lost = true;
+  setState('loading');
+  document.body.classList.remove('scene');
+  ui.skip.hidden = true;
+  ui.play.hidden = true;
+  ui.loading.hidden = false;
+  ui.loading.classList.remove('progress');
+  ui.loading.textContent = 'One moment.';
+  // Lost again soon after our own reload: another one would not help. Without storage a reload of the page stands for ours.
+  const key = 'ruin-isle.context-lost', now = Date.now();
+  try {
+    if (now - Number(sessionStorage.getItem(key)) < 10000) return loadingError();
+    sessionStorage.setItem(key, String(now));
+  } catch {
+    if (performance.now() < 10000 && performance.getEntriesByType('navigation')[0]?.type === 'reload') return loadingError();
+  }
+  setTimeout(() => location.reload(), 100);
+}
+
+window.addEventListener('resize', () => { resized = true; });
+motion.addEventListener('change', () => { changed = true; });
 showSound();
 help();
 (async () => {
-  const quality = /^[0-3]$/.test(params.get('quality') ?? '') ? Number(params.get('quality')) : null;
   run = createRun({ seed: fixedSeed ?? newSeed(), level, step: startStep, firstVisit: !visited });
-  view = await createView(ui.world, rig, { quality });
-  await view.warm(run);
+  view = await createView(ui.world, rig, { quality, pace });
+  view.onLost(contextLost);
+  requestAnimationFrame(frame);                          // the pace learns the screen's rate while the place loads
+  await view.load('meadow', progress);
+  if (lost) return;
+  view.show('meadow', run);
   sound.prepare();
-  view.reset(run, false);
   titleShot();
   ui.loading.hidden = true;
   ui.play.hidden = false;
   setState('ready');
-  requestAnimationFrame(frame);
-})().catch(error => { console.error(error); ui.loading.textContent = 'This browser could not start the 3D picture. Try Chrome or Edge, with graphics acceleration on.'; });
+})().catch(error => { if (!lost) loadingError(error); });

@@ -1,15 +1,13 @@
-// Light and motion that belongs to no body: warnings on the ground, the beam, sparks, cut grass, dust, drifting seeds.
+// Light and motion that belongs to no body: warnings, sparks, leaves, dust and drifting seeds.
 import * as THREE from 'three';
-import { NOISE, shared, MEADOW } from './light.js';
-import { BEAM_Y } from './ruins.js';
-import { FLOOR, PLACES, height } from '../levels/meadow/land.js';
+import { NOISE, WORLD, defaultWorld, shared, stone, world } from './light.js';
 
-const rand = (a = 1, b) => b === undefined ? Math.random() * a : a + Math.random() * (b - a);
-const lerp = (a, b, t) => a + (b - a) * t;
-const glowing = { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor };
+export const rand = (a = 1, b) => b === undefined ? Math.random() * a : a + Math.random() * (b - a);
+export const glowing = { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor };
 
 // ---------------------------------------------------------------- particles: one draw for all
 const MOST = 420, SHAPE = { leaf: 0, spark: 1, dust: 2, star: 3 };
+const PARTICLE = { vx: 0, vy: 0, vz: 0, size: .1, grow: 0, life: .5, t: 0, color: [1, 1, 1], alpha: 1, spin: 0, flip: 0, long: 1, fall: 0, drag: 1, floor: -99 };
 class Bits {
   constructor() {
     const quad = new THREE.PlaneGeometry(1, 1), geometry = new THREE.InstancedBufferGeometry();
@@ -46,25 +44,35 @@ void main() {
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 9;
     this.all = [];
+    this.free = Array.from({ length: MOST }, () => ({}));
   }
-  add(kind, x, y, z, o = {}) {
-    if (this.all.length >= MOST) this.all.shift();
-    this.all.push({ kind: SHAPE[kind], x, y, z, vx: 0, vy: 0, vz: 0, size: .1, grow: 0, life: .5, t: 0, color: [1, 1, 1], alpha: 1, spin: 0, turn: rand(6.28), flip: 0, long: 1, fall: 0, drag: 1, floor: -99, ...o });
+  add(kind, x, y, z, o) {
+    const p = this.all.length === MOST ? this.all.shift() : this.free.pop();
+    p.kind = SHAPE[kind]; p.x = x; p.y = y; p.z = z; p.turn = rand(6.28);
+    this.all.push(Object.assign(p, PARTICLE, o));
+  }
+  reset() {
+    for (const p of this.all) this.free.push(p);
+    this.all.length = this.mesh.geometry.instanceCount = 0;
   }
   update(dt) {
-    this.all = this.all.filter(p => (p.t += dt) < p.life);
-    this.all.forEach((p, i) => {
+    let i = 0;
+    for (const p of this.all) {
+      p.t += dt;
+      if (p.t >= p.life) { this.free.push(p); continue; }
+      this.all[i] = p;
       const k = p.t / p.life, d = Math.exp(-p.drag * dt);
       p.vx *= d; p.vy = p.vy * d - p.fall * dt; p.vz *= d;
       p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
       if (p.y < p.floor) { p.y = p.floor; p.vx = p.vz = p.vy = 0; p.spin = p.flip = 0; }
       p.turn += p.spin * dt;
       this.place.setXYZW(i, p.x, p.y, p.z, (p.size + p.grow * Math.sqrt(k)) * (p.kind === 1 || p.kind === 3 ? 1 - k * k : 1));
-      this.paint.setXYZW(i, ...p.color, p.alpha * (p.kind === 2 ? (1 - k) ** 1.4 : Math.min(1, (1 - k) * 3)));
+      this.paint.setXYZW(i, p.color[0], p.color[1], p.color[2], p.alpha * (p.kind === 2 ? (1 - k) ** 1.4 : Math.min(1, (1 - k) * 3)));
       this.shape.setXYZW(i, p.kind, p.turn, p.flip ? p.t * p.flip + .01 : 0, p.long);
-    });
-    this.mesh.geometry.instanceCount = this.all.length;
-    this.place.needsUpdate = this.paint.needsUpdate = this.shape.needsUpdate = true;
+      i++;
+    }
+    this.all.length = this.mesh.geometry.instanceCount = i;
+    if (i) this.place.needsUpdate = this.paint.needsUpdate = this.shape.needsUpdate = true;
   }
 }
 
@@ -87,76 +95,24 @@ void main() {
   gl_FragColor = vec4(mix(vec3(1.05, .10, .06), vec3(1.7, .50, .30), max(edge, ring) * .5) * k, k * .95);
 }`;
 function makeMark() {
-  const uniforms = { uKind: { value: 0 }, uSize: { value: new THREE.Vector2() }, uHalf: { value: 0 }, uFill: { value: 0 }, uAlpha: { value: 0 }, uTime: shared.uTime, uWorld: shared.uWorld };
+  const uniforms = { uKind: { value: 0 }, uSize: { value: new THREE.Vector2() }, uHalf: { value: 0 }, uFill: { value: 0 }, uAlpha: { value: 0 }, uTime: shared.uTime, ...world, uLift: { value: 0 }, uBase: { value: 0 } };
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1, 18, 18).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
     ...glowing, uniforms, side: THREE.DoubleSide, fragmentShader: MARK, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
     vertexShader: /* glsl */`
 varying vec2 vLocal; uniform float uKind; uniform vec2 uSize;
-${NOISE}${MEADOW}
+uniform float uLift, uBase;
+${WORLD}
 void main() {
   vec2 size = uKind < 1.5 ? vec2(uSize.x * 2.1) : vec2(uSize.y * 2.1, uSize.x * 1.02);
   vLocal = vec2(position.x * size.x, -position.z * size.y); if (uKind > 1.5) vLocal.y += uSize.x * .5;
   vec4 p = modelMatrix * vec4(vLocal.x, 0., vLocal.y, 1.);
-  p.y = p.z < 3. ? ${(FLOOR + .07).toFixed(2)} : world(p.xz).r + .12;
+  p.y = world(p.xz).r + uBase + uLift;
   gl_Position = projectionMatrix * viewMatrix * p;
 }`
   }));
   mesh.frustumCulled = false;
   mesh.visible = false;
   return { mesh, uniforms };
-}
-
-// ---------------------------------------------------------------- the beam
-function makeBeam() {
-  const group = new THREE.Group(), uniforms = { uTime: shared.uTime, uPower: { value: 1 } }, strips = [];
-  const material = new THREE.ShaderMaterial({
-    ...glowing, uniforms, side: THREE.DoubleSide,
-    vertexShader: /* glsl */`
-attribute vec3 ahead; varying vec2 vUv2; varying float vLong; uniform float uTime;
-void main() {
-  vec3 p = (modelMatrix * vec4(position, 1.)).xyz, d = normalize(mat3(modelMatrix) * vec3(0., 0., 1.)), side = normalize(cross(d, cameraPosition - p));
-  vUv2 = uv; vLong = length(mat3(modelMatrix) * vec3(0., 0., 1.)) * uv.y;
-  gl_Position = projectionMatrix * viewMatrix * vec4(p + side * (uv.x - .5) * .85, 1.);
-}`,
-    fragmentShader: /* glsl */`
-varying vec2 vUv2; varying float vLong; uniform float uTime; uniform float uPower;
-${NOISE}
-void main() {
-  float x = abs(vUv2.x - .5) * 2.;
-  float run = vnoise(vec2(vLong * 2.6 - uTime * 7., vUv2.x * 5.));
-  float core = smoothstep(.15, .05, x), halo = pow(max(1. - x, 0.), 3.2);
-  float k = halo * (.30 + .24 * run) + core * 1.1;
-  gl_FragColor = vec4((vec3(1.5, .82, .28) * halo * (.45 + .4 * run) + vec3(2.2, 1.75, 1.05) * core) * uPower, k * .28 * uPower);
-}`
-  });
-  const plane = new THREE.BufferGeometry();
-  plane.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1], 3));
-  plane.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 1, 1], 2));
-  plane.setIndex([0, 1, 2, 2, 1, 3]);
-  for (let i = 0; i < 4; i++) {
-    const strip = new THREE.Mesh(plane, material);
-    strip.frustumCulled = false;
-    strip.renderOrder = 7;
-    strips.push(strip);
-    group.add(strip);
-  }
-  return {
-    group, end: new THREE.Vector3(),
-    update(points) {
-      strips.forEach((strip, i) => {
-        const a = points[i], b = points[i + 1];
-        strip.visible = !!b;
-        if (!b) return;
-        const l = Math.hypot(b.x - a.x, b.z - a.z);
-        strip.position.set(a.x, BEAM_Y, a.z);
-        strip.rotation.y = Math.atan2(b.x - a.x, b.z - a.z);
-        strip.scale.set(1, 1, Math.max(.01, l));
-        strip.updateMatrixWorld();
-      });
-      const last = points[points.length - 1];
-      this.end.set(last.x, BEAM_Y, last.z);
-    }
-  };
 }
 
 // ---------------------------------------------------------------- seeds and dust in the low sun
@@ -166,7 +122,7 @@ function makeMotes() {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(at, 3));
   const mesh = new THREE.Points(geometry, new THREE.ShaderMaterial({
-    ...glowing, uniforms: { uTime: shared.uTime, uSun: shared.uSun, uScale: { value: 600 } },
+    ...glowing, uniforms: { uTime: shared.uTime, uSun: shared.uSun, uScale: { value: 600 }, uMoteColor: shared.uMoteColor },
     vertexShader: /* glsl */`
 uniform float uTime; uniform vec3 uSun; uniform float uScale; varying float vA;
 void main() {
@@ -178,7 +134,7 @@ void main() {
   gl_PointSize = uScale * (.018 + .022 * position.y) / max(far, .1);
   gl_Position = projectionMatrix * m;
 }`,
-    fragmentShader: 'varying float vA; void main() { float d = length(gl_PointCoord - .5) * 2., a = smoothstep(1., .2, d) * vA; gl_FragColor = vec4(vec3(1.5, 1.2, .75) * a, a * .2); }'
+    fragmentShader: 'uniform vec3 uMoteColor; varying float vA; void main() { float d = length(gl_PointCoord - .5) * 2., a = smoothstep(1., .2, d) * vA; gl_FragColor = vec4(uMoteColor * a, a * .2); }'
   }));
   mesh.frustumCulled = false;
   mesh.renderOrder = 8;
@@ -186,7 +142,7 @@ void main() {
 }
 
 // A soft shaft of light that always faces you: over the temple, out of a chest.
-function makeShaft(color, width, tall, solid = .12) {
+export function makeShaft(color, width, tall, solid = .12) {
   const uniforms = { uSolid: { value: solid }, uPower: { value: 0 }, uColor: { value: new THREE.Color(color) }, uTime: shared.uTime, uSize: { value: new THREE.Vector2(width, tall) } };
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).translate(0, .5, 0), new THREE.ShaderMaterial({
     ...glowing, uniforms, side: THREE.DoubleSide,
@@ -247,17 +203,17 @@ void main() {
   return { mesh, uniforms, long: .2 };
 }
 
-const GOLD = [1.0, .72, .30], CORAL = [1, .36, .22], PALE = [1, .88, .62], DUST = [.56, .47, .40], GREEN = [.36, .42, .10];
+export const GOLD = [1.0, .72, .30], CORAL = [1, .36, .22], PALE = [1, .88, .62], DUST = [.56, .47, .40], GREEN = [.36, .42, .10];
+
+export const burst = (n, make) => { for (let i = 0; i < n; i++) make(rand(6.283), i); };
 
 export function makeEffects() {
-  const group = new THREE.Group(), bits = new Bits(), beam = makeBeam(), motes = makeMotes();
+  const group = new THREE.Group(), bits = new Bits(), motes = makeMotes();
   const marks = Array.from({ length: 7 }, makeMark), winds = [makeCrescent(), makeCrescent(), makeCrescent()], arc = makeArc();
-  const temple = makeShaft(0xffb45e, 13, 95), chest = makeShaft(0xffc46a, 2.4, 4.6), first = makeShaft(0xffa838, 13, 150, .7);
-  temple.mesh.position.set(PLACES.temple.x, PLACES.temple.y + 14, PLACES.temple.z);
   const slash = makeSlash();
-  group.add(arc.mesh, first.mesh, bits.mesh, beam.group, motes, temple.mesh, chest.mesh, slash.mesh, ...marks.map(m => m.mesh), ...winds);
-  const ground = (x, z) => z < 1 ? FLOOR : height(x, z);
-  const burst = (n, make) => { for (let i = 0; i < n; i++) make(rand(6.283), i); };
+  group.add(arc.mesh, bits.mesh, motes, slash.mesh, ...marks.map(m => m.mesh), ...winds);
+  let stage;
+  const ground = (x, z) => stage.ground(x, z);
   const sparks = (x, y, z, n, color, fast, fx = 0, fz = 0) => burst(n, a => {
     const s = rand(.3, 1) * fast;
     bits.add('spark', x, y, z, { vx: Math.cos(a) * s + fx * fast * .6, vy: rand(-.2, .9) * fast * .7, vz: Math.sin(a) * s + fz * fast * .6, size: rand(.08, .2), life: rand(.16, .42), color, fall: 9, drag: 3 });
@@ -266,23 +222,29 @@ export function makeEffects() {
     const s = rand(.5, 1) * spread;
     bits.add('dust', x + Math.cos(a) * spread * .12, y + rand(.05, .25), z + Math.sin(a) * spread * .12, { vx: Math.cos(a) * s, vy: rand(.3, 1.1), vz: Math.sin(a) * s, size: size * rand(.5, 1), grow: size * 1.1, life: rand(.45, .95), color, alpha: .55, drag: 3.2 });
   });
-  let power = 0, step = 0, chestGlow = 0;
-  return {
-    group, bits, beam, sparks, dust, motes, slash,
-    reset() { bits.all = []; chestGlow = 0; first.uniforms.uPower.value = 0; arc.mesh.visible = false; },
-    /** The first light of the temple and the beam that stands on it. */
-    lamp: first.mesh.position,
+  const effects = {
+    group, bits, sparks, dust, motes, slash, makeShaft,
+    place(place) { stage = place; },
+    reset() {
+      bits.reset();
+      arc.mesh.visible = false;
+      for (const m of marks) { m.mesh.visible = false; m.id = null; }
+      for (const w of winds) w.visible = false;
+      slash.reset();
+    },
     leaves(spots, fx, fz) {
       for (const [x, z] of spots.slice(0, 46)) {
+        const y = ground(x, z);
+        if (y === null) continue;
         const g = rand(.75, 1.25), dry = Math.random() < .25;
-        bits.add('leaf', x, ground(x, z) + rand(.15, .6), z, {
+        bits.add('leaf', x, y + rand(.15, .6), z, {
           vx: fx * rand(1, 3.4) + rand(-1.4, 1.4), vy: rand(1.4, 4.2), vz: fz * rand(1, 3.4) + rand(-1.4, 1.4), size: rand(.16, .34), long: .26, life: rand(.7, 1.5),
-          color: dry ? [.60 * g, .48 * g, .16 * g] : [GREEN[0] * g, GREEN[1] * g, GREEN[2] * g], fall: 5.4, drag: 2.0, spin: rand(-11, 11), flip: rand(5, 14), floor: ground(x, z) + .04
+          color: dry ? [.60 * g, .48 * g, .16 * g] : [GREEN[0] * g, GREEN[1] * g, GREEN[2] * g], fall: 5.4, drag: 2.0, spin: rand(-11, 11), flip: rand(5, 14), floor: y + .04
         });
       }
     },
     event(e, run) {
-      const y = e.x === undefined ? 0 : ground(e.x, e.z);
+      const y = e.x === undefined ? 0 : ground(e.x, e.z) ?? run.hero.y;
       switch (e.type) {
         case 'swing': {
           const u = arc.uniforms, way = e.index === 1 ? -1 : 1;
@@ -308,86 +270,71 @@ export function makeEffects() {
         case 'windHit': sparks(e.x, y + .8, e.z, 10, PALE, 6); break;
         case 'hurt': sparks(e.x, y + .9, e.z, 10, CORAL, 5, e.fx, e.fz); break;
         case 'strike':
-          if (e.enemyType === 'warden' && e.move !== 'stones') { dust(e.x, FLOOR, e.z, 22, e.move === 'slam' ? 6.5 : 5, .9); this.stones(e.x, FLOOR, e.z, 12); }
+          if (e.enemyType === 'warden' && e.move !== 'stones') { dust(e.x, y, e.z, 22, e.move === 'slam' ? 6.5 : 5, .9); this.stones(e.x, y, e.z, 12); }
           else if (e.enemyType === 'blob') dust(e.x, y, e.z, 7, 2.4, .35);
           break;
-        case 'stone': this.stones(e.x, FLOOR, e.z, 16); dust(e.x, FLOOR, e.z, 12, 2.8, .7); slash.pillar(e.x, e.z); break;
+        case 'stone': this.stones(e.x, y, e.z, 16); dust(e.x, y, e.z, 12, 2.8, .7); slash.pillar(e.x, y, e.z); break;
         case 'crash': dust(e.x, y, e.z, 16, 3.4, .8); this.stones(e.x, y, e.z, 10); break;
         case 'spawn': dust(e.x, y, e.z, 9, 1.8, .5); break;
-        case 'mirror': sparks(e.x, BEAM_Y, e.z, 9, PALE, 4); dust(e.x, BEAM_Y - 1, e.z, 4, .9, .25); break;
-        case 'fed': { const p = e.name === 'eye' ? PLACES.eye : PLACES[`mirror${e.name}`]; if (p) { sparks(p.x, BEAM_Y, p.z, 16, GOLD, 4.5); bits.add('star', p.x, BEAM_Y, p.z, { size: 2.4, life: .3, color: GOLD }); } break; }
-        case 'chest': chestGlow = 1; chest.mesh.position.set(e.x, FLOOR + .5, e.z); burst(22, a => bits.add('spark', e.x + Math.cos(a) * .4, FLOOR + .7, e.z + Math.sin(a) * .25, { vx: Math.cos(a) * .8, vy: rand(1.2, 4), vz: Math.sin(a) * .8, size: rand(.08, .2), life: rand(.6, 1.5), color: GOLD, drag: 1.4 })); break;
-        case 'heal': { const h = run.hero, hy = ground(h.x, h.z); burst(12, a => bits.add('spark', h.x + Math.cos(a) * .5, hy + rand(.2, 1), h.z + Math.sin(a) * .5, { vy: rand(.8, 2), size: .16, life: rand(.4, .9), color: [1, .50, .36] })); break; }
-        case 'wake': dust(PLACES.statue.x, FLOOR, PLACES.statue.z, 20, 3.4, .8); this.stones(PLACES.statue.x, FLOOR + 1.6, PLACES.statue.z, 14); break;
+        case 'heal': { const h = run.hero, hy = h.y; burst(12, a => bits.add('spark', h.x + Math.cos(a) * .5, hy + rand(.2, 1), h.z + Math.sin(a) * .5, { vy: rand(.8, 2), size: .16, life: rand(.4, .9), color: [1, .50, .36] })); break; }
       }
     },
     stones(x, y, z, n) {
       burst(n, a => { const s = rand(1.4, 4.6); bits.add('leaf', x + Math.cos(a) * .6, y + .1, z + Math.sin(a) * .6, { vx: Math.cos(a) * s, vy: rand(2.4, 6.4), vz: Math.sin(a) * s, size: rand(.12, .32), long: .85, life: rand(.7, 1.2), color: [.50, .42, .36], fall: 15, drag: .6, spin: rand(-9, 9), floor: y + .05 }); });
     },
-    update(run, mix, x, y, z, dt, real, camera, moving) {
-      for (const [i, m] of marks.entries()) {
-        const mark = run.marks[i];
+    update(run, { mix, hero, dt, tall }) {
+      for (let i = 0; i < marks.length; i++) {
+        const m = marks[i], mark = run.marks[i];
         m.mesh.visible = !!mark;
-        if (!mark) continue;
+        if (!mark) { m.id = null; continue; }
         const u = m.uniforms, t = (mark.t + mix) / mark.total;
         u.uKind.value = mark.kind === 'circle' ? 0 : mark.kind === 'sector' ? 1 : 2;
         u.uSize.value.set(mark.kind === 'line' ? mark.length : mark.r, mark.width ?? 0);
         u.uHalf.value = mark.half ?? 0;
         u.uFill.value = Math.min(1, t);
         u.uAlpha.value = Math.min(1, mark.t / 6) * (t > 1 ? .55 : 1);
-        m.mesh.material.depthTest = mark.z < 3;
+        if (m.id !== mark.id) {
+          m.id = mark.id;
+          u.uLift.value = stage.lift?.(mark.x, mark.z) ?? .07;
+          u.uBase.value = shared.uWorld.value === defaultWorld ? ground(mark.x, mark.z) ?? 0 : 0;
+          m.mesh.material.depthTest = stage.markDepth?.(mark.x, mark.z) ?? true;
+        }
         m.mesh.position.set(mark.x, 0, mark.z);
         m.mesh.rotation.y = Math.atan2(mark.fx ?? 0, mark.fz ?? 1);
       }
-      winds.forEach((w, i) => {
-        const p = run.projectiles[i];
+      for (let i = 0; i < winds.length; i++) {
+        const w = winds[i], p = run.projectiles[i];
         w.visible = !!p;
-        if (!p) return;
-        w.position.set(p.x, ground(p.x, p.z) + .85, p.z);
+        if (!p) continue;
+        w.position.set(p.x, (ground(p.x, p.z) ?? hero.y) + .85, p.z);
         w.rotation.y = Math.atan2(p.fx, p.fz);
         if (dt > 0 && Math.random() < .5) bits.add('spark', p.x + rand(-.7, .7), w.position.y, p.z + rand(-.7, .7), { vx: p.fx * 3, vz: p.fz * 3, size: .12, life: .25, color: PALE });
-      });
+      }
       if (arc.mesh.visible) {
-        arc.mesh.position.set(x, y, z);
+        arc.mesh.position.copy(hero);
         arc.uniforms.uT.value += dt / arc.long;
         arc.mesh.visible = arc.uniforms.uT.value < 1;
       }
-      const won = first.uniforms.uPower;
-      won.value += ((run.stepName === 'end' ? 1.9 : 0) - won.value) * (1 - Math.exp(-(run.stepName === 'end' ? .8 : 9) * dt));
-      first.mesh.visible = won.value > .01;
-      beam.group.visible = run.stepName !== 'warden' && run.stepName !== 'end';
-      beam.update(run.story.beam.points);
-      if (dt > 0 && Math.random() < dt * 22 && beam.group.visible) {
-        const p = beam.end, a = rand(6.28);
-        bits.add('spark', p.x, p.y, p.z, { vx: Math.cos(a) * 1.4, vy: rand(-.4, 1.6), vz: Math.sin(a) * 1.4, size: .13, life: .35, color: GOLD, fall: 3 });
-      }
-      const front = run.gates.front === 'opening', t = run.gateTick.front / 60;
-      if (dt > 0 && front && t > .2 && Math.random() < dt * 60) dust(rand(-2, 2), FLOOR, 2.5, 1, 1, .6);
-      power += (.75 - power) * (1 - Math.exp(-.9 * dt));
-      temple.uniforms.uPower.value = power * (.9 + .1 * Math.sin(shared.uTime.value * .8));
-      chestGlow = Math.max(0, chestGlow - real * (run.status === 'choosing' ? 0 : .9));
-      chest.uniforms.uPower.value = chestGlow * 1.5;
-      chest.mesh.visible = chestGlow > 0;
-      // Feet in the grass and dust of the path.
-      if (moving && dt > 0) {
-        step += dt * moving;
-        if (step > 1.6) { step = 0; if (z > 3) this.leaves([[x + rand(-.2, .2), z + rand(-.2, .2)]], 0, 0); else dust(x, y, z, 1, .4, .18); }
-      }
+      motes.material.uniforms.uScale.value = tall;
+    },
+    finish(dt) {
       slash.update(dt);
       bits.update(dt);
-      motes.material.uniforms.uScale.value = camera.userData.tall ?? 900;
     }
   };
+  return effects;
 }
 
 // Ground waves: a ring that runs out, and a tooth of stone that breaks through.
 function makeSlash() {
   const group = new THREE.Group(), teeth = [];
   const geometry = new THREE.ConeGeometry(.55, 1.9, 5, 1).translate(0, .75, 0);
+  const colors = new Float32Array(geometry.attributes.position.count * 4);
+  for (let i = 0; i < colors.length; i += 4) colors.set([.9, .4, 0, .9], i);
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 4));
+  const material = stone({ moss: 0 });
   for (let i = 0; i < 4; i++) {
-    const uniforms = { uTime: shared.uTime };
-    const m = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: 0x6d584a }));
-    m.material.userData.uniforms = uniforms;
+    const m = new THREE.Mesh(geometry, material);
     m.visible = false;
     m.castShadow = true;
     group.add(m);
@@ -396,15 +343,15 @@ function makeSlash() {
   let next = 0;
   return {
     mesh: group, teeth,
-    pillar(x, z) { const t = teeth[next++ % teeth.length]; t.t = 0; t.m.position.set(x, FLOOR, z); t.m.rotation.y = rand(6); },
+    reset() { for (const o of teeth) { o.t = 9; o.m.visible = false; } },
+    pillar(x, y, z) { const t = teeth[next++ % teeth.length]; t.t = 0; t.y = y; t.m.position.set(x, y, z); t.m.rotation.y = rand(6); },
     update(dt) {
       for (const o of teeth) {
         o.t += dt;
         const up = o.t < .08 ? o.t / .08 : o.t < .5 ? 1 : Math.max(0, 1 - (o.t - .5) / .3);
         o.m.visible = o.t < .8;
-        o.m.position.y = FLOOR - (1 - up) * 1.9;
+        if (o.m.visible) o.m.position.y = o.y - (1 - up) * 1.9;
       }
     }
   };
 }
-export { lerp };

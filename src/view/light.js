@@ -1,49 +1,18 @@
-// One sun, one sky, one air. Every material on the island is lit by the same few lines of GLSL.
+// One sun, one sky, one air. Every material of a place is lit by the same few lines; the mood fills in the colours.
 import * as THREE from 'three';
-import { smoothstep, noise } from '../geometry.js';
-import { COURT, height, land, pathDistance, COLLIDERS } from '../levels/meadow/land.js';
+import { air } from './mood.js';
 
-export const SUN = new THREE.Vector3(-.80, .40, -.50).normalize();
-
-export const shared = {
-  uTime: { value: 0 },
-  uSun: { value: SUN },
-  uHero: { value: new THREE.Vector3() },
-  uGlow: { value: 0 },                                  // amber light in the carvings, 0..1
-  uWorld: { value: null },
-  uCut: { value: null }
+export const defaultWorld = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+defaultWorld.needsUpdate = true;
+export const world = {
+  uWorld: { value: defaultWorld },
+  uArea: { value: new THREE.Vector4(0, 0, 1, 1) }
 };
-
-// ---------------------------------------------------------------- the island as a texture: height, grass, path, shore
-export const AREA = { x0: -44, z0: -64, w: 88, d: 176 };
-const STEP = .5;
-export function makeWorldTexture() {
-  const w = AREA.w / STEP, h = AREA.d / STEP, data = new Float32Array(w * h * 4);
-  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
-    const x = AREA.x0 + (i + .5) * STEP, z = AREA.z0 + (j + .5) * STEP, k = (j * w + i) * 4;
-    const shore = land(x, z), path = pathDistance(x, z);
-    const court = Math.hypot(x - COURT.x, z - COURT.z);
-    let grass = smoothstep(.4, -1.6, shore);
-    grass *= smoothstep(.85, 1.9, path + (noise(x * .9, z * .9) - .5) * .9) * .9 + .1 * smoothstep(.5, 1.1, path);
-    // Between the stones of the ruin only tufts find room.
-    if (z < 1.2) grass *= smoothstep(14.2, 15.4, court) * (Math.abs(x) < 5.8 && z > -12 ? 0 : 1) * (Math.abs(x) < 4.4 && z < -35 ? .12 : 1);
-    else if (z < 4.4) grass *= smoothstep(3.1, 4.2, z) * (Math.abs(x) < 3.6 ? 0 : 1);
-    for (const c of COLLIDERS) if (!c.box && z > 3) grass *= smoothstep(c.r * .72, c.r + .35, Math.hypot(x - c.x, z - c.z));
-    data[k] = height(x, z);
-    data[k + 1] = grass;
-    data[k + 2] = smoothstep(1.7, .35, path) * (z > 2 ? 1 : 0);
-    data[k + 3] = shore;
-  }
-  const texture = new THREE.DataTexture(toHalf(data), w, h, THREE.RGBAFormat, THREE.HalfFloatType);
-  texture.minFilter = texture.magFilter = THREE.LinearFilter;
-  texture.needsUpdate = true;
-  shared.uWorld.value = texture;
-}
-function toHalf(data) {
-  const out = new Uint16Array(data.length);
-  for (let i = 0; i < data.length; i++) out[i] = THREE.DataUtils.toHalfFloat(data[i]);
-  return out;
-}
+export const shared = {
+  ...air, ...world,
+  uTime: { value: 0 },
+  uFire: { value: new THREE.Vector4() }
+};
 
 // ---------------------------------------------------------------- GLSL shared by everything
 export const NOISE = /* glsl */`
@@ -57,62 +26,50 @@ float fbm(vec2 p) { float a = .5, s = 0.; for (int i = 0; i < 4; i++) { s += a *
 `;
 
 export const AIR = /* glsl */`
-uniform vec3 uSun;
+uniform vec3 uSun, uHorizonAway, uHorizonSun, uMiddleAway, uMiddleSun, uSkyTop, uHaloColor, uAureoleColor, uStormColor;
+uniform vec3 uHorizonCurve; uniform vec4 uSkyHeights, uHalo, uAureole, uAirDensity, uAirHeight, uAirRay;
+uniform float uStorm;
 // The clear sky in one direction. Warm round the sun, lilac opposite, deep teal above.
 vec3 skyColor(vec3 d) {
-  float h = max(d.y, 0.), s = dot(d, uSun), around = dot(normalize(d.xz + 1e-5), normalize(uSun.xz)) * .5 + .5;
-  vec3 horizon = mix(vec3(.66, .50, .62), vec3(1.16, .68, .38), smoothstep(.25, 1., around));
-  vec3 middle = mix(vec3(.30, .47, .70), vec3(.62, .66, .66), around * around);
-  vec3 top = vec3(.085, .235, .46);
-  vec3 c = mix(horizon, middle, smoothstep(.0, .20, h));
-  c = mix(c, top, smoothstep(.12, .85, h));
+  vec2 sun = uSun.xz / max(length(uSun.xz), 1e-5);
+  float h = max(d.y, 0.), s = dot(d, uSun), around = dot(normalize(d.xz + 1e-5), sun) * .5 + .5;
+  vec3 horizon = mix(uHorizonAway, uHorizonSun, smoothstep(uHorizonCurve.x, uHorizonCurve.y, around));
+  vec3 middle = mix(uMiddleAway, uMiddleSun, pow(max(around, 0.), uHorizonCurve.z));
+  vec3 top = uSkyTop;
+  vec3 c = mix(horizon, middle, smoothstep(uSkyHeights.x, uSkyHeights.y, h));
+  c = mix(c, top, smoothstep(uSkyHeights.z, uSkyHeights.w, h));
   float m = max(s, 0.);
-  return c + vec3(1., .52, .20) * (pow(m, 5.) * .16 + pow(m, 40.) * .42) + vec3(1., .74, .42) * pow(m, 320.) * .9;
+  return c + uHaloColor * (pow(m, uHalo.x) * uHalo.y + pow(m, uHalo.z) * uHalo.w) + uAureoleColor * pow(m, uAureole.x) * uAureole.y + uStormColor * uStorm;
 }
 // Air between the eye and a thing: distance turns into sky.
 vec3 air(vec3 c, vec3 at) {
   vec3 way = at - cameraPosition; float far = length(way); vec3 d = way / far;
-  float amount = 1. - exp(-pow(far * .0052, 1.25) * mix(1., .45, smoothstep(0., 60., at.y)));
-  d.y = max(d.y, .015) * .55 + .015;
-  return mix(c, skyColor(normalize(d)), min(amount, .92));
+  float amount = 1. - exp(-pow(far * uAirDensity.x, uAirDensity.y) * mix(uAirDensity.w, uAirHeight.x, smoothstep(uAirHeight.y, uAirHeight.z, at.y)));
+  d.y = max(d.y, uAirRay.x) * uAirRay.y + uAirRay.z;
+  return mix(c, skyColor(normalize(d)), min(amount, uAirDensity.z));
 }
 `;
 
 export const PAINT = /* glsl */`
-const vec3 SUNLIGHT = vec3(1.42, 1.06, .68);
-const vec3 SKYLIGHT = vec3(.36, .435, .60);
-const vec3 BOUNCE = vec3(.40, .33, .34);
+uniform vec3 uSunlight, uSkylight, uBounce, uSide;
+uniform vec4 uSunBands, uFillBand, uRim, uRimShade;
+uniform vec3 uSunMix;
+uniform vec4 uFire;
 // Two soft bands of sun, a cool sky fill that still models the form, warm light back from the ground.
 vec3 paint(vec3 albedo, vec3 n, vec3 v, float shade, float ao) {
   float nl = dot(n, uSun);
-  float band = smoothstep(-.02, .16, nl) * shade, top = smoothstep(.38, .70, nl) * shade;
-  vec3 fill = mix(BOUNCE, SKYLIGHT, n.y * .5 + .5) * (.78 + .34 * smoothstep(-.4, .8, dot(n, normalize(vec3(.55, .35, .75)))));
-  vec3 light = fill * ao + SUNLIGHT * (band * .70 + top * .30) * mix(.6, 1., ao);
-  float edge = pow(1. - max(dot(n, v), 0.), 3.2) * smoothstep(-.35, .55, dot(-v, uSun) * .6 + nl * .5 + .15);
-  return albedo * light + (albedo * .6 + .06) * SUNLIGHT * edge * .85 * mix(.35, 1., shade) * ao;
+  float band = smoothstep(uSunBands.x, uSunBands.y, nl) * shade, top = smoothstep(uSunBands.z, uSunBands.w, nl) * shade;
+  vec3 fill = mix(uBounce, uSkylight, n.y * .5 + .5) * (uFillBand.x + uFillBand.y * smoothstep(uFillBand.z, uFillBand.w, dot(n, uSide)));
+  vec3 light = fill * ao + uSunlight * (band * uSunMix.x + top * uSunMix.y) * mix(uSunMix.z, 1., ao);
+  float edge = pow(1. - max(dot(n, v), 0.), uRim.x) * smoothstep(uRim.y, uRim.z, dot(-v, uSun) * uRim.w + nl * uRimShade.x + uRimShade.y);
+  return albedo * light + (albedo * .6 + .06) * uSunlight * edge * uRimShade.z * mix(uRimShade.w, 1., shade) * ao;
 }
 `;
 
-// The colour of the meadow. Ground and blades ask the same function, so they melt together.
-export const MEADOW = /* glsl */`
-uniform sampler2D uWorld;
-vec2 worldUv(vec2 p) { return (p - vec2(${AREA.x0}., ${AREA.z0}.)) / vec2(${AREA.w}., ${AREA.d}.); }
+export const WORLD = /* glsl */`
+uniform sampler2D uWorld; uniform vec4 uArea;
+vec2 worldUv(vec2 p) { return (p - uArea.xy) / uArea.zw; }
 vec4 world(vec2 p) { return texture2D(uWorld, worldUv(p)); }
-vec3 meadow(vec2 p) {
-  float a = vnoise(p * .055 + 3.), b = vnoise(p * .17 - 8.), c = vnoise(p * .62);
-  vec3 col = mix(vec3(.130, .235, .050), vec3(.250, .330, .055), smoothstep(.25, .75, a));
-  col = mix(col, vec3(.065, .185, .085), smoothstep(.52, .86, b) * .75);
-  col = mix(col, vec3(.46, .38, .085), smoothstep(.60, .92, a * .6 + b * .25 + c * .25) * .7);
-  return col;
-}
-// Slow fronts of wind that roll over the field, 0..1.
-float gust(vec2 p, float t) {
-  vec2 w = vec2(.86, .51);
-  vec2 q = vec2(dot(p, w), dot(p, vec2(-w.y, w.x)));
-  float n = vnoise(vec2(q.x * .085 - t * .55, q.y * .032 + t * .03));
-  float m = vnoise(vec2(q.x * .24 - t * 1.05, q.y * .11));
-  return smoothstep(.30, .86, n * .72 + m * .34);
-}
 `;
 
 // ---------------------------------------------------------------- toon material, built on Lambert so skins, maps and shadows just work
@@ -130,15 +87,15 @@ vAt = worldPosition.xyz;
 
 /**
  * options: vertex (extra code after begin_vertex), head (declarations for both), albedo (code that may change `diffuseColor.rgb`, `n`, `ao`),
- * after (code that may change `outgoingLight`), uniforms, flash (give every mesh its own flash uniform).
+ * after (code that may change `outgoingLight`), uniforms, fade (the material can turn to dust through uFade; only such a one discards).
  */
-export function toon({ color = 0xffffff, map = null, vertexColors = false, side = THREE.FrontSide, transparent = false, head = '', vertexHead = '', vertex = '', albedo = '', after = '', uniforms = {}, key = '' } = {}) {
+export function toon({ color = 0xffffff, map = null, vertexColors = false, side = THREE.FrontSide, transparent = false, fade = false, head = '', vertexHead = '', vertex = '', albedo = '', after = '', uniforms = {}, key = '' } = {}) {
   const material = new THREE.MeshLambertMaterial({ color, map, vertexColors: false, side, transparent });
   if (vertexColors) material.defines = { STONE: 1 };
-  const own = { uFlash: { value: 0 }, uFade: { value: 1 }, ...uniforms };
+  const own = { uFlash: { value: 0 }, ...(fade ? { uFade: { value: 1 } } : {}), ...uniforms };
   material.userData.uniforms = own;
   material.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, own, { uSun: shared.uSun, uTime: shared.uTime, uWorld: shared.uWorld, uGlow: shared.uGlow });
+    Object.assign(shader.uniforms, shared, own);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
 varying vec3 vAt;
@@ -146,7 +103,7 @@ varying vec3 vAt;
 attribute vec4 color; varying vec4 vStone;
 #endif
 uniform float uTime;
-${NOISE}${head}${vertexHead}`)
+${NOISE}${WORLD}${head}${vertexHead}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 #ifdef STONE
 vStone = color;
@@ -159,15 +116,15 @@ varying vec3 vAt;
 #ifdef STONE
 varying vec4 vStone;
 #endif
-uniform float uTime; uniform float uGlow; uniform float uFlash; uniform float uFade;
-${NOISE}${AIR}${PAINT}${MEADOW}${head}`)
+uniform float uTime; uniform float uFlash; ${fade ? 'uniform float uFade;' : ''}
+${NOISE}${AIR}${PAINT}${WORLD}${head}`)
       .replace('#include <bumpmap_pars_fragment>', '#include <shadowmask_pars_fragment>\n#include <bumpmap_pars_fragment>')
       .replace('#include <lights_lambert_fragment>', '')
       .replace('#include <lights_fragment_begin>', '')
       .replace('#include <lights_fragment_maps>', '')
       .replace('#include <lights_fragment_end>', '')
       .replace('#include <aomap_fragment>', `
-if (uFade < 1. && hash1(floor(gl_FragCoord.xy)) > uFade) discard;
+${fade ? 'if (uFade < 1. && hash1(floor(gl_FragCoord.xy)) > uFade) discard;' : ''}
 vec3 n = normalize((vec4(normal, 0.) * viewMatrix).xyz), v = normalize(cameraPosition - vAt);
 float ao = 1.; vec3 glow = vec3(0.);
 #ifdef STONE
@@ -177,11 +134,18 @@ ${albedo}`)
       .replace('vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;', `
 vec3 outgoingLight = paint(diffuseColor.rgb, n, v, getShadowMask(), ao) + glow;
 ${after}
+if (uFire.w > 0.) {
+  vec3 toFire = uFire.xyz - vAt;
+  float d = length(toFire), falloff = max(0., 1. - d / 7.);
+  float wrap = clamp((dot(n, toFire / max(d, .001)) + .35) / 1.35, 0., 1.);
+  outgoingLight += (diffuseColor.rgb + .08) * vec3(2.4, .85, .22) * (falloff * falloff * wrap * uFire.w);
+}
+outgoingLight += diffuseColor.rgb * uStormColor * (uStorm * (.30 + .70 * max(n.y, 0.)));
 outgoingLight = mix(outgoingLight, vec3(1.6, 1.45, 1.2), uFlash);
 outgoingLight = air(outgoingLight, vAt);`)
       .replace('#include <envmap_fragment>', '');
   };
-  material.customProgramCacheKey = () => [key, head, vertexHead, vertex, albedo, after].join('|');
+  material.customProgramCacheKey = () => [key, fade, head, vertexHead, vertex, albedo, after].join('|');
   return material;
 }
 

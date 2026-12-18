@@ -1,14 +1,14 @@
 // The hero: a KayKit rig with our own proportions, a cape and a scarf that hang on real cloth, and a blade that leaves light.
 import * as THREE from 'three';
 import { stone, toon, shared } from './light.js';
-import { height } from '../levels/meadow/land.js';
 
 const ease = (value, goal, rate, dt) => value + (goal - value) * (1 - Math.exp(-rate * dt));
 export const HERO_SCALE = .74;
+const SIDES = ['l', 'r'], PROPORTIONS = { leg: .98, legs: 1.34, arm: .96, arms: 1.12, body: .86, tall: 1.06, head: .70 };
 
 /** Longer legs, smaller head, narrower body: the toy becomes a traveller. Call after the mixer. */
 export function shape(bones, s) {
-  for (const side of ['l', 'r']) {
+  for (const side of SIDES) {
     bones[`upperleg${side}`].scale.set(s.leg, s.legs, s.leg);
     bones[`foot${side}`].scale.set(1 / s.leg, 1 / s.legs, 1 / s.leg);
     bones[`upperarm${side}`].scale.set(s.arm, s.arms, s.arm);
@@ -25,21 +25,33 @@ export function bonesOf(root) {
 }
 
 /** Round shapes lose their facets: corners at one place share a normal unless the edge is sharp. */
-export function soften(geometry, sharp = .25) {
+export async function soften(geometry, breathe, sharp = .25) {
   const p = geometry.attributes.position, n = geometry.attributes.normal, out = new Float32Array(p.count * 3), spots = new Map();
   for (let i = 0; i < p.count; i++) {
-    const key = [p.getX(i), p.getY(i), p.getZ(i)].map(v => Math.round(v * 2000)).join();
-    if (!spots.has(key)) spots.set(key, []);
-    spots.get(key).push(i);
+    if (i % 1024 === 0) await breathe();
+    const x = Math.round(p.getX(i) * 2000), y = Math.round(p.getY(i) * 2000), z = Math.round(p.getZ(i) * 2000);
+    let row = spots.get(x);
+    if (!row) spots.set(x, row = new Map());
+    let column = row.get(y);
+    if (!column) row.set(y, column = new Map());
+    let spot = column.get(z);
+    if (!spot) column.set(z, spot = []);
+    spot.push(i);
   }
-  for (const spot of spots.values()) for (const i of spot) {
-    let x = 0, y = 0, z = 0;
-    for (const j of spot) {
-      if (n.getX(i) * n.getX(j) + n.getY(i) * n.getY(j) + n.getZ(i) * n.getZ(j) < sharp) continue;
-      x += n.getX(j); y += n.getY(j); z += n.getZ(j);
+  let groups = 0;
+  for (const row of spots.values()) for (const column of row.values()) for (const spot of column.values()) {
+    if (groups++ % 1024 === 0) await breathe();
+    for (const i of spot) {
+      const nx = n.getX(i), ny = n.getY(i), nz = n.getZ(i);
+      let x = 0, y = 0, z = 0;
+      for (const j of spot) {
+        const a = n.getX(j), b = n.getY(j), c = n.getZ(j);
+        if (nx * a + ny * b + nz * c < sharp) continue;
+        x += a; y += b; z += c;
+      }
+      const l = Math.hypot(x, y, z) || 1, k = i * 3;
+      out[k] = x / l; out[k + 1] = y / l; out[k + 2] = z / l;
     }
-    const l = Math.hypot(x, y, z) || 1;
-    out.set([x / l, y / l, z / l], i * 3);
   }
   geometry.setAttribute('normal', new THREE.BufferAttribute(out, 3));
 }
@@ -51,6 +63,7 @@ class Cloth {
     const n = columns * rows;
     this.at = new Float32Array(n * 3);
     this.was = new Float32Array(n * 3);
+    this.pins = Array.from({ length: columns }, () => new THREE.Vector3());
     const geometry = new THREE.BufferGeometry(), index = [], uv = [];
     geometry.setAttribute('position', new THREE.BufferAttribute(this.at, 3).setUsage(THREE.DynamicDrawUsage));
     geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage));
@@ -65,8 +78,8 @@ class Cloth {
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     this.fresh = true;
   }
-  step(pins, dt, force, body, floor, carry) {
-    const { at, was, columns, rows } = this, n = columns * rows;
+  step(dt, force, body, floor, carry) {
+    const { at, was, columns, rows, pins } = this, n = columns * rows;
     if (this.fresh) {
       for (let j = 0; j < rows; j++) for (let i = 0; i < columns; i++) {
         const k = (j * columns + i) * 3, p = pins[i];
@@ -101,7 +114,7 @@ class Cloth {
           const dx = at[k] - cx, dy = (at[k + 1] - cy) * .55, dz = at[k + 2] - cz, d = Math.hypot(dx, dy, dz);
           if (d < r && d > 1e-4) { at[k] += dx / d * (r - d); at[k + 1] += dy / d * (r - d); at[k + 2] += dz / d * (r - d); }
         }
-        if (at[k + 1] < floor) at[k + 1] = floor;
+        if (floor !== null && at[k + 1] < floor) at[k + 1] = floor;
       }
     }
     this.mesh.geometry.attributes.position.needsUpdate = true;
@@ -109,19 +122,21 @@ class Cloth {
   }
 }
 
-export function makeHero(gltf, blade) {
+export async function makeHero(gltf, blade, ground, breathe) {
   const group = new THREE.Group(), model = gltf.scene, inner = new THREE.Group();
   const material = toon({ key: 'hero', map: null });
-  const map = { value: null };
-  model.traverse(o => {
-    if (!o.isMesh) return;
-    map.value ??= o.material.map;
+  const meshes = [], geometry = new Set(), originals = new Set();
+  model.traverse(o => { if (o.isMesh) meshes.push(o); });
+  for (const o of meshes) {
+    material.map ??= o.material.map;
+    originals.add(o.material);
+    geometry.add(o.geometry);
     o.material = material;
     o.castShadow = o.receiveShadow = true;
     o.frustumCulled = false;
-    soften(o.geometry);
-  });
-  material.map = map.value;
+  }
+  for (const g of geometry) await soften(g, breathe);
+  for (const m of originals) m.dispose();
   inner.add(model);
   inner.scale.setScalar(HERO_SCALE);
   group.add(inner);
@@ -184,7 +199,17 @@ ao = mix(.62, 1., smoothstep(0., .4, vUv2.y));`;
     { clip: '2H_Melee_Attack_Spin', hit: .42, end: .95 }
   ];
   const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), q = new THREE.Quaternion(), speed = new THREE.Vector3(), last = new THREE.Vector3();
+  const body = [[0, 0, 0, .285], [0, 0, 0, .29]], neckBall = [0, 0, 0, .24], scarfBody = [neckBall, ...body];
   let yaw = null, strike = -1, lean = 0, run_ = 0, state = '', hot = 0, hit = 0, cheer = 0, bank = 0;
+  let fx, fz, time;
+  const capeWind = (a, row, k) => {
+    const g = Math.sin(time * 2.1 + k * .13) * .5 + Math.sin(time * 5.3 + k * .31) * .3;
+    return a === 0 ? (.86 * (1.9 + g * 2.6) - fx * run_ * 1.6) * row : a === 1 ? -12.5 + g * 1.2 * row : (.51 * (1.9 + g * 2.6) - fz * run_ * 1.6) * row;
+  };
+  const scarfWind = scarfs.map((_, n) => (a, row) => {
+    const g = Math.sin(time * 3.3 + row * 4 + n * 2) * .8 + Math.sin(time * 7.1 + row * 7) * .4;
+    return a === 0 ? (.86 * (5.2 + g * 4) - fx * run_ * 5) * (.3 + row) : a === 1 ? -5.6 + run_ * 3 * row + g * 2.4 * row : (.51 * (5.2 + g * 4) - fz * run_ * 5) * (.3 + row);
+  });
 
   return {
     group, world, bones,
@@ -231,7 +256,7 @@ ao = mix(.62, 1., smoothstep(0., .4, vUv2.y));`;
       }
       state = h.state;
       mixer.update(dt);
-      shape(bones, { leg: .98, legs: 1.34, arm: .96, arms: 1.12, body: .86, tall: 1.06, head: .70 });
+      shape(bones, PROPORTIONS);
       inner.position.y = .165;                               // the longer legs need room
       inner.rotation.x = lean;
       inner.rotation.z = bank;
@@ -246,30 +271,27 @@ ao = mix(.62, 1., smoothstep(0., .4, vUv2.y));`;
       if (speed.length() > 1.2) { speed.set(0, 0, 0); cape.fresh = true; for (const s of scarfs) s.fresh = true; }
       last.set(x, y, z);
       if (dt > 0) {
-        const chest = bones.chest, time = shared.uTime.value;
+        const chest = bones.chest;
+        time = shared.uTime.value;
         chest.getWorldPosition(v1);
         bones.hips.getWorldPosition(v2);
         bones.head.getWorldPosition(v3);
-        const fx = Math.sin(yaw), fz = Math.cos(yaw), sx = fz, sz = -fx;
-        const neck = v3.y + .02, floor = height(x, z) + .05;
-        const pins = Array.from({ length: 9 }, (_, i) => {
+        fx = Math.sin(yaw); fz = Math.cos(yaw);
+        const sx = fz, sz = -fx;
+        const neck = v3.y + .02, floor = ground(x, z), hem = floor === null ? null : floor + .05;
+        for (let i = 0; i < cape.pins.length; i++) {
           const s = (i / 8 - .5) * 2, back = -.10 - .115 * (1 - s * s);
-          return { x: v3.x + sx * s * .285 + fx * back, y: neck - .075 - .05 * s * s, z: v3.z + sz * s * .285 + fz * back };
-        });
-        const blow = (a, row, k) => {
-          const g = Math.sin(time * 2.1 + k * .13) * .5 + Math.sin(time * 5.3 + k * .31) * .3;
-          return a === 0 ? (.86 * (1.9 + g * 2.6) - fx * run_ * 1.6) * row : a === 1 ? -12.5 + g * 1.2 * row : (.51 * (1.9 + g * 2.6) - fz * run_ * 1.6) * row;
-        };
-        const body = [[v1.x + fx * .02, (v1.y + v2.y) / 2 + .08, v1.z + fz * .02, .285], [v2.x + fx * .04, v2.y - .06, v2.z + fz * .04, .29]];
-        cape.step(pins, dt, blow, body, floor, speed);
-        scarfs.forEach((scarf, n) => {
-          const s = n ? -.13 : -.05, mid = { x: v3.x + sx * s - fx * .25, y: neck + .02, z: v3.z + sz * s - fz * .25 };
-          scarf.step([-1, 0, 1].map(i => ({ x: mid.x + sx * i * .045, y: mid.y + i * .014, z: mid.z + sz * i * .045 })), dt,
-            (a, row, k) => {
-              const g = Math.sin(time * 3.3 + row * 4 + n * 2) * .8 + Math.sin(time * 7.1 + row * 7) * .4;
-              return a === 0 ? (.86 * (5.2 + g * 4) - fx * run_ * 5) * (.3 + row) : a === 1 ? -5.6 + run_ * 3 * row + g * 2.4 * row : (.51 * (5.2 + g * 4) - fz * run_ * 5) * (.3 + row);
-            }, [[v3.x, v3.y - .1, v3.z, .24], ...body], floor, speed);
-        });
+          cape.pins[i].set(v3.x + sx * s * .285 + fx * back, neck - .075 - .05 * s * s, v3.z + sz * s * .285 + fz * back);
+        }
+        body[0][0] = v1.x + fx * .02; body[0][1] = (v1.y + v2.y) / 2 + .08; body[0][2] = v1.z + fz * .02;
+        body[1][0] = v2.x + fx * .04; body[1][1] = v2.y - .06; body[1][2] = v2.z + fz * .04;
+        neckBall[0] = v3.x; neckBall[1] = v3.y - .1; neckBall[2] = v3.z;
+        cape.step(dt, capeWind, body, hem, speed);
+        for (let n = 0; n < scarfs.length; n++) {
+          const scarf = scarfs[n], s = n ? -.13 : -.05, mx = v3.x + sx * s - fx * .25, mz = v3.z + sz * s - fz * .25;
+          for (let i = -1; i <= 1; i++) scarf.pins[i + 1].set(mx + sx * i * .045, neck + .02 + i * .014, mz + sz * i * .045);
+          scarf.step(dt, scarfWind[n], scarfBody, hem, speed);
+        }
         collar.position.set(v3.x, neck - .03, v3.z);
         collar.rotation.set(lean * .8, yaw, 0, 'YXZ');
         mantle.position.set(v3.x, neck - .07, v3.z);

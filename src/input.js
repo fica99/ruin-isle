@@ -1,4 +1,6 @@
 // Keyboard, mouse, gamepad and touch give a direction, fresh presses, a camera turn and menu steps.
+import { clock } from './clock.js';
+
 const menuKeys = {
   KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right',
   Space: 'confirm', Enter: 'confirm', Escape: 'pause', KeyP: 'pause', Digit1: 'one', Digit2: 'two', Digit3: 'three'
@@ -148,7 +150,7 @@ export function createInput({ surface, stick, strikeButton, dashButton, jumpButt
     else if (hit('a')) menu('confirm');
     const nx = b.right - b.left || pad.x, nz = b.down - b.up || pad.z;
     const direction = Math.abs(nx) > Math.abs(nz) ? (nx > .5 ? 'right' : nx < -.5 ? 'left' : '') : nz > .5 ? 'down' : nz < -.5 ? 'up' : '';
-    const time = performance.now();
+    const time = clock.now();
     if (direction && padWas && (direction !== padDirection || time > padRepeat)) {
       padRepeat = time + (direction !== padDirection ? 340 : 150);
       menu(direction);
