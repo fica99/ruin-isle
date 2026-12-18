@@ -304,6 +304,7 @@ const shadowStrike = { slam: 'slam', sweep: 'sweep', last: 'lastBlow' };
 const killFire = ['kill', 'fireHit'], shadeKillFire = ['shadeKill', 'fireHit'];
 const thunderNames = ['thunder0', 'thunder1', 'thunder2'];
 
+const noSound = [];
 const sound = (choose, priority = 1, bus = 'world') => ({ choose, priority, bus });
 const fixed = (name, priority, bus) => sound(() => name, priority, bus);
 export const SOUNDS = {
@@ -325,8 +326,8 @@ export const SOUNDS = {
   spawn: null, // Room for the first warning.
   step: null, // This marks a level change. Feet are driven by movement.
   stone: fixed('stone', 3),
-  // The Warden's stones: the strike is the throw; each stone's impact is its own `stone` event.
-  strike: sound(e => e.enemyType === 'shadow' ? shadowStrike[e.move] : e.enemyType === 'warden' && e.move === 'stones' ? 'gust' : strikeBy[e.enemyType], 3),
+  // A Warden stone's strike lands on the same tick as its `stone` event, which alone speaks for it.
+  strike: sound(e => e.enemyType === 'shadow' ? shadowStrike[e.move] : e.enemyType === 'warden' && e.move === 'stones' ? noSound : strikeBy[e.enemyType], 3),
   swing: sound(e => (swings[e.index] ?? swings[0])[Number(!!e.cut) + (e.fire ? 2 : 0)], 2),
   tell: sound(e => e.enemyType === 'shadow' ? shadowTell[e.move] : tellBy[e.enemyType], 3),
   tired: fixed('tired'), wake: fixed('wake'),

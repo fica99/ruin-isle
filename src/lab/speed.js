@@ -186,7 +186,7 @@ export function createLab(game) {
   const copy = get('[data-action="copy"]'), share = get('[data-action="share"]'), save = get('[data-action="save"]');
   const status = get('.away'), selection = get('textarea');
   let route, skipped, totalSeconds, records, position, current, memory, bot, startAt, progressAt, raf;
-  let cold = null, card = 'hidden', text, drawnAt = -1, cost = 0, slot = 0, soundMs = 0, attempt = 0;
+  let cold = null, card = 'hidden', text, drawnAt = -1, cost = 0, slot = 0, soundMs = 0, attempt = 0, soundAtStart;
 
   function ready() {
     cold = performance.now();
@@ -220,6 +220,7 @@ export function createLab(game) {
     if (currentAttempt !== attempt || api.state !== 'running') return;
     preparing.hidden = true;
     soundMs = performance.now() - since;
+    soundAtStart = game.sound;
     panel.dataset.running = '';
     line.style.setProperty('--speed-done', 0);
     line.hidden = false;
@@ -308,10 +309,12 @@ export function createLab(game) {
     preparing.hidden = true;
     const wasRunning = api.state === 'running';
     if (!error && records.some(record => record.firstPictureMs === null)) error = 'No usable pictures were measured.';
+    // A press during an automatic run opens sound halfway: such a run measured neither case.
+    if (!error && game.sound !== soundAtStart) error = 'Sound changed during the measurement.';
     const device = window.__speedDevice;
     const browser = device?.browser ?? browserName(navigator.userAgent, navigator.webdriver);
     const webkit = device?.webkit;
-    const result = { valid: !error, error: error ?? null, ...(!error && numbers()), coldMs: cold === null ? null : round(cold), soundMs: round(soundMs), sound: game.sound === 'running' ? 'on' : 'off',
+    const result = { valid: !error, error: error ?? null, ...(!error && numbers()), coldMs: cold === null ? null : round(cold), soundMs: soundAtStart === 'running' ? round(soundMs) : 0, sound: soundAtStart === 'running' ? 'on' : 'off',
       card, browser, screen: { width: screen.width, height: screen.height }, viewport: { width: innerWidth, height: innerHeight },
       ratio: devicePixelRatio, automated: !!navigator.webdriver || !!device, emulated: !!device?.emulated,
       gameVersion: document.querySelector('meta[name="game-version"]')?.content ?? null, routeVersion: ROUTE.v,

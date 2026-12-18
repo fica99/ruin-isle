@@ -509,7 +509,7 @@ async function openLab() {
   visited = false;
   lab = createLab({
     rig, pace, input, advance, pick, canPick, motion, now: clock.now,
-    start: part => begin(false, part), stop: () => setState('paused'), unlock: () => sound.unlock(), settled: () => sound.settled(), get sound() { return sound.state; },
+    start: part => begin(false, part), stop: () => setState('paused'), unlock: () => sound.unlock(), settled: () => sound.settled(), get sound() { return soundOff ? 'off' : sound.state; },
     get run() { return run; }, get state() { return state; }, get view() { return view; }, get scene() { return scene; }, get focus() { return focus; },
     get opened() { return opened; }
   });

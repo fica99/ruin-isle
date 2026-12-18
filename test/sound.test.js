@@ -37,6 +37,8 @@ test('every event the sim can send has a sound or is silent on purpose', async (
       for (const fire of flags) for (const hard of flags) for (const cut of flags) {
         const choice = sound.choose({ type, enemyType, move, index, fire, hard, cut, name: fire ? 'eye' : 'A', variant: index });
         const names = [choice].flat();
+        // The one case silent on purpose inside a chooser: a Warden stone's strike, whose `stone` event speaks.
+        if (type === 'strike' && enemyType === 'warden' && move === 'stones') { assert.deepEqual(names, []); continue; }
         assert.ok(names.length, `${type} chose no recipe`);
         for (const name of names) {
           assert.ok(typeof name === 'string' && Object.hasOwn(RECIPES, name),
