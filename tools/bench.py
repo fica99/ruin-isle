@@ -123,19 +123,22 @@ def active_checks():
     while pid in processes and pid not in own:
         own.add(pid)
         pid = processes[pid][0]
-    return [pid for pid, (_, name, args) in processes.items()
-            if pid not in own and (name == 'py' or PYTHON.fullmatch(name)) and is_check(args)]
+    # Any browser check on this machine counts, also of another checkout or project: they share the card.
+    return {pid: args for pid, (_, name, args) in processes.items()
+            if pid not in own and (name == 'py' or PYTHON.fullmatch(name)) and is_check(args)}
 
 
 def wait_for_checks():
     end = time.monotonic() + 600
     waiting = False
-    while active_checks():
+    while others := active_checks():
         left = end - time.monotonic()
+        busy = '\n'.join(f'  pid {pid}: {args[:160]}' for pid, args in others.items())
         if left <= 0:
-            raise RuntimeError('Another browser check is still running after 10 minutes.')
+            raise RuntimeError(f'Other browser checks still run after 10 minutes:\n{busy}')
         if not waiting:
-            print('Waiting for the running browser check (up to 10 minutes).', file=sys.stderr, flush=True)
+            # Say which ones, so a wait for a job of another project is not taken for a hang.
+            print(f'Waiting up to 10 minutes for other browser checks on this machine:\n{busy}', file=sys.stderr, flush=True)
             waiting = True
         time.sleep(min(2, left))
 
