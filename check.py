@@ -1,7 +1,7 @@
 """Plays the built game in a real browser with real inputs only.
 
 npm run build, then: uv run --no-project --with playwright python check.py [--out DIR] [part ...]
-Parts: keys pad touch camera focus. Without a part all of them run. Starts and stops its own server.
+Parts: keys pad touch camera focus temple temple_touch. Without a part all of them run. Starts and stops its own server.
 """
 import argparse
 import json
@@ -13,7 +13,7 @@ import subprocess
 import sys
 import time
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
 
 HERE = pathlib.Path(__file__).resolve().parent
 FLAGS = ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--mute-audio'] if os.name == 'nt' else ['--enable-gpu', '--mute-audio']
@@ -435,6 +435,225 @@ def check_focus(browser, url, out):
     done(page, 'held keys and cards')
 
 
+class TemplePlayer(Player):
+    def until(self, label, condition, timeout=5000, arg=None):
+        try:
+            return self.page.wait_for_function(
+                f'a => {{ const g = window.__game; return ({condition}) ? g : false; }}',
+                arg=arg, timeout=timeout,
+            ).json_value()
+        except PlaywrightTimeout as error:
+            g = self.game()
+            context = {k: g.get(k) for k in ('step', 'state', 'status', 'tick', 'crumble', 'wave', 'gates', 'stats', 'marks')}
+            context['hero'] = {k: g['hero'][k] for k in ('x', 'y', 'z', 'vx', 'vz', 'state', 'air')}
+            context['foes'] = [(e['type'], e['hp'], e['state'], e['move']) for e in g['enemies']]
+            raise AssertionError(f'{label} timed out after {timeout} ms: {json.dumps(context)}') from error
+
+    def next_tick(self, g):
+        return self.until('simulation tick', 'g.tick > a || g.state === "result"', 3000, g['tick'])
+
+    def tap_button(self, name):
+        box = self.page.locator(f'#{name}').bounding_box()
+        assert box, f'{name} button is hidden'
+        self.page.touchscreen.tap(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
+
+    def jump(self):
+        if self.how == 'keys':
+            self.press('jump')
+        else:
+            box = self.page.locator('#jump').bounding_box()
+            assert box, 'jump button is hidden'
+            # Keep the stick finger down while a second finger taps Jump.
+            point = (box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
+            self.touch('touchStart', [self.stick_point, point])
+            self.halt()
+            g = self.game()
+            self.go(g, -g['hero']['x'], -1.5)
+
+    def go(self, g, x, z):
+        super().go(g, x, z)
+        if self.how == 'touch' and self.finger:
+            yaw, length = g['camera']['yaw'], math.hypot(x, z)
+            self.stick_point = (
+                90 + 44 * (-x * math.cos(yaw) + z * math.sin(yaw)) / length,
+                640 - 44 * (x * math.sin(yaw) + z * math.cos(yaw)) / length,
+            )
+
+    def climb(self):
+        g = self.until('start climb', 'g.state === "playing" && g.step === "climb"')
+        deadline = time.monotonic() + 55
+        jumped, falls = False, 0
+        while g['step'] == 'climb':
+            h = g['hero']
+            assert time.monotonic() < deadline, f'climb stalled at tick {g["tick"]}: {h}'
+            if h['state'] == 'fallen':
+                # A fall costs nothing in the prologue (the hero comes back at the edge); a slow machine's touch may cause one.
+                falls += 1
+                assert falls <= 2, f'fell {falls} times while climbing, last at tick {g["tick"]}: {h}'
+                print(f'  note: fell at z {h["z"]:.2f}, tick {g["tick"]}', flush=True)
+                g = self.until('back after a fall', 'g.hero.state !== "fallen"', 1800)
+                jumped = jumped and g['hero']['z'] < -99.2      # back south of the hole: the jump is to be made again
+                continue
+            if -97 < h['z'] < -62:
+                lead = g['crumble'] - h['z']
+                assert lead > 0, f'crumbling edge reached hero: edge {g["crumble"]}, hero z {h["z"]}'
+            if h['z'] < -22:
+                self.shot('climb')
+            self.go(g, -h['x'], -1.5)
+            if not jumped and -97 < h['z'] <= -96.05:
+                assert not h['air'] and h['vz'] < -3, f'expected running at the lip: {h}'
+                self.jump()
+                airborne = self.until('hole takeoff', 'g.hero.air > 0 || g.hero.state === "fallen"', 900)
+                if airborne['hero']['state'] != 'fallen':
+                    self.shot('hole')
+                    g = self.until('hole landing', 'g.hero.air === 0 || g.hero.state === "fallen"', 1800)
+                else:
+                    g = airborne
+                landed = g['hero']
+                if landed['state'] == 'fallen':
+                    continue                                  # the loop counts it and waits for the hero to come back
+                assert airborne['hero']['air'] > 0, airborne['hero']
+                assert landed['z'] < -99.2, f'expected landing north of -99.2: {landed}'
+                assert g['crumble'] < -56, f'crumble did not start: {g["crumble"]}'
+                jumped = True
+                if self.how == 'touch':
+                    self.halt()
+                    self.tap_button('strike')
+                    g = self.until('touch strike', 'g.stats.strikes > 0')
+            else:
+                g = self.next_tick(g)
+        self.halt()
+        assert jumped, f'reached {g["step"]} at tick {g["tick"]} without verifying the jump'
+        assert g['step'] == 'fight' and g['wave'] == 1, f'expected the first shade wave: {g["step"]}, {g["wave"]}'
+        return g
+
+    def shades(self, g):
+        deadline = time.monotonic() + 65
+        dashed = pictured = False
+        while g['step'] == 'fight':
+            assert time.monotonic() < deadline, f'shades stalled at tick {g["tick"]}: {g["enemies"]}'
+            h = g['hero']
+            foes = [e for e in g['enemies'] if e['hp'] and e['state'] != 'spawn']
+            if not dashed and h['z'] < -129 and h['dashCooldown'] == 0:
+                self.press('dash')
+            elif not foes:
+                if h['z'] > -130:
+                    self.go(g, -h['x'], -2)
+                else:
+                    self.halt()
+            else:
+                foe = min(foes, key=lambda e: math.hypot(e['x'] - h['x'], e['z'] - h['z']))
+                dx, dz = foe['x'] - h['x'], foe['z'] - h['z']
+                distance = math.hypot(dx, dz)
+                if not pictured and distance < 3.5:
+                    self.shot('fight')                  # the hero and a shade face to face
+                    pictured = True
+                if distance > foe['radius'] + 1.45 or dx * h['fx'] + dz * h['fz'] < .5 * distance:
+                    self.go(g, dx, dz)
+                else:
+                    self.halt()
+                    self.press('strike')
+            g = self.next_tick(g)
+            dashed |= g['hero']['dashCooldown'] > 0
+        self.halt()
+        assert dashed and g['stats']['strikes'] > 0, f'expected dash and strikes in the court: {g["stats"]}'
+        assert g['step'] == 'terrace' and g['gates']['court'] == 'open', g['gates']
+        return g
+
+    def terrace(self, g):
+        deadline = time.monotonic() + 28
+        for x, z in [(6, -135), (13, -135), (28, -135), (42, -135), (50, -139)]:
+            while g['step'] == 'terrace':
+                h = g['hero']
+                assert time.monotonic() < deadline, f'terrace stalled at tick {g["tick"]}: {h}, target {(x, z)}'
+                if math.hypot(x - h['x'], z - h['z']) < .9:
+                    break
+                if 16 < h['x'] < 37:
+                    self.shot('terrace')
+                self.go(g, x - h['x'], z - h['z'])
+                g = self.next_tick(g)
+        self.halt()
+        return self.until('shadow rises in the door court',
+                          'g.step === "shadow" && g.enemies.some(e => e.type === "shadow")', 16000)
+
+    def warning(self, move):
+        g = self.until(f'{move} warning', '''
+            g.enemies.some(e => e.type === "shadow" && e.state === "tell" && e.move === a
+                && g.marks.some(m => m.enemyId === e.id && m.due > g.tick))
+        ''', 18000, move)
+        enemy = next(e for e in g['enemies'] if e['type'] == 'shadow')
+        mark = next(m for m in g['marks'] if m['enemyId'] == enemy['id'])
+        assert bool(mark['low']) == (move == 'sweep') and bool(mark['forced']) == (move == 'last'), mark
+        return g, mark
+
+    def impact(self, move, mark, before, hits):
+        g = self.until(f'{move} cast {mark["cast"]} impact',
+                       'g.tick >= a.due && !g.marks.some(m => m.cast === a.cast)', 6500, mark)
+        taken = g['stats']['hitsTaken'] - before['stats']['hitsTaken']
+        assert taken == hits, (f'{move} cast {mark["cast"]}, due tick {mark["due"]}: expected {hits} hits, got {taken}; '
+                               f'hero ({g["hero"]["x"]:.3f}, {g["hero"]["z"]:.3f}), last hit {g["lastHit"]}')
+        assert g['hearts'] == before['hearts'], f'{move} changed hearts: {before["hearts"]} -> {g["hearts"]}'
+        if hits:
+            assert g['lastHit'] == {'type': 'shadow', 'move': move}, g['lastHit']
+        return g
+
+    def shadow(self):
+        # Let the first slam hit. Its repeat gives the dash a warning of the same kind.
+        before, mark = self.warning('slam')
+        self.shot('shadow-slam')
+        self.impact('slam', mark, before, 1)
+        before, mark = self.warning('slam')
+        assert not before['hero']['dashCooldown'], f'dash cooldown at slam: {before["hero"]["dashCooldown"]}'
+        g = self.until('slam reaction window', 'g.tick >= a - 32', 3000, mark['due'])
+        h = g['hero']
+        self.go(g, 52 - h['x'] or 1, -139 - h['z'])
+        self.press('dash')
+        self.until(f'dash during slam cast {mark["cast"]} before tick {mark["due"]}',
+                   'g.hero.dashCooldown > 0 && g.tick < a', 1000, mark['due'])
+        self.halt()
+        self.impact('slam', mark, before, 0)
+
+        before, mark = self.warning('sweep')
+        h = before['hero']
+        gap = math.hypot(h['x'] - mark['x'], h['z'] - mark['z'])
+        assert gap < mark['r'], f'sweep cast {mark["cast"]}: hero distance {gap:.3f}, radius {mark["r"]}'
+        self.shot('shadow-sweep')
+        self.until('sweep reaction window', 'g.tick >= a - 22', 3000, mark['due'])
+        self.press('jump')
+        self.until('jump clears the sweep before impact', 'g.hero.y > a.y + .35 && g.tick < a.due',
+                   1000, {'y': h['y'], 'due': mark['due']})
+        self.impact('sweep', mark, before, 0)
+
+        before, mark = self.warning('last')
+        self.shot('last')
+        self.impact('last', mark, before, 1)
+        fall = self.until('scripted throw', 'g.step === "fall" && g.hero.state === "held"')
+        self.until('fall clears the ledge', 'g.hero.y > a + 1', 3500, fall['hero']['y'])
+        self.until('fall turns down', 'g.hero.y < a - 3', 6000, fall['hero']['y'])
+        self.shot('fall')
+        self.until('fall reaches the sea', 'g.step === "fall" && g.hero.y <= -6', 12000)
+        return self.until('won result', 'g.state === "result" && g.status === "won"', 7000)
+
+
+def check_temple(browser, url, out):
+    start = time.monotonic()
+    page = open_page(browser, url + '?level=temple&seed=7')
+    player = TemplePlayer(page, out=out)
+    player.press('confirm')
+    player.terrace(player.shades(player.climb()))
+    g = player.shadow()
+    done(page, 'temple', seconds=round(time.monotonic() - start, 1), stats=g['stats'])
+
+
+def check_temple_touch(browser, url, out):
+    start = time.monotonic()
+    page = open_page(browser, url + '?level=temple&seed=7', size=(390, 844), touch=True)
+    player = TemplePlayer(page, 'touch', out)
+    player.tap_button('play')
+    g = player.climb()
+    done(page, 'temple_touch', seconds=round(time.monotonic() - start, 1), stats=g['stats'])
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--out', type=pathlib.Path)
@@ -450,12 +669,14 @@ def main():
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(channel='chrome', headless=True, args=FLAGS)
-            for name in args.parts or ['keys', 'pad', 'touch', 'camera', 'focus']:
+            for name in args.parts or ['keys', 'pad', 'touch', 'camera', 'focus', 'temple', 'temple_touch']:
+                start = time.monotonic()
                 try:
                     globals()[f'check_{name}'](browser, f'http://127.0.0.1:{port}/', args.out)
                 except Exception as error:  # noqa: BLE001 - every part reports, the exit code tells
                     failed += 1
-                    print(f'FAIL {name}: {error}', flush=True)
+                    elapsed = f' after {time.monotonic() - start:.1f} s' if name in ('temple', 'temple_touch') else ''
+                    print(f'FAIL {name}{elapsed}: {error}', flush=True)
             browser.close()
     finally:
         server.terminate()

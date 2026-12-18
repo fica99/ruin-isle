@@ -16,7 +16,7 @@ const params = new URLSearchParams(location.search), motion = matchMedia('(prefe
 const quality = /^[0-3]$/.test(params.get('quality') ?? '') ? Number(params.get('quality')) : null;
 const pace = createPace({ sharp: quality !== null });
 const fixedSeed = /^\d+$/.test(params.get('seed') ?? '') ? Number(params.get('seed')) >>> 0 : null;
-const level = 'meadow';                                    // the only place the view can show so far
+const level = Object.hasOwn(LEVELS, params.get('level') ?? '') ? params.get('level') : 'meadow';
 const stepNames = LEVELS[level].steps;
 const startStep = stepNames.includes(params.get('step')) ? params.get('step') : stepNames[0];
 const newSeed = () => crypto.getRandomValues(new Uint32Array(1))[0];
@@ -202,6 +202,7 @@ function endScene() {
   done?.();
 }
 function titleShot() {
+  if (run.level !== 'meadow') { rig.shot.on = 0; return; }   // the temple has its own first picture
   // Over the hero's shoulder: the field, the ruin, the sea, and far behind them the temple.
   const s = PLACES.start;
   rig.shot.at.set(s.x - (innerWidth < innerHeight ? 1.2 : 3.4), height(s.x, s.z) + 3.0, s.z + 8.2);
@@ -216,7 +217,7 @@ function begin(first, part) {
   const step = part?.step ?? startStep;
   run = createRun({ seed: part?.seed ?? (first ? run.seed : fixedSeed ?? newSeed()), level: part?.level ?? level, step, firstVisit: !part && !visited });
   visited = true;
-  if (!lab) try { localStorage.setItem(visitKey, 'yes'); } catch { /* private mode */ }
+  if (!lab && run.level === 'meadow') try { localStorage.setItem(visitKey, 'yes'); } catch { /* private mode */ }   // the meadow's first visit is its own
   started = true;
   pile = 0;
   hearts = '';
@@ -260,9 +261,9 @@ function happen(events) {
       case 'offer': openCards(); break;
       case 'wave': announce(e.index === 1 ? 'The court closes.' : 'More come.'); break;
       case 'wake': play('warden'); announce('The Warden wakes.'); break;
-      case 'tired': announce('The Warden is tired.'); break;
+      case 'tired': announce(run.level === 'meadow' ? 'The Warden is tired.' : 'The Shadow opens.'); break;
       case 'retry': view.reset(run, false); hearts = ''; bossSeen = 1; break;
-      case 'won': play('ending'); break;
+      case 'won': if (run.level === 'meadow') play('ending'); else result(); break;   // the shell takes the temple's end to the shore
     }
   }
 }
@@ -327,9 +328,9 @@ Object.defineProperty(window, '__game', {
   get() {
     if (!run) return { state };
     const { stepName, status, hero, enemies, marks, gates, cards, offer, stats, tick, seed, lastHit } = run;
-    const { mirrors, beam, chests, solved, wave } = run.story;
+    const { mirrors, beam, chests, solved, wave, crumble } = run.story;
     return structuredClone({
-      state, step: stepName, status, tick, seed, hero, hearts: hero.hearts, marks, mirrors, beam, gates, chests, cards, offer, stats, solved, wave, lastHit, focus, canPick: canPick(), device: input.device, scene: scene?.kind ?? null, locked: input.locked,
+      state, step: stepName, status, tick, seed, hero, hearts: hero.hearts, marks, mirrors, beam, gates, chests, cards, offer, stats, solved, wave, crumble, lastHit, focus, canPick: canPick(), device: input.device, scene: scene?.kind ?? null, locked: input.locked,
       enemies: enemies.map(({ id, type, x, z, hp, state: s, stateTick, stateTicks, move, radius, fx, fz }) => ({ id, type, x, z, hp, state: s, stateTick, stateTicks, move, radius, fx, fz })),
       camera: { yaw: rig.yaw, pitch: rig.pitch, x: rig.camera.position.x, y: rig.camera.position.y, z: rig.camera.position.z }, frame: view?.frame
     });
@@ -451,9 +452,9 @@ async function openLab() {
   view = await createView(ui.world, rig, { quality, pace });
   view.onLost(contextLost);
   requestAnimationFrame(frame);                          // the pace learns the screen's rate while the place loads
-  await view.load('meadow', progress);
+  await view.load(level, progress);
   if (lost) return;
-  view.show('meadow', run);
+  view.show(level, run);
   sound.prepare();
   titleShot();
   ui.loading.hidden = true;
