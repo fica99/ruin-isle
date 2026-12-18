@@ -5,7 +5,7 @@
 | sim | mcp:launch:5ed05525d04181e64d03f9e3de29ebf6a5c86547111ff0c1ca828ee12e376abd | game/levels-and-jump | 46a8a14 | #3 | gates closed, floor green, head d18f558; receipt in PR comment 7821807954; unread by first-order pass 1502081..d18f558 | Final Review |
 | stage | mcp:launch:c2c9ae4bffbe2e54901799967bcda173b59d97f4e311823b6508e179a41b2389 | game/steady-stages | d18f558 (sim) | #4 | gates closed, floor green, head b43ff29; receipt PR comment 7824106469 | Final Review |
 | lab | mcp:launch:e01b9e86e40f063b34f3c72bfad97c22bbafdaa2c1addc4e2cbc680536dfbfb2 | game/test-lab | b43ff29 (stage) | #5 | gates closed, floor green, head 79190d3 (CI fix); unread by first-order pass 416d30b, ac49546, 4dfd09f, 79190d3 | receipt, Final Review |
-| temple | mcp:launch:4562f765f450a0d51007e2c334bcd22bb586ac82a133e7acf069483723a921ff | game/temple-night | b59ca96 | #6 | check.py all PASS; bench then gates; contact sheet asked again | nothing |
+| temple | mcp:launch:4562f765f450a0d51007e2c334bcd22bb586ac82a133e7acf069483723a921ff | game/temple-night | 79190d3? (restack sent) | #6 | gates ran on cb023e9; art pass asked by driver (8 points) | nothing | nothing |
 | sound | mcp:launch:4629f705ca601520734d0c5048da985c37ae93b00ed96790ccb8742e544ce43c | game/score-and-storm | 79190d3 (lab) | #7 | code review: fix-delta round (12 findings) with Codex, head 198de7f | nothing |
 | shell | mcp:launch:5e4b419d0892df00ed7db47ef0037cf67f8e96e3a9c9347bbceb1920fbd2b59b | game/first-launch | 79190d3 (lab) | | go sent: flow, save, menu, shore first | restack onto temple+sound |
 
