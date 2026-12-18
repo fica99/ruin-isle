@@ -284,7 +284,10 @@ function tick(order) {
   lab?.stepping?.(run);
   const { x, z } = run.hero;
   const events = step(run, order);
-  listenToSteps(Math.hypot(run.hero.x - x, run.hero.z - z));
+  const distance = Math.hypot(run.hero.x - x, run.hero.z - z);
+  let walked = distance <= 1 ? distance : 0;
+  for (const e of events) if (e.type === 'back' || e.type === 'retry') { walked = 0; break; }
+  listenToSteps(walked);
   lab?.stepped(run, order, events);
   return events;
 }
@@ -309,7 +312,9 @@ ui.choices.addEventListener('pointerover', e => { const c = e.target.closest('.c
 ui.choices.addEventListener('click', e => { const c = e.target.closest('.card'); if (c) pick(Number(c.dataset.index)); });
 ui.world.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse' && state === 'playing' && !input.locked) input.lock(); });
 for (const name of ['keydown', 'pointerup', 'touchend', 'pointerdown']) window.addEventListener(name, e => {
-  if (e.isTrusted && (name !== 'pointerdown' || e.pointerType === 'mouse')) sound.unlock(true);
+  if (!e.isTrusted || navigator.userActivation && !navigator.userActivation.isActive) return;
+  if (name === 'keydown' && (e.key === 'Escape' || e.ctrlKey || e.metaKey || e.altKey)) return;
+  if (name !== 'pointerdown' || e.pointerType === 'mouse') sound.unlock(true);
 }, { capture: true, passive: true });
 
 const menuOf = () => state === 'paused' ? [ui.resume, ui.restart, ui.sound] : state === 'result' ? [ui.again] : state === 'ready' ? [ui.play] : [];
@@ -353,7 +358,7 @@ document.addEventListener('visibilitychange', () => { sound.hidden(document.hidd
 document.addEventListener('pointerlockchange', () => { if (!input.locked && state === 'playing') pause(); });
 
 // ---------------------------------------------------------------- the loop
-Object.defineProperty(window, '__sound', { get: () => ({ state: sound.state, memory: sound.memory(), slowest: sound.slowest(), level: sound.meter }) });
+Object.defineProperty(window, '__sound', { get: () => ({ state: sound.state, memory: sound.memory(), slowest: sound.slowest(), call: sound.slowestCall(), level: sound.meter }) });
 Object.defineProperty(window, '__game', {
   get() {
     if (!run) return { state };

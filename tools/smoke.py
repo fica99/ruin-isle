@@ -98,11 +98,18 @@ def sound(page, url, _extra_context):
         wait(tab, "() => __sound.state === 'running' && __sound.level() > -60", timeout=20000)
     watch(page)
     waiting(page)
+    has_audio = page.evaluate("() => !!(window.AudioContext || window.webkitAudioContext)")
+    page.keyboard.press('Escape')
+    page.keyboard.press('Control+KeyA')
+    assert page.evaluate("() => audioContextsCreated === 0 && __sound.state === 'waiting'")
     page.keyboard.press('KeyW')
-    if page.evaluate("() => __sound.state === 'none'"):
+    if not has_audio:
+        assert not notices, '\n'.join(notices)
         print(f'{page.context.browser.browser_type.name}-sound: no Web Audio in this browser, only silence was proven', flush=True)
         return
+    assert page.evaluate("() => __sound.state !== 'none'")
     audible(page)
+    assert page.evaluate("() => Number.isFinite(__sound.call) && __sound.call >= 0")
 
     browser = page.context.browser
     with browser.new_context(reduced_motion='reduce') as mouse:

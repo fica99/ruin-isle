@@ -1,4 +1,5 @@
 import { db } from './synth.js';
+import { PARTS } from './score.js';
 
 export const PCM_LIMIT = 8 * 1024 * 1024;
 export const NOISE_RATE = 24000;
@@ -39,6 +40,7 @@ function fade(param, value, at, length) {
 
 export function createEngine(makeContext) {
   const buffers = new Map(), voices = [], ambience = {}, swells = {};
+  const partVoices = new Map(Object.keys(PARTS).map(name => [name, new Array(VOICES).fill(null)]));
   let context, graph, offline, state = 'waiting', bytes = 0, analyser, samples;
   let music = .64, effects = .64, isPaused = false, isHidden = false, timer, resuming;
   const now = () => context?.currentTime ?? 0;
@@ -74,7 +76,7 @@ export function createEngine(makeContext) {
       const amp = gain(), pan = context.createStereoPanner();
       amp.connect(pan);
       const routes = {};
-      const voice = { amp, gain: amp.gain, pan: pan.pan, routes, shots: new Set(), source: null, end: -Infinity,
+      const voice = { index: i, amp, gain: amp.gain, pan: pan.pan, routes, shots: new Set(), source: null, end: -Infinity,
         start: 0, priority: 0, kind: '', loop: false, name: '', from: 0, to: 0, rampAt: 0, rampEnd: 0,
         leadFrom: 0, leadAt: 0, leadEnd: 0 };
       voices.push(voice);
@@ -118,15 +120,16 @@ export function createEngine(makeContext) {
   function unlock(trusted = false) {
     if (!graph) {
       if (!trusted || state === 'none') return;
+      const Audio = globalThis.AudioContext || globalThis.webkitAudioContext;
+      if (!makeContext && !Audio) { state = 'none'; return; }
       try {
-        context = makeContext();
+        context = makeContext ? makeContext() : new Audio({ latencyHint: 'interactive' });
         offline = typeof context.startRendering === 'function';
         graph = build();
         context.onstatechange = updateState;
         updateState();
       } catch {
-        // A browser without Web Audio (Playwright's WebKit on Windows) stays quiet for good; any other failure may retry.
-        state = context ? 'interrupted' : 'none';
+        state = 'interrupted';
         try { context?.close?.()?.catch(() => {}); } catch { /* Audio is unavailable. */ }
         voices.length = 0;
         bytes = 0;
@@ -162,6 +165,7 @@ export function createEngine(makeContext) {
     source.onended = ended;
     source.connect(voice.amp);
     source.start(at, offset);
+    if (voice.loop && voice.kind === 'music' && partVoices.has(voice.name)) partVoices.get(voice.name)[voice.index] = null;
     voice.source = source;
     voice.start = at;
     voice.end = loop ? Infinity : at + (buffer.duration - offset) / rate;
@@ -177,6 +181,7 @@ export function createEngine(makeContext) {
     voice.priority = priority;
     voice.loop = loop;
     voice.name = name;
+    if (loop && kind === 'music' && partVoices.has(name)) partVoices.get(name)[voice.index] = voice;
     return voice;
   }
 
@@ -189,8 +194,9 @@ export function createEngine(makeContext) {
     let pick;
     for (let i = layers.length; i < voices.length; i++) {
       const voice = voices[i];
+      if (voice.end > time && (voice.loop || voice.start > time)) continue;
       if (voice.end <= (loop ? time : at)) { pick = voice; break; }
-      if (voice.loop || voice.priority > priority) continue;
+      if (voice.priority > priority) continue;
       let protectedShot = false;
       for (const shot of voice.shots) {
         if (shot.end > at && shot.priority > priority) { protectedShot = true; break; }
@@ -207,28 +213,41 @@ export function createEngine(makeContext) {
     const time = now(), buffer = buffers.get(name);
     if (!Number.isFinite(at) || !Number.isFinite(value) || !Number.isFinite(length)) return;
     at = Math.max(at, time);
+    const instances = partVoices.get(name);
+    if (!instances) return;
+    if (!value) {
+      for (const voice of instances) {
+        if (voice && voice.end > time) fadePart(voice, value, at, length, time);
+      }
+      return;
+    }
     let voice;
-    for (let i = layers.length; i < voices.length; i++) {
-      const candidate = voices[i];
-      if (!candidate.loop || candidate.name !== name || candidate.end <= time) continue;
-      if (candidate.end === Infinity) { voice = candidate; break; }
-      if (!value) voice = candidate;
+    for (const candidate of instances) {
+      if (candidate?.end === Infinity) { voice = candidate; break; }
+    }
+    if (voice?.start > time && voice.start > at) {
+      stop(voice.source, time);
+      voice.end = time;
+      voice = undefined;
     }
     if (!voice) {
-      if (!value || !buffer) return;
+      if (!buffer) return;
       const offset = Math.max(0, at - origin) % buffer.duration;
       voice = play(name, { bus: 'music', gain: 0, at, loop: true, offset });
       if (!voice) return;
       voice.rampAt = voice.rampEnd = voice.leadAt = voice.leadEnd = at;
       voice.from = voice.to = 0;
       voice.leadFrom = 0;
-    } else if (voice.to === value && (voice.rampAt <= time || voice.rampAt === at) &&
-      (value || voice.rampEnd <= at + length)) return;
+    }
+    return fadePart(voice, value, at, length, time);
+  }
 
-    if (voice.end === Infinity && voice.start > time && (voice.start > at || !value)) {
+  function fadePart(voice, value, at, length, time) {
+    if (!value && voice.end <= at + length) return;
+    if (value && voice.to === value && (voice.rampAt <= time || voice.rampAt === at)) return;
+    if (!value && voice.start > time) {
       stop(voice.source, time);
       voice.end = time;
-      if (value) musicPart(name, value, at, length, origin);
       return;
     }
     const gain = voice.gain;
@@ -244,7 +263,7 @@ export function createEngine(makeContext) {
       set(gain, anchor, at);
     }
     ramp(gain, value, at + length);
-    if (!value && voice.end === Infinity) {
+    if (!value) {
       voice.end = at + length;
       stop(voice.source, voice.end);
     }

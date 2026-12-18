@@ -184,9 +184,9 @@ export function createLab(game) {
   const measure = get('.measure'), line = get('.line'), metrics = get('.metrics'), summary = get('.summary');
   const timingLine = get('.timing'), details = get('.device'), preparing = get('.preparing');
   const copy = get('[data-action="copy"]'), share = get('[data-action="share"]'), save = get('[data-action="save"]');
-  const status = get('[role="status"]'), selection = get('textarea');
+  const status = get('.away'), selection = get('textarea');
   let route, skipped, totalSeconds, records, position, current, memory, bot, startAt, progressAt, raf;
-  let cold = null, card = 'hidden', text, drawnAt = -1, cost = 0, slot = 0, soundMs = 0;
+  let cold = null, card = 'hidden', text, drawnAt = -1, cost = 0, slot = 0, soundMs = 0, attempt = 0;
 
   function ready() {
     cold = performance.now();
@@ -206,6 +206,7 @@ export function createLab(game) {
 
   async function start() {
     if (api.state === 'running') return;
+    const currentAttempt = ++attempt;
     game.unlock();
     report.hidden = selection.hidden = true;
     intro.hidden = true;
@@ -216,9 +217,9 @@ export function createLab(game) {
     const since = performance.now();
     preparing.hidden = false;
     await game.settled?.();
+    if (currentAttempt !== attempt || api.state !== 'running') return;
     preparing.hidden = true;
     soundMs = performance.now() - since;
-    if (api.state !== 'running') return;
     panel.dataset.running = '';
     line.style.setProperty('--speed-done', 0);
     line.hidden = false;
@@ -304,6 +305,7 @@ export function createLab(game) {
 
   function finish(error) {
     cancelAnimationFrame(raf);
+    preparing.hidden = true;
     const wasRunning = api.state === 'running';
     if (!error && records.some(record => record.firstPictureMs === null)) error = 'No usable pictures were measured.';
     const device = window.__speedDevice;

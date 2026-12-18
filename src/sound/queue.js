@@ -1,7 +1,7 @@
 import { RECIPES } from './effects.js';
 import { AMBIENCE_NOISE, NOISE_RATE, NOISE_SECONDS } from './engine.js';
 import { PARTS, SCENES } from './score.js';
-import { randomFrom, render, runSteps } from './synth.js';
+import { randomFrom, render, runSteps, releaseNoise } from './synth.js';
 
 const early = ['move', 'confirm', 'swing0', 'swing1', 'swing2', 'hitBlob', 'hitRaider', 'hitStone',
   'hitWarden', 'hitSmall', 'hitBig', 'shadeHit', 'jump', 'land', 'landHard'];
@@ -10,18 +10,18 @@ const temple = /^(tell|strike|shade|thunder|slam|sweep|last|fire)|^(burn|crumble
 const meadow = new Set(['swingCut', 'kill', 'hurt', 'down', 'heal', 'stone', 'crash', 'mirror', 'fedEye', 'fed',
   'solved', 'gate', 'grind', 'chest', 'card', 'gust', 'waveClear', 'wake', 'tired', 'light', 'start']);
 
-function idle(callback) {
+function idle(callback, minimum = 4, timeout = 1000) {
   if (globalThis.requestIdleCallback) {
     const since = performance.now();
     const wait = deadline => {
       const elapsed = performance.now() - since;
-      if (deadline.timeRemaining() >= 4 || deadline.didTimeout && elapsed >= 1000) callback();
-      else globalThis.requestIdleCallback(wait, { timeout: Math.max(1, Math.ceil(1000 - elapsed)) });
+      if (deadline.timeRemaining() >= minimum || deadline.didTimeout && elapsed >= timeout) callback(deadline);
+      else globalThis.requestIdleCallback(wait, { timeout: Math.max(1, Math.ceil(timeout - elapsed)) });
     };
-    globalThis.requestIdleCallback(wait, { timeout: 1000 });
+    globalThis.requestIdleCallback(wait, { timeout });
   } else globalThis.requestAnimationFrame(() => setTimeout(callback, 0));
 }
-const nextIdle = () => new Promise(idle);
+const nextIdle = () => new Promise(resolve => idle(resolve, 1.5, 250));
 
 async function noise(pace, measure) {
   const Offline = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
@@ -57,7 +57,7 @@ export function createQueue(engine, onReady) {
     if (area === 'temple' ? temple.test(name) : meadow.has(name) || /^(tell|strike)/.test(name)) return 200;
     return 300;
   }
-  async function work(announce) {
+  async function work(pace) {
     let name, best = Infinity;
     for (const next of jobs.keys()) {
       const score = rank(next);
@@ -65,7 +65,6 @@ export function createQueue(engine, onReady) {
     }
     const recipe = jobs.get(name);
     jobs.delete(name);
-    const pace = announce ? nextIdle : undefined;
     let slice = 0, buffer;
     const measure = elapsed => { slice = Math.max(slice, elapsed); };
     try {
@@ -76,8 +75,10 @@ export function createQueue(engine, onReady) {
     engine.keep(name, buffer);
     onReady?.(name);
   }
-  async function idleWork() {
-    try { await work(true); }
+  async function idleWork(deadline) {
+    const pace = async () => { deadline = await nextIdle(); };
+    pace.remaining = () => deadline?.didTimeout ? Infinity : deadline?.timeRemaining() ?? Infinity;
+    try { await work(pace); }
     catch (error) { console.error(error); }
     finally {
       running = false;
@@ -85,6 +86,7 @@ export function createQueue(engine, onReady) {
     }
   }
   function start() {
+    if (!running && !jobs.size) releaseNoise();
     if (!running && (!engine.open || !jobs.size)) settle();
     if (running || !engine.open || !jobs.size) return;
     running = true;
@@ -94,8 +96,8 @@ export function createQueue(engine, onReady) {
     if (running || !engine.open) return;
     running = true;
     try {
-      while (jobs.size) await work(false);
-    } finally { running = false; }
+      while (jobs.size) await work();
+    } finally { running = false; if (!jobs.size) releaseNoise(); }
   }
   function prioritize(name, level) {
     wanted = name;

@@ -13,12 +13,13 @@ const surfaceName = { grass: 'Grass', stone: 'Stone', sand: 'Sand' };
 const immediate = { now: true };
 
 export function createSound({ music = .8, effects = .8 } = {}) {
-  const engine = createEngine(() => new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' }));
+  const engine = createEngine();
   const score = createScore(engine), queue = createQueue(engine, score.ready);
   const options = { bus: 'world', gain: 1, pan: 0, rate: 1, at: 0, priority: 1 };
   const placed = {}, flash = { variant: 0 }, flashes = new Set();
   const random = randomFrom(0x4d9c3117);
   let total = 0, foot = 0, stepUntil = -Infinity, lastHit = -Infinity, far = 1, surface, level;
+  let slowestCall = 0;
   engine.volume({ music, effects });
 
   function unlock(trusted = false) {
@@ -36,6 +37,11 @@ export function createSound({ music = .8, effects = .8 } = {}) {
     score.scene(name, opts);
   }
   function event(e, ear) {
+    const since = performance.now();
+    try { playEvent(e, ear); }
+    finally { slowestCall = Math.max(slowestCall, performance.now() - since); }
+  }
+  function playEvent(e, ear) {
     if (e.type === 'broken') scene('silence', immediate);
     if (e.type === 'sea') engine.under(500);
     if (engine.state !== 'running') return;
@@ -69,7 +75,12 @@ export function createSound({ music = .8, effects = .8 } = {}) {
     if (typeof names === 'string') engine.play(names, options);
     else if (names) for (let i = 0; i < names.length; i++) engine.play(names[i], options);
   }
-  function air({ moving, ground, surface: groundType, time }) {
+  function air(state) {
+    const since = performance.now();
+    try { playAir(state); }
+    finally { slowestCall = Math.max(slowestCall, performance.now() - since); }
+  }
+  function playAir({ moving, ground, surface: groundType, time }) {
     if (surface !== groundType) {
       surface = groundType;
       queue.terrain(surfaceName[surface]);
@@ -104,5 +115,6 @@ export function createSound({ music = .8, effects = .8 } = {}) {
   }
   return { unlock, scene, event, air, hidden, reset,
     get state() { return engine.state; },
+    slowestCall: () => slowestCall,
     volume: engine.volume, paused: engine.paused, meter: engine.meter, memory: engine.memory, slowest: queue.slowest, settled: queue.settled };
 }

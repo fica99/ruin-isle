@@ -11,6 +11,7 @@ export function randomFrom(seed) {
     }
     seed = value;
   };
+  next.seed = () => seed;
   return next;
 }
 
@@ -20,19 +21,33 @@ function scramble(seed) {
   return seed ^ seed << 5;
 }
 
-export function noiseBuffer(ctx, random) {
-  const buffer = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate);
-  random.fill(buffer.getChannelData(0));
-  return buffer;
+const noiseByRate = new Map();
+
+async function noiseBuffer(ctx, nextIdle, measure) {
+  if (!noiseByRate.has(ctx.sampleRate)) {
+    const buffer = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate);
+    const random = randomFrom(0x83a12de5), data = buffer.getChannelData(0);
+    function* fill() {
+      for (let i = 0; i < data.length; i += 8192) {
+        random.fill(data.subarray(i, i + 8192));
+        yield;
+      }
+    }
+    await runSteps(fill(), nextIdle, measure);
+    noiseByRate.set(ctx.sampleRate, { buffer, seed: random.seed() });
+  }
+  return noiseByRate.get(ctx.sampleRate);
 }
+
+// These buffers are only needed during preparation, outside the permanent sound bank.
+export function releaseNoise() { noiseByRate.clear(); }
 
 export const song = [392, 440, 523.3, 587.3, 698.5, 784, 880];
 export const note = midi => 440 * 2 ** ((midi - 69) / 12);
 export const db = value => 20 * Math.log10(value);
 
-export function synthesizer(ctx, output = ctx.destination) {
-  const random = randomFrom(0x83a12de5);
-  let noise;
+function synthesizer(ctx, noise, output = ctx.destination) {
+  const random = randomFrom(noise.seed);
 
   function filter(type, hz, q, to) {
     const node = ctx.createBiquadFilter();
@@ -67,9 +82,8 @@ export function synthesizer(ctx, output = ctx.destination) {
     o.frequency.exponentialRampToValueAtTime(to, at + length);
   }
   function noiseSource(at, length, to) {
-    noise ??= noiseBuffer(ctx, random);
     const source = ctx.createBufferSource();
-    source.buffer = noise;
+    source.buffer = noise.buffer;
     source.loop = true;
     source.connect(to);
     source.start(at, random() * 2);
@@ -155,15 +169,15 @@ export function synthesizer(ctx, output = ctx.destination) {
 export async function runSteps(steps, nextIdle, measure) {
   let slice = performance.now();
   for (;;) {
+    if (nextIdle && (performance.now() - slice >= 1 || nextIdle.remaining() < 1.5)) {
+      await nextIdle();
+      slice = performance.now();
+    }
     const start = performance.now();
     const step = steps.next();
     const end = performance.now();
     measure(end - start);
     if (step.done) return;
-    if (nextIdle && end - slice >= 1) {
-      await nextIdle();
-      slice = performance.now();
-    }
   }
 }
 
@@ -171,7 +185,8 @@ export async function render({ seconds, rate, loop }, draw, nextIdle, measure) {
   const Offline = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
   const length = Math.ceil(seconds * rate), tail = loop ? rate / 2 : 0;
   const ctx = new Offline(1, length + tail, rate);
-  await runSteps(draw(ctx, synthesizer(ctx)), nextIdle, measure);
+  const noise = await noiseBuffer(ctx, nextIdle, measure);
+  await runSteps(draw(ctx, synthesizer(ctx, noise)), nextIdle, measure);
   const sound = await ctx.startRendering();
   if (!loop) return sound;
   const kept = ctx.createBuffer(1, length, rate), samples = sound.getChannelData(0);
