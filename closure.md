@@ -5,3 +5,4 @@ Scope: outcome shipped (prologue as FTUE, water, shore, menu, Continue to meadow
 Gates: Design ran (codex gpt-6.2-sol high, 6/6); Code Review ran per lane (3 native + codex); Live Test full exercise per lane; Platform not-applicable (no emulator host; iPhone excluded by the person); Performance ran (PC + Mac, Chrome + Playwright WebKit, before/after); Final Review 1 and 2 REVIEW COMPLETE (38 and 27 findings, fixed or recorded), closing reads 3-5 by codex; Cross-Platform ran on the Mac (macOS, Chrome and WebKit).
 Not checked: a real iPhone, real Safari, hardware gamepad, 120 Hz+ screens in a browser, sound by ear.
 Known issues: docs/known-issues.md (two tabs, pace statistics on return-to-tab and 64 Hz, falling screen rate under jitter, lab small gaps, meadow Warden mashing).
+Merged 18 Dec 16:39 UTC as merge commits; main a3e9e18 equals the tested head 3940139 (empty diff). Pages deploy success. Branches deleted, lane threads archived.
