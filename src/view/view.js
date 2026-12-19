@@ -544,6 +544,45 @@ export async function createView(canvas, rig, { quality = null, picture = 'auto'
       pending = next.catch(() => {});
       return next;
     },
+    /** Lab only: the ways the card test draws this place. */
+    ways: ['empty', 'full', 'part', 'small', 'no-msaa', 'no-glow', 'no-shadow', 'tier0', 'full-again'],
+    /** Lab only: switches to one way of drawing the still place; draw() puts one picture on the screen, cost() is
+     *  what one picture costs the card in ms, done() puts everything back. */
+    way(name) {
+      const base = tier, camera = rig.camera, side = Math.sqrt(.55), auto = renderer.shadowMap.autoUpdate;
+      const change = { part: { scale: .55 }, small: { tier: { ...base, w: Math.floor(base.w * side), h: Math.floor(base.h * side) } },
+        'no-msaa': { tier: { ...base, samples: 0 } }, 'no-glow': { tier: { ...base, glow: false } },
+        'no-shadow': { shadow: false }, tier0: { tier: rows()[0] } }[name] ?? {};
+      setTier(change.tier ?? base);
+      if (canvas.width !== tier.w || canvas.height !== tier.h) renderer.setSize(tier.w, tier.h, false);   // a real smaller picture
+      renderer.shadowMap.autoUpdate = change.shadow !== false;
+      const k = Math.sqrt(change.scale ?? 1), pw = Math.floor(tier.w * k), ph = Math.floor(tier.h * k);
+      const draw = () => {
+        if (name !== 'empty') return post.render(scene, camera, pw, ph);
+        renderer.setRenderTarget(null);
+        renderer.clear();
+      };
+      return {
+        draw,
+        async cost(breathe) {
+          draw();
+          await waitForCard();
+          return batchCost(async () => {
+            await breathe();
+            const start = performance.now();
+            for (let j = 0; j < 10; j++) draw();
+            await waitForCard();
+            return document.hidden ? Infinity : (performance.now() - start) / 10;
+          });
+        },
+        done() {
+          setTier(base);
+          if (canvas.width !== base.w || canvas.height !== base.h) renderer.setSize(base.w, base.h, false);
+          renderer.shadowMap.autoUpdate = auto;
+        },
+        size: { w: base.w, h: base.h, tier: base.index }
+      };
+    },
     setMood(value, seconds = 0) { mood.set(value, seconds); },
     cue(callback) { onCue = callback; },
     onLost(callback) {
