@@ -48,7 +48,7 @@ uv run tools/play.py stop
 
 ## Measure speed
 
-`npm run bench` measures this computer in the sizes of `tools/devices.json`. Open `/?lab=bench` on any device for the same test by hand.
+`npm run bench` measures this computer in the sizes of `tools/devices.json`. Open `/?lab=bench` on any device for the same test by hand. `/?lab=bench&card` draws two still places in several ways and says what the card spends its time on; `empty` shows whether the browser itself drops frames.
 
 ## What you may not claim
 

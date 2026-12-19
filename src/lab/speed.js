@@ -67,6 +67,35 @@ const ms = n => `${round(n)} ms`;
 const sorted = values => values.sort((a, b) => a - b);
 const percentile = (values, p) => round(values[Math.ceil(values.length * p) - 1] ?? 0);
 
+// ?lab=bench&card is the card test: two still places, each drawn in several ways for three seconds. What a way saves
+// says what the card, or the browser, spends its time on.
+const CARD = [ROUTE.parts[0], ROUTE.parts[7]];
+const CARD_MS = 3000;
+const frames = n => new Promise(resolve => { const tick = () => --n > 0 ? requestAnimationFrame(tick) : resolve(); requestAnimationFrame(tick); });
+
+/** Draws on every frame for `ms` and says how evenly the frames came. The first ten gaps settle the way. */
+function paced(draw, ms, slot) {
+  return new Promise(resolve => {
+    const gaps = [], cpu = [];
+    let first = null, last = null;
+    const tick = now => {
+      const start = performance.now();
+      draw();
+      cpu.push(performance.now() - start);
+      if (first === null) first = now;
+      else gaps.push(now - last);
+      last = now;
+      if (now - first < ms) return requestAnimationFrame(tick);
+      const kept = gaps.slice(10), counts = kept.map(gap => Math.max(1, Math.round(gap / slot)));
+      const missed = counts.reduce((sum, n) => sum + n - 1, 0), slots = counts.reduce((sum, n) => sum + n, 0);
+      const time = kept.reduce((sum, gap) => sum + gap, 0);
+      resolve({ fps: round(kept.length * 1000 / time), missedShare: missed / slots, p95: percentile(sorted(kept), .95),
+        longest: round(Math.max(...kept)), cpuP50: percentile(sorted(cpu.slice(10)), .5) });
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
 function timing() {
   return { gaps: [], cpu: [], drawn: 0, missed: 0, elapsed: 0, longest: 0 };
 }
@@ -199,6 +228,8 @@ export function createLab(game) {
   const status = get('.away'), selection = get('textarea');
   let route, skipped, totalSeconds, records, position, current, memory, bot, startAt, progressAt, raf;
   const water = { longest: 0, seconds: 0, last: 0 };
+  const cardMode = params.has('card');
+  let holding = false, stopped = null;
   let cold = null, card = 'hidden', text, drawnAt = -1, cost = 0, slot = 0, soundMs = 0, attempt = 0, soundAtStart;
 
   function ready() {
@@ -210,11 +241,14 @@ export function createLab(game) {
     // ?lab=bench&short is the smoke route: eight seconds on the temple stairs.
     if (params.has('short')) route = [{ ...route[0], seconds: 8, until: undefined }];
     totalSeconds = route.reduce((sum, part) => sum + part.seconds, 0);
-    get('#speed-duration').textContent = `The game plays itself and measures how smoothly it runs for up to ${totalSeconds} seconds.`;
+    get('#speed-duration').textContent = cardMode
+      ? `The game draws two still places in ${game.view.ways.length} ways and measures each, for about ${Math.ceil(CARD.length * (game.view.ways.length * (CARD_MS + 700) + 4000) / 1000)} seconds.`
+      : `The game plays itself and measures how smoothly it runs for up to ${totalSeconds} seconds.`;
+    if (cardMode) measure.textContent = 'Test the card';
     title.hidden = true;
     panel.hidden = false;
     api.state = 'ready';
-    if (params.has('auto')) start();
+    if (params.has('auto')) begin();
     else measure.focus({ preventScroll: true });
   }
 
@@ -247,6 +281,98 @@ export function createLab(game) {
     startAt = progressAt = performance.now();
     startPart(startAt);
     raf = requestAnimationFrame(frame);
+  }
+
+  function begin() { return cardMode ? cardTest() : start(); }
+
+  async function cardTest() {
+    if (api.state === 'running') return;
+    const currentAttempt = ++attempt;
+    report.hidden = selection.hidden = intro.hidden = true;
+    status.textContent = '';
+    api.result = null;
+    api.state = 'running';
+    stopped = null;
+    panel.dataset.running = '';
+    line.style.setProperty('--speed-done', 0);
+    line.hidden = false;
+    delete document.body.dataset.speed;
+    const rows = [], total = CARD.length * game.view.ways.length;
+    const check = () => {
+      if (currentAttempt !== attempt) throw new Error('A new test started.');
+      if (stopped) throw new Error(stopped);
+    };
+    try {
+      if (document.hidden || !document.hasFocus()) throw new Error('The page was out of focus.');
+      for (const part of CARD) {
+        game.start(part);
+        const since = performance.now();
+        while (!['playing', 'prologue'].includes(game.state)) {
+          if (performance.now() - since > 60000) throw new Error(`${part.name} did not load within a minute.`);
+          await frames(1);
+          check();
+        }
+        await frames(90);                    // the camera and the pace settle in the place
+        check();
+        holding = true;
+        const slot = 1000 / game.pace.rate;
+        for (const name of game.view.ways) {
+          const way = game.view.way(name);
+          try {
+            const rhythm = await paced(way.draw, CARD_MS, slot);
+            check();
+            const cost = await way.cost(() => frames(1));
+            check();
+            rows.push({ place: part.name, way: name, ...rhythm, card: round(cost), size: way.size });
+          } finally {
+            way.done();
+          }
+          line.style.setProperty('--speed-done', rows.length / total);
+        }
+        holding = false;
+      }
+      finishCard(rows);
+    } catch (error) {
+      if (currentAttempt === attempt) finishCard(rows, error.message);
+    } finally {
+      holding = false;
+    }
+  }
+
+  function finishCard(rows, error = null) {
+    const device = window.__speedDevice;
+    const browser = device?.browser ?? browserName(navigator.userAgent, navigator.webdriver);
+    api.result = { valid: !error, error, card, browser, mode: 'card', rows,
+      screen: { width: screen.width, height: screen.height }, viewport: { width: innerWidth, height: innerHeight },
+      ratio: devicePixelRatio, automated: !!navigator.webdriver || !!device, emulated: !!device?.emulated, screenHz: game.pace.rate };
+    api.state = 'done';
+    game.stop();
+    delete panel.dataset.running;
+    line.hidden = intro.hidden = true;
+    panel.hidden = report.hidden = false;
+    document.body.dataset.speed = 'report';
+    heading.textContent = error ? 'Card test did not finish' : 'Card test';
+    metrics.hidden = true;
+    metrics.replaceChildren();
+    const lines = [];
+    for (const part of CARD) {
+      const mine = rows.filter(row => row.place === part.name);
+      if (!mine.length) continue;
+      const { w, h, tier } = mine[0].size;
+      lines.push(`${part.name} · ${w} × ${h} · tier ${tier}`,
+        ...mine.map(row => `${row.way} · ${row.fps} fps · ${pct(row.missedShare)} missed · gap p95 ${ms(row.p95)} · longest ${ms(row.longest)} · js ${ms(row.cpuP50)} · card ${ms(row.card)}`));
+    }
+    summary.textContent = error ? `${error} Use Again to retry.` : 'Copy this and send it on.';
+    timingLine.hidden = false;
+    timingLine.textContent = lines.join(' | ');
+    details.textContent = [card, browser, `${screen.width} × ${screen.height} screen @${devicePixelRatio}`,
+      `${innerWidth} × ${innerHeight} viewport`, `${game.pace.rate} Hz`, device?.emulated && 'Emulated size, not a phone',
+      api.result.automated && 'Automated', device?.webkit && 'Playwright WebKit is not Safari'].filter(Boolean).join(' · ');
+    text = [heading.textContent, details.textContent, ...lines].join('\n');
+    copy.hidden = !rows.length;
+    share.hidden = !rows.length || typeof navigator.share !== 'function';
+    save.hidden = !rows.length || !matchMedia('(any-pointer: fine)').matches;
+    heading.focus({ preventScroll: true });
   }
 
   function restartPart() {
@@ -405,10 +531,10 @@ export function createLab(game) {
 
   // Keep the game's window shortcuts from swallowing native button activation.
   panel.addEventListener('keydown', event => event.stopPropagation());
-  measure.addEventListener('click', start);
+  measure.addEventListener('click', begin);
   get('[data-action="again"]').addEventListener('click', () => {
     if (cold === null || canvas.getContext('webgl2')?.isContextLost()) location.reload();
-    else start();
+    else begin();
   });
   copy.addEventListener('click', async () => {
     try {
@@ -432,13 +558,18 @@ export function createLab(game) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
-  const interrupt = reason => { if (api.state === 'running') finish(reason); };
+  const interrupt = reason => {
+    if (api.state !== 'running') return;
+    if (cardMode) stopped ??= reason;
+    else finish(reason);
+  };
   window.addEventListener('blur', () => interrupt('The page lost focus.'));
   document.addEventListener('visibilitychange', () => { if (document.hidden) interrupt('The page was hidden.'); });
   window.addEventListener('orientationchange', () => interrupt('The screen turned.'));
   const portrait = matchMedia('(orientation: portrait)');
   portrait.addEventListener('change', () => interrupt('The screen turned.'));
 
-  return { speed: true, get measuring() { return api.state === 'running'; }, ready, failed: finish, picture,
+  return { speed: true, get held() { return holding; }, get measuring() { return api.state === 'running' && !cardMode; }, ready, picture,
+    failed: reason => { if (cardMode && api.state === 'running') stopped ??= reason; else finish(reason); },
     order: run => api.state === 'running' ? bot?.(run, memory) : undefined, stepped() {}, chose() {} };
 }
